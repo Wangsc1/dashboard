@@ -1,6 +1,7 @@
 import { AppEvents, Button, Form, Section, Text, ScrollView, RoundedRectangle, useEffect, useState } from "scripting"
 import { Controller, NikkiLogKind, readNikkiLog } from "./api"
 import { useDetailPage } from "./router-details"
+import { HOME_BG, CARD_BG } from "./home-ui"
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
 export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
@@ -35,12 +36,12 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
     return()=>{alive=false;epoch++;page.listeners.delete(visibility);AppEvents.scenePhase.removeListener(phase)}
   },[source,page,supported])
   const shown=view.source===source?view:null
-  return <Form background="systemBackground" scrollContentBackground="hidden" navigationTitle={nikkiLogTitles[kind]} navigationBarTitleDisplayMode="inline" onAppear={page.onAppear} onDisappear={page.onDisappear}>
-    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill="secondarySystemBackground"/>}>
+  return <Form background={HOME_BG} scrollContentBackground="hidden" navigationTitle={nikkiLogTitles[kind]} navigationBarTitleDisplayMode="inline" onAppear={page.onAppear} onDisappear={page.onDisappear}>
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
       {shown?.status?<Text>{shown.status}</Text>:null}
       {shown?.mtime!==null&&shown?.mtime!==undefined?<Text>更新时间：{new Date(shown.mtime*1000).toLocaleString()}</Text>:null}
       <Button title="刷新" disabled={!supported||!!shown?.busy} action={()=>owner.refresh()}/>
     </Section>
-    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill="secondarySystemBackground"/>}>{shown?.loaded&&shown.text?<ScrollView><Text font={12}>{shown.text}</Text></ScrollView>:<Text font={12} frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.loaded?"（空日志）":"尚无可显示的日志"}</Text>}</Section>
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>{shown?.loaded&&shown.text?<ScrollView><Text font={12}>{shown.text}</Text></ScrollView>:<Text font={12} frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.loaded?"（空日志）":"尚无可显示的日志"}</Text>}</Section>
   </Form>
 }

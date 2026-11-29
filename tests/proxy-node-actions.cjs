@@ -34,7 +34,7 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
   try{
    let state=host.render({c:device}),t=a.render({c:device,g,expanded:true,nodeActions:state,onChanged(){throw Error('must not refresh group')}})
    b.render({c:device,g:h,expanded:true,onChanged(){}})
-   const bottom=nodes(t,'HStack').find(x=>text(x.props.children[0])==='Shadowsocks');assert.ok(bottom);assert.equal(text(bottom.props.children.at(-1)),'30ms');assert.equal(bottom.props.children[0].props.foregroundStyle,'white');assert.equal(bottom.props.children.at(-1).props.foregroundStyle,api.delayColor(30))
+   const bottom=nodes(t,'HStack').find(x=>text(x.props.children[0])==='Shadowsocks');assert.ok(bottom);assert.equal(text(bottom.props.children.at(-1)),'30ms');assert.equal(bottom.props.children[0].props.foregroundStyle.light,'#3485eb');assert.equal(bottom.props.children.at(-1).props.foregroundStyle,api.delayColor(30))
    assert.equal(nodes(t,'Image').filter(n=>n.props.systemName==='checkmark').length,0)
    assert.equal(t.props.navigationDestination,undefined);assert.equal(t.props.onDisappear,undefined,'lazy card does not own action visibility')
    const frozenMenu=menu(t,name);a.close() // native preview/original lazy subtree is disposed before action delivery
@@ -163,8 +163,8 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
  await test('native detail unknown fields, HTTP error and late completion safety',async()=>{
   const a=owner(pages.ProxyNodeDetailPage);responder=()=>({body:{type:'VMess',udp:true,alive:false}})
   let t=a.render({c:device,name});await settle();t=a.render();assert.equal(t.props.navigationTitle,name);assert.ok(text(t).includes('UDP 转发'));assert.ok(text(t).includes('支持'));assert.ok(text(t).includes('最近探测状态'));assert.ok(text(t).includes('未存活'));assert.ok(!/延迟历史|最高|最近错误/.test(text(t)))
-  assert.equal(t.type,'ScrollView');assert.equal(t.props.background,'systemBackground');assert.equal(t.props.preferredColorScheme,undefined)
-  const box=nodes(t,'VStack').find(n=>n.props.background?.type==='RoundedRectangle');assert.ok(box);assert.equal(box.props.background.props.fill,'secondarySystemBackground');assert.equal(box.props.background.props.cornerRadius,22)
+  assert.equal(t.type,'ScrollView');assert.equal(t.props.background,'systemGroupedBackground');assert.ok(['light','dark'].includes(t.props.preferredColorScheme))
+  const box=nodes(t,'VStack').find(n=>n.props.background?.type==='RoundedRectangle');assert.ok(box);assert.equal(box.props.background.props.fill,'secondarySystemGroupedBackground');assert.equal(box.props.background.props.cornerRadius,18)
   assert.equal(nodes(box,'Divider').length,1);assert.equal(nodes(box,'HStack').length,2)
   const rows=nodes(box,'HStack');assert.equal(text(rows[0].props.children[0]),'代理类型');assert.equal(text(rows[0].props.children.at(-1)),'VMess');assert.equal(rows[0].props.children.at(-1).props.foregroundStyle,'secondaryLabel')
   assert.equal(text(rows[1].props.children[0]),'UDP 转发');assert.equal(text(rows[1].props.children.at(-1)),'支持');assert.equal(rows[1].props.children.at(-1).props.foregroundStyle,'secondaryLabel');a.close()

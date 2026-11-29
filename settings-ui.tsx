@@ -1,4 +1,5 @@
 import { NikkiLogPage, nikkiLogTitles } from "./nikki-logs"
+import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge } from "./home-ui"
 import { useDetailPage } from "./router-details"
 import { NavigationLink, AppEvents, Device, useColorScheme, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, gradient, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
 import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch } from "./api"
@@ -294,18 +295,18 @@ export function KernelConfigPage({ c }: { c: Controller }) {
   }
   const cfg = session.cfg, dirty = session.dirty, busy = session.loading && !session.cfg
   const err = Object.values(session.errors).join("\n")
-  const icon = (name: string, color: string) => <Image systemName={name} font={21} foregroundStyle={color} frame={{ width: 24 }} />
-  const separator = () => <RoundedRectangle cornerRadius={0} fill={{ light: "#E8E8ED", dark: "#38383A" }} frame={{ maxWidth: "infinity", height: 0.5 }} />
-  const card = (children: any) => <VStack spacing={0} padding={{ horizontal: 14 }} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={16} fill={{ light: "#F2F2F7", dark: "#1C1C1E" }} stroke={{ shapeStyle: { light: "#ECECF1", dark: "#38383A" }, strokeStyle: { lineWidth: 0.5 } }} />}>{children}</VStack>
-  const heading = (title: string) => <Text font={13} foregroundStyle="secondaryLabel" padding={{ leading: 14 }}>{title}</Text>
-  const field = (key: string, title: string, port = true) => <TextField key={key} title={title} value={String(dirty[key] ?? (cfg as any)?.[key] ?? "")} prompt={busy ? "" : "未提供"} onChanged={(v: string) => change(key, v, false)} onBlur={() => commit(key)} onSubmit={() => commit(key)} submitLabel="done" disabled={busy || !provided(key)} keyboardType={port ? "numberPad" : "default"} autocorrectionDisabled textInputAutocapitalization="never" multilineTextAlignment="trailing" frame={{ width: 100, height: 22 }} padding={{ horizontal: 10, vertical: 8 }} background={{ style: { light: "#E5E5EA", dark: "#2C2C2E" }, shape: { type: "rect", cornerRadius: 8 } }} />
+  const icon = (name: string, color: string) => <IconBadge icon={name} color={color} size={26} />
+  const separator = () => <RoundedRectangle cornerRadius={0} fill={{ light: "rgba(60,60,67,0.10)", dark: "rgba(255,255,255,0.10)" }} frame={{ maxWidth: "infinity", height: 0.5 }} />
+  const card = (children: any) => <VStack spacing={0} padding={{ horizontal: 15 }} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE} />}>{children}</VStack>
+  const heading = (title: string) => <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{ leading: 6, top: 4 }}>{title}</Text>
+  const field = (key: string, title: string, port = true) => <TextField key={key} title={title} value={String(dirty[key] ?? (cfg as any)?.[key] ?? "")} prompt={busy ? "" : "未提供"} onChanged={(v: string) => change(key, v, false)} onBlur={() => commit(key)} onSubmit={() => commit(key)} submitLabel="done" disabled={busy || !provided(key)} keyboardType={port ? "numberPad" : "default"} autocorrectionDisabled textInputAutocapitalization="never" multilineTextAlignment="trailing" frame={{ width: 100, height: 22 }} padding={{ horizontal: 10, vertical: 8 }} background={{ style: "tertiarySystemFill", shape: { type: "rect", cornerRadius: 8 } }} />
   const toggle = (key: string, title: string) => provided(key)
     ? <Toggle title={title} value={key === "tun" ? (dirty.tun?.enable ?? cfg?.tun?.enable) : (dirty[key] ?? (cfg as any)?.[key])} onChanged={(v: boolean) => change(key, key === "tun" ? { enable: v } : v)} disabled={busy} frame={{height:31}} />
     : <HStack frame={{minHeight:31,maxHeight:31,maxWidth:"infinity"}}><Text>{title}</Text><Spacer /><Text font={14} foregroundStyle="secondaryLabel">{busy ? "" : "未提供"}</Text></HStack>
 
   const pageScheme = usePageColorScheme()
-  return <ScrollView preferredColorScheme={pageScheme} onAppear={silentRefresh} navigationTitle="代理配置" navigationBarTitleDisplayMode="inline" background="systemBackground">
-    <VStack alignment="leading" spacing={10} padding={{ horizontal: 20, vertical: 16 }} frame={{maxWidth:"infinity",alignment:"leading"}}>
+  return <ScrollView preferredColorScheme={pageScheme} onAppear={silentRefresh} navigationTitle="代理配置" navigationBarTitleDisplayMode="inline" background={HOME_BG}>
+    <VStack alignment="leading" spacing={10} padding={{ horizontal: 16, vertical: 14 }} frame={{maxWidth:"infinity",alignment:"leading"}}>
       {heading("端口配置")}
       {card(([ ["mixed-port", "混合端口"], ["port", "HTTP 端口"], ["socks-port", "SOCKS5 端口"], ["redir-port", "透明代理端口"], ["tproxy-port", "TProxy 端口"] ]).map(([key, title], i) => <VStack key={key} spacing={0}>
         {i ? separator() : null}<HStack padding={{ vertical: 10 }}><Text>{title}</Text><Spacer />{field(key, title)}</HStack>
@@ -368,7 +369,7 @@ export function TestURLField() {
     {error ? <Text font={12} foregroundStyle="systemRed">{error}</Text> : null}
   </VStack>
 }
-export function panelRowBackground() { return <RoundedRectangle cornerRadius={0} fill="secondarySystemBackground" /> }
+export function panelRowBackground() { return <RoundedRectangle cornerRadius={0} fill={CARD_BG} /> }
 export function PanelSettingsSections() {
   async function clear() {
     if (!await Dialog.confirm({ title: "清除缓存", message: "仅删除本脚本缓存的代理组图片；不会删除账号、密码、密钥、设置或日志。", confirmLabel: "清除" })) return
@@ -393,7 +394,7 @@ export function LogsPage() {
   async function clear() { if (await Dialog.confirm({ title: "清空运行日志", message: "将删除本脚本的全部应用日志，无法撤销。", confirmLabel: "清空" })) { clearLogs(); setLogs([]) } }
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle="运行日志" navigationBarTitleDisplayMode="inline" toolbar={{ topBarTrailing: <Menu label={<Image systemName="ellipsis.circle" />}>
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="运行日志" navigationBarTitleDisplayMode="inline" toolbar={{ topBarTrailing: <Menu label={<Image systemName="ellipsis.circle" />}>
     <Button title={search ? "隐藏搜索" : "搜索日志"} systemImage="magnifyingglass" action={() => setSearch(!search)} />
     {LEVELS.map(([v, title]) => <Button key={v} title={`${levels.includes(v) ? "✓ " : ""}${title}`} action={() => setLevels(s => s.includes(v) ? s.filter(x => x !== v) : [...s, v])} />)}
     <Button title="刷新" systemImage="arrow.clockwise" action={() => setLogs(getLogs())} />

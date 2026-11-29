@@ -198,7 +198,7 @@ function WrtInterfacesPage({ active, version }: { active: Controller; version: n
   const {value:list,error:err}=useRouterDetail(active,"interfaces",()=>detailReads.interfaces(active),version,5000,page)
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle="网络接口" navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="网络接口" navigationBarTitleDisplayMode="inline">
     {!list&&!err?<Text>正在读取…</Text>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     <Section listRowBackground={panelRowBackground()}>
@@ -214,7 +214,7 @@ function WrtLeasesPage({ active, version }: { active: Controller; version: numbe
   const {value:list,error:err}=useRouterDetail(active,"leases",()=>detailReads.leases(active),version,10000,page)
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle={list ? `在线设备 (${list.length})` : "在线设备"} navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={list ? `在线设备 (${list.length})` : "在线设备"} navigationBarTitleDisplayMode="inline">
     {!list&&!err?<Text>正在读取…</Text>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     <Section listRowBackground={panelRowBackground()} footer={<Text>来自 DHCP 租约，不含静态地址设备。</Text>}>
@@ -252,7 +252,7 @@ function DockerPage({ active }: { active: Controller }) {
   }
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle="Docker 管理" navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="Docker 管理" navigationBarTitleDisplayMode="inline">
     {!ov&&!overviewError?<Text>正在读取 Docker 概览…</Text>:null}
     {overviewError?<Text foregroundStyle="systemRed">{overviewError}</Text>:null}
     {!list&&!err?<Text>正在读取容器…</Text>:null}
@@ -316,7 +316,7 @@ function ImagePage({ active, x, onDone }: { active: Controller; x: DockerImage; 
 
   const page=useDetailPage()
   const pageScheme = usePageColorScheme(page)
-  return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemBackground" scrollContentBackground="hidden" navigationTitle="镜像" navigationBarTitleDisplayMode="inline">
+  return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="镜像" navigationBarTitleDisplayMode="inline">
     <Section listRowBackground={panelRowBackground()} header={<Text>镜像文件概览</Text>}>
       <Row title="标签" value={x.tags.join("\n")} />
       <Row title="容器" value={x.containers.join(", ")} />
@@ -342,7 +342,7 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
   const save = () => guarded(setBusy, async () => { await confirmed(`${active.name} · ${x.name}`, `将重启策略改为 ${policy}，不重启容器。`, () => detailWrite(active,"docker",() => saveContainerPolicy(active, x.id, policy))); setOrig(policy) })
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle={x.name} navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={x.name} navigationBarTitleDisplayMode="inline">
     {!d&&!err?<Text>正在读取…</Text>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     {d ? <Section listRowBackground={panelRowBackground()} header={<Text>容器概览</Text>}>
@@ -385,7 +385,7 @@ function DockerSettingsPage({ active }: { active: Controller }) {
   const save = () => s && guarded(setBusy, async () => { await confirmed(`${active.name} · dockerd`, "保存后将重启 Docker 服务，所有容器会短暂中断。", () => detailWrite(active,"docker",() => saveDockerSettings(active, s))) })
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle="Docker 参数" navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="Docker 参数" navigationBarTitleDisplayMode="inline">
     {!s&&!err?<Text>正在读取…</Text>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     {s ? <Section listRowBackground={panelRowBackground()} header={<Text>常规</Text>} footer={<Text>数据目录为只读（改动会让现有容器消失）。保存会重启 Docker。</Text>}>
@@ -414,7 +414,7 @@ function FrpPage({ active }: { active: Controller }) {
   const reload = () => setTimeout(() => setTick(t => t + 1), 1500)
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle="FRP 管理" navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="FRP 管理" navigationBarTitleDisplayMode="inline">
     {!info&&!err?<Text>正在读取…</Text>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     {info ? <Section listRowBackground={panelRowBackground()} header={<Text>服务</Text>}>
@@ -445,7 +445,7 @@ function FrpCommonPage({ active, info, onDone }: { active: Controller; info: Frp
 
   const page=useDetailPage()
   const pageScheme = usePageColorScheme(page)
-  return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemBackground" scrollContentBackground="hidden" navigationTitle="服务端参数" navigationBarTitleDisplayMode="inline">
+  return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="服务端参数" navigationBarTitleDisplayMode="inline">
     <Section listRowBackground={panelRowBackground()}>
       <Field title="服务器地址" value={addr} onChanged={setAddr} />
       <Field title="服务器端口" value={port} onChanged={setPort} />
@@ -467,7 +467,7 @@ function FrpProxyPage({ active, initial, onDone }: { active: Controller; initial
 
   const page=useDetailPage()
   const pageScheme = usePageColorScheme(page)
-  return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemBackground" scrollContentBackground="hidden" navigationTitle={initial ? initial.name : "添加规则"} navigationBarTitleDisplayMode="inline">
+  return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={initial ? initial.name : "添加规则"} navigationBarTitleDisplayMode="inline">
     <Section listRowBackground={panelRowBackground()}>
       <Field title="名称" value={name} onChanged={setName} />
       <Picker title="类型" pickerStyle="menu" value={type} onChanged={setType}><Text tag="tcp">TCP</Text><Text tag="udp">UDP</Text></Picker>
@@ -516,7 +516,7 @@ function SoftwarePage({ active }: { active: Controller }) {
     : [<Button title="安装" tint="systemBlue" action={() => run(p.name, "下载并安装；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [p.name])))} />]
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemBackground" scrollContentBackground="hidden" navigationTitle="软件管理" navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="软件管理" navigationBarTitleDisplayMode="inline">
     {installedError||availableError?<Text foregroundStyle="systemRed">{installedError||availableError}</Text>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     <Section listRowBackground={panelRowBackground()} header={<Text>磁盘空间</Text>} footer={<Text>软件包操作可能破坏系统，请谨慎。</Text>}><Text foregroundStyle="secondaryLabel">{disk || (diskData===undefined?"正在读取…":"-")}</Text></Section>
@@ -530,7 +530,7 @@ function SoftwarePage({ active }: { active: Controller }) {
       {updates.length ? <Button title="升级全部" tint="systemRed" disabled={busy} action={() => run(`${updates.length} 个软件包`, "升级全部可更新的软件包；可能重启服务，系统核心包升级有风险。", () => detailWrite(active,"software",() => pkgUpgrade(active, updates.map(p => p.name))))} /> : null}
     </Section>
     <Section listRowBackground={panelRowBackground()}>
-      <HStack spacing={0}>{([["available","可用"],["installed","已安装"],["updates","更新"]] as const).map(([value,title])=><Button key={value} buttonStyle="plain" action={()=>{setTab(value);setLimit(100)}}><Text fontWeight={tab===value?"semibold":"regular"} foregroundStyle="label" frame={{maxWidth:"infinity"}} background={<RoundedRectangle cornerRadius={18} frame={{height:36}} fill={tab===value?{light:"systemBackground",dark:"systemGray3"}:"clear"}/>}>{title}</Text></Button>)}</HStack>
+      <HStack spacing={4} padding={4} background={<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground"/>}>{([["available","可用"],["installed","已安装"],["updates","更新"]] as const).map(([value,title])=><Button key={value} buttonStyle="plain" action={()=>{setTab(value);setLimit(100)}}><Text font={13} fontWeight={tab===value?"semibold":"regular"} foregroundStyle={tab===value?"label":"secondaryLabel"} frame={{maxWidth:"infinity"}} background={<RoundedRectangle cornerRadius={10} frame={{height:32}} fill={tab===value?"secondarySystemGroupedBackground":"clear"}/>}>{title}</Text></Button>)}</HStack>
     </Section>
     <Section listRowBackground={panelRowBackground()} footer={<Text>{tab !== "installed" && !available ? "正在读取软件源（首次约十几秒）…" : shown.total > shown.items.length ? `显示 ${shown.items.length} / ${shown.total}，输入关键字缩小范围` : !installedData ? "正在读取…" : `共 ${shown.total} 项`}</Text>}>
       {shown.items.map(p => { const q = tab === "available" && installedNames.has(p.name) ? { ...p, installed: true, upgradeTo: updatesByName.get(p.name)?.upgradeTo } : p; return <PkgRow key={p.name + p.version} p={q} actions={swipeFor(q)} /> })}
@@ -543,7 +543,7 @@ function SoftwarePage({ active }: { active: Controller }) {
 function HelpPage({ onVisibility }: { onVisibility?: (open: boolean) => void }) {
   const showHelp = () => onVisibility?.(true), hideHelp = () => onVisibility?.(false)
   const pageScheme = usePageColorScheme()
-  return <Form preferredColorScheme={pageScheme} onAppear={showHelp} onDisappear={hideHelp} background="systemBackground" scrollContentBackground="hidden" navigationTitle="使用说明" navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} onAppear={showHelp} onDisappear={hideHelp} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="使用说明" navigationBarTitleDisplayMode="inline">
     <Section listRowBackground={panelRowBackground()} header={<Text>OpenWrt</Text>}>
       <Text>地址填路由器 LuCI 后台的 IP，端口为 LuCI 的端口（默认 80；开启 HTTPS 时通常 443）。用户名、密码是登录 LuCI 的账号。</Text>
     </Section>
@@ -615,7 +615,7 @@ function EditController({ initial, onDone }: { initial?: Controller; onDone: () 
 
   const showEdit = () => { entry.helpOpen = false; entry.sceneVis.appear() }, hideEdit = () => save(true)
   const pageScheme = usePageColorScheme()
-  return <Form preferredColorScheme={pageScheme} background="systemBackground" scrollContentBackground="hidden" navigationTitle={initial ? "编辑 OpenWrt" : "添加 OpenWrt"} navigationBarTitleDisplayMode="inline"
+  return <Form preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={initial ? "编辑 OpenWrt" : "添加 OpenWrt"} navigationBarTitleDisplayMode="inline"
     onAppear={showEdit} onDisappear={hideEdit}>
     <Section listRowBackground={panelRowBackground()} header={<Text>基本信息</Text>}>
       <TextField title="名称" value={name} onChanged={change("name",setName)} prompt="例如：家庭路由" />
@@ -657,7 +657,7 @@ function SettingsPage({ active, onChanged }: { active: Controller | null; onChan
   }
 
   const pageScheme = usePageColorScheme()
-  return <Form preferredColorScheme={pageScheme} background="systemBackground" scrollContentBackground="hidden" navigationTitle="面板设置" navigationBarTitleDisplayMode="inline">
+  return <Form preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板设置" navigationBarTitleDisplayMode="inline">
     <Section listRowBackground={panelRowBackground()} header={<HStack><Text>OpenWrt</Text><Spacer /><Text font={12} foregroundStyle="secondaryLabel">{`v${VERSION}`}</Text></HStack>}>
       {list.map(c => <NavigationLink key={c.id} destination={<EditController initial={c} onDone={reload} />}
           contextMenu={controllerHealth[c.id] === false && !revealed.includes(c.id) ? {menuItems:<Button title="展开地址" action={() => setRevealed(ids => ids.includes(c.id) ? ids : [...ids, c.id])} />} : undefined}
@@ -740,7 +740,7 @@ function Root() {
       </NavigationStack>
     </Tab>
     <Tab key="more" title="更多" systemImage="square.split.2x2" value="more">
-      <NavigationStack key="more-stack" background="systemBackground" scrollContentBackground="hidden">
+      <NavigationStack key="more-stack" background="systemGroupedBackground" scrollContentBackground="hidden">
         <MorePage selected={tab === "more"} onClose={dismiss} key={`more:${active?.id ?? "empty"}`} active={active} version={version} onChanged={bump} />
       </NavigationStack>
     </Tab>

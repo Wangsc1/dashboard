@@ -54,7 +54,7 @@ function respond(url){
   responder=respond;latest='v1.20.0';calls.length=0;draw(c,true,true);await flush();const tree=await settle()
   assert.equal(dot(tree),true);const line=coreLine(tree),native=line.type(line.props),detail=nodes(native,'Text').find(n=>text(n)==='v1.19.0')
   assert.ok(detail);assert.equal(detail.props.overlay.alignment,'topTrailing');const circle=detail.props.overlay.content;assert.equal(circle.type,'Circle');assert.equal(circle.props.fill,'systemGreen');assert.equal(circle.props.frame.width,6);assert.equal(circle.props.frame.height,6);assert.equal(circle.props.offset.x,5);assert.equal(circle.props.offset.y,-2)
-  assert.equal(native.props.overlay,undefined);assert.equal(native.props.spacing,14);assert.equal(native.props.padding.horizontal,16);assert.equal(detail.props.font,14);assert.equal(detail.props.lineLimit,1)
+  assert.equal(native.props.overlay,undefined);assert.equal(native.props.spacing,12);assert.equal(native.props.padding.horizontal,15);assert.equal(detail.props.font,13.5);assert.equal(detail.props.lineLimit,1)
   const plugin=rawNodes(tree,'MoreLine').find(n=>n.props.title==='插件版本');assert.equal(plugin.props.updateDot,undefined);assert.ok(!calls.some(n=>n.url.endsWith('/upgrade')));unmount()
  })
  await test('each selected/visible re-entry checks again; hidden, latest, unknown and failures show no dot',async()=>{

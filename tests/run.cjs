@@ -77,7 +77,7 @@ const pref = load('preferences'), api = load('api'), ui = load('settings-ui'), a
 function unmount() { for (const fn of cleanups.values()) fn(); cleanups.clear(); hooks = []; effects = [] }
 function render(fn, props, reset = false) { if (reset) unmount(); hookIndex = 0; effects = []; return fn(props) }
 async function flush() { const es = effects; effects = []; es.forEach(f => f()); for (let i = 0; i < 60; i++) await Promise.resolve() }
-function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','Panel','Note','Badge','Status'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
+function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','Panel','Note','Badge','Status','IconBadge','SectionTitle'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
 function nodes(tree, type) { const out = []; function visit(n) { if (!n || typeof n !== 'object') return; if (n.type === type) out.push(n); for (const x of n.props?.children ?? []) visit(x) } visit(unwrap(tree)); return out }
 function trailing(toolbar) { return toolbar?.type === 'Toolbar' ? nodes(toolbar,'ToolbarItem').find(n=>n.props.placement==='topBarTrailing')?.props.children[0] : toolbar?.topBarTrailing }
 function button(tree, title) { const b = nodes(tree, 'Button').find(b => b.props.title === title || b.props.accessibilityLabel === title || nodes(b,'Label').some(l => l.props.title === title) || nodes(b,'Text').some(t=>text(t).replace(/ /g,'')===title.replace(/ /g,''))); assert.ok(b, 'button: ' + title); return b }
@@ -462,7 +462,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.ok(nodes(tree, 'TextField').every(n => n.props.frame.height === 22))
       assert.equal(nodes(tree, 'ZStack').filter(n => n.props.frame?.width === 20 && n.props.frame?.height === 20).length, 0)
       assert.equal(nodes(tree, 'VStack').filter(n => n.props.frame?.minHeight === 20).length, 1)
-      const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 16)
+      const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
       assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.frame.maxWidth === 'infinity'))
     }
     api.forgetKernelConfig(c) // earlier tests share this source; this case covers the uncached first frame
@@ -533,18 +533,18 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     }
     calls.length = 0; const before = confirms.length
     render(ui.KernelConfigPage, { c }, true); await flush(); let tree = render(ui.KernelConfigPage, { c })
-    assert.equal(tree.type, 'ScrollView'); assert.equal(tree.props.navigationTitle, '代理配置'); assert.equal(tree.props.background, 'systemBackground')
+    assert.equal(tree.type, 'ScrollView'); assert.equal(tree.props.navigationTitle, '代理配置'); assert.equal(tree.props.background, 'systemGroupedBackground')
     assert.deepEqual(nodes(tree, 'TextField').map(n => n.props.title), ['混合端口', 'HTTP 端口', 'SOCKS5 端口', '透明代理端口', 'TProxy 端口', '绑定地址'])
     const widths = nodes(tree, 'TextField').map(n => n.props.frame.width)
     assert.ok(widths.every(w => w === 100), 'bind-address input width matches port inputs: ' + JSON.stringify(widths))
     assert.deepEqual(nodes(tree, 'TextField').map(n => n.props.value), ['7890', '80', '1080', '0', '65535', '*'])
     assert.deepEqual(nodes(tree, 'Toggle').map(n => n.props.value), [false, true, false])
     for (const [name, color] of [['wifi','systemBlue'], ['number','systemPurple'], ['link','systemGreen'], ['shield','systemPurple'], ['doc.text','systemGray']]) {
-      const icon = nodes(tree, 'Image').find(n => n.props.systemName === name); assert.equal(icon.props.foregroundStyle, color); assert.equal(icon.props.background, undefined)
+      const icon = nodes(tree, 'Image').find(n => n.props.systemName === name); assert.equal(icon.props.foregroundStyle, color); assert.equal(icon.props.background.type, 'RoundedRectangle')
     }
-    assert.ok(nodes(tree, 'TextField').every(n => n.props.background.style.light === '#E5E5EA'))
-    const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 16)
-    assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.background.props.fill.light === '#F2F2F7' && n.props.background.props.fill.dark === '#1C1C1E'))
+    assert.ok(nodes(tree, 'TextField').every(n => n.props.background.style === 'tertiarySystemFill'))
+    const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
+    assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.background.props.fill === 'secondarySystemGroupedBackground' && n.props.background.props.stroke?.strokeStyle?.lineWidth === 0.5))
     assert.ok(!nodes(tree, 'Button').some(n => ['规则模式', '全局模式', '直连模式'].includes(text(n))))
     const actions = [
       [() => nodes(tree, 'Toggle').find(n => n.props.title === 'IPv6').props.onChanged(false), { ipv6: false }],
@@ -739,7 +739,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const src = fs.readFileSync(path.join(root, 'settings-ui.tsx'), 'utf8')
     const forms = src.match(/<Form\b[^>]*>/g)
     assert.equal(forms.length, 1)
-    assert.ok(forms.every(form => form.includes('background="systemBackground"') && form.includes('scrollContentBackground="hidden"')))
+    assert.ok(forms.every(form => form.includes('background="systemGroupedBackground"') && form.includes('scrollContentBackground="hidden"')))
   })
   await test('日志设置移到运行日志顶部，保留已存值及保存行为，全局配置不再重复', () => {
     const before = pref.getPreferences()
@@ -841,7 +841,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.137'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.138'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1046,11 +1046,11 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     if (health === undefined) delete pref.controllerHealth[current.id]; else pref.controllerHealth[current.id] = health
     unmount(); pref.savePreferences(before)
   })
-  await test('面板及全部子表单使用白黑自适应页面底色和灰色原生分组行背景', () => {
+  await test('面板及全部子表单使用统一iOS分组底色与自适应分组卡片行背景', () => {
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     const body = src.slice(src.indexOf('function WrtInterfacesPage'), src.indexOf('type RootTab'))
     const forms = body.match(/<Form\b[^>]*>/g), sections = body.match(/<Section\b/g)
-    assert.ok(forms.length >= 12); assert.ok(forms.every(f => f.includes('background="systemBackground"') && f.includes('scrollContentBackground="hidden"')))
+    assert.ok(forms.length >= 12); assert.ok(forms.every(f => f.includes('background="systemGroupedBackground"') && f.includes('scrollContentBackground="hidden"')))
     assert.equal(sections.length, (body.match(/<Section listRowBackground=\{panelRowBackground\(\)\}/g) || []).length)
     const settings = fs.readFileSync(path.join(root, 'settings-ui.tsx'), 'utf8')
     for (const name of ['PanelSettingsSections', 'LogsPage']) {
@@ -1059,10 +1059,10 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       const scope = settings.slice(start, end < 0 ? undefined : end)
       assert.equal((scope.match(/<Section\b/g) || []).length, (scope.match(/<Section listRowBackground=\{panelRowBackground\(\)\}/g) || []).length)
     }
-    const bg = ui.panelRowBackground(); assert.equal(bg.type, 'RoundedRectangle'); assert.equal(bg.props.fill, 'secondarySystemBackground')
+    const bg = ui.panelRowBackground(); assert.equal(bg.type, 'RoundedRectangle'); assert.equal(bg.props.fill, 'secondarySystemGroupedBackground')
     for (const Page of [app.SettingsPage, app.EditController, ui.LogsPage]) {
       const tree = render(Page, { active: null, onChanged() {}, onDone() {} }, true)
-      for (const section of nodes(tree, 'Section')) assert.equal(section.props.listRowBackground.props.fill, 'secondarySystemBackground')
+      for (const section of nodes(tree, 'Section')) assert.equal(section.props.listRowBackground.props.fill, 'secondarySystemGroupedBackground')
       unmount()
     }
   })
@@ -1371,7 +1371,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(themeNative.props.modifiers,undefined,'theme panel must not add all-edge 16pt inset outside the fixed row')
       const themeRow=themePanel.props.children[0]
       assert.deepEqual(clone(themeRow.props.modifiers.steps),[['frame',{height:49,alignment:'center'}],['padding',{horizontal:16}],['frame',{maxWidth:'infinity'}]],'theme card total height is 49pt, not row height plus 32pt outer vertical padding')
-      for(const boundary of boundaries.filter(n=>n.props.contentInset===12)){const native=boundary.type(boundary.props);assert.equal(native.type,'VStack');assert.equal(native.props.alignment,'leading');assert.equal(native.props.padding,undefined);const steps=native.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],12);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,14);assert.equal(steps[2][1].props.fill,'secondarySystemBackground')}
+      for(const boundary of boundaries.filter(n=>n.props.contentInset===12)){const native=boundary.type(boundary.props);assert.equal(native.type,'VStack');assert.equal(native.props.alignment,'leading');assert.equal(native.props.padding,undefined);const steps=native.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],12);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground')}
       unmount()
     }
   })
@@ -1381,25 +1381,25 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(tree.props.navigationTitle,name)
     }
     const tree=render(pages.MorePage,{active:{...c,name:'P320'},selected:false,onChanged(){}},true)
-    assert.equal(tree.props.background,'systemBackground')
+    assert.equal(tree.props.background,'systemGroupedBackground')
     for(const title of ['运行信息','内核版本','插件版本','核心配置','代理配置','快捷管理','配置管理','订阅管理','附加规则','服务管理','核心操作','DNS 工具','域名查询'])assert.ok(text(tree).includes(title),title)
-    const tiles=nodes(tree,'VStack').filter(n=>n.props.modifiers?.steps?.some(s=>s[0]==='background'&&s[1]?.props?.cornerRadius===9))
+    const tiles=nodes(tree,'VStack').filter(n=>n.props.modifiers?.steps?.some(s=>s[0]==='background'&&s[1]?.props?.cornerRadius===14))
     assert.equal(tiles.length,3);assert.ok(tiles.every(n=>n.props.modifiers.steps[0][1].maxWidth==='infinity'))
     // Inspect explicit order, not just identical maxWidth props (which missed the 12pt inset).
-    const allPanels=nodes(tree,'VStack').filter(n=>[n.props.background,...(n.props.modifiers?.steps??[]).filter(s=>s[0]==='background').map(s=>s[1])].some(bg=>bg?.props?.cornerRadius===14&&bg.props.fill==='secondarySystemBackground'))
+    const allPanels=nodes(tree,'VStack').filter(n=>[n.props.background,...(n.props.modifiers?.steps??[]).filter(s=>s[0]==='background').map(s=>s[1])].some(bg=>bg?.props?.cornerRadius===18&&bg.props.fill==='secondarySystemGroupedBackground'))
     assert.equal(allPanels.length,7)
     const panels=allPanels.slice(1);assert.equal(panels.length,6)
     for(const panel of [panels[0],panels[1],panels[4],panels[5]]){assert.equal(panel.props.modifiers,undefined);assert.equal(panel.props.padding,undefined);assert.deepEqual(clone(panel.props.frame),{maxWidth:'infinity',alignment:'leading'})}
     // Scoped proposal/response derivation for ONLY these three modifiers; not a native renderer.
     // Pure model assumption: calls wrap inside -> outside. No host/component-boundary semantics are proved.
     function panelWidth(steps,proposal,intrinsic){let painted,contentProposal;function layout(i,width){if(i<0){contentProposal=width;return Math.min(width,intrinsic)}const [kind,value]=steps[i];if(kind==='padding')return layout(i-1,width-2*value)+2*value;if(kind==='frame'){assert.equal(value.minWidth,0);assert.equal(value.maxWidth,'infinity');layout(i-1,width);return width}if(kind==='background'){const reported=layout(i-1,width);painted=reported;return reported}throw Error('unexpected panel modifier: '+kind)}return {reported:layout(steps.length-1,proposal),painted,contentProposal}}
-    for(const [index,panel] of [[2,panels[2]],[3,panels[3]]]){const steps=panel.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],12);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,14);assert.equal(steps[2][1].props.fill,'secondarySystemBackground');assert.equal(panel.props.padding,undefined);assert.equal(panel.props.frame,undefined);assert.equal(panel.props.background,undefined);assert.equal(panel.props.spacing,index===2?0:8)
+    for(const [index,panel] of [[2,panels[2]],[3,panels[3]]]){const steps=panel.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],12);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground');assert.equal(panel.props.padding,undefined);assert.equal(panel.props.frame,undefined);assert.equal(panel.props.background,undefined);assert.equal(panel.props.spacing,index===2?0:8)
       for(const width of [320,374,430])for(const intrinsic of [100,width,1000]){const result=panelWidth(steps,width,intrinsic);assert.equal(result.reported,width);assert.equal(result.painted,width);assert.equal(result.contentProposal,width-24)}
       // Model-only counterexample: background inside padding paints 24pt narrower despite full outer frame.
       const wrong=[steps[1],steps[2],steps[0]],result=panelWidth(wrong,374,1000);assert.equal(result.reported,374);assert.equal(result.painted,350);assert.equal((374-result.painted)/2,12)
     }
     const quickLinks=nodes(panels[2],'NavigationLink');assert.equal(quickLinks.length,3);assert.ok(quickLinks.every(l=>l.props.frame.minWidth===0&&l.props.frame.maxWidth==='infinity'));assert.deepEqual(clone(tiles.map(t=>t.props.modifiers.steps[0][1])),Array(3).fill({minWidth:0,maxWidth:'infinity',minHeight:88,maxHeight:88,alignment:'center'}))
-    for(const tile of tiles){assert.deepEqual(tile.props.modifiers.steps.map(s=>s[0]),['frame','background']);assert.equal(tile.props.modifiers.steps[1][1].props.fill,'tertiarySystemGroupedBackground');assert.equal(tile.props.padding,undefined);assert.equal(tile.props.alignment,'center');const image=nodes(tile,'Image')[0],label=nodes(tile,'Text')[0];assert.deepEqual(clone(image.props.frame),{width:28,height:28,alignment:'center'});assert.deepEqual(clone(label.props.frame),{height:18,alignment:'center'});assert.equal(label.props.lineLimit,1)}
+    for(const tile of tiles){assert.deepEqual(tile.props.modifiers.steps.map(s=>s[0]),['frame','background']);assert.equal(tile.props.modifiers.steps[1][1].props.fill,'tertiarySystemGroupedBackground');assert.equal(tile.props.padding,undefined);assert.equal(tile.props.alignment,'center');const image=nodes(tile,'Image')[0],label=nodes(tile,'Text')[0];assert.deepEqual(clone(image.props.frame),{width:34,height:34});assert.deepEqual(clone(label.props.frame),{height:18,alignment:'center'});assert.equal(label.props.lineLimit,1)}
     assert.deepEqual(tiles.map(t=>nodes(t,'Image')[0].props.systemName),['gearshape','icloud.and.arrow.down','list.bullet']);assert.deepEqual(tiles.map(t=>nodes(t,'Image')[0].props.foregroundStyle),['systemOrange','systemIndigo','systemPurple'])
     assert.deepEqual(tiles.map(t=>text(t).trim()),['配置管理','订阅管理','附加规则'])
     assert.ok(!text(tree).includes('网页访问'));assert.ok(!tiles.some(t=>text(t).includes('运行日志')))
@@ -1426,17 +1426,17 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     directFailed=true;assert.deepEqual(clone(await api.loadRuntimeVersions(n)),{core:'未提供',app:'未提供',failed:true})
     directFailed=false;localFailed=false;direct={version:'plain-core'};calls.length=0;assert.deepEqual(clone(await api.loadRuntimeVersions(c)),{core:'plain-core',app:'不适用',failed:false});assert.ok(calls.every(x=>!x.url.endsWith('/ubus')))
   })
-  await test('更多版本行单独保留数值空间，白底及子页背景不使用分组灰底', async () => {
+  await test('更多版本行单独保留数值空间，全站及子页统一分组灰底', async () => {
     const n={...c,id:'runtime-visible',kind:'openwrt',plugin:'nikki',host:'runtime-ui.invalid',url:'http://runtime-ui.invalid',auto:false,cport:9090}
     responder=(url,init)=>{if(url.endsWith('/ubus')){const p=JSON.parse(init.body).params;return {body:{result:[0,p[1]==='session'?{ubus_rpc_session:'runtime-ui-session'}:p[2]==='version'?{app:'1.31.2',core:'alpha-94b13ae'}:{}]}}}return {body:url.endsWith('/version')?{version:'alpha-94b13ae'}:{mode:'rule'}}}
     render(pages.MorePage,{active:n,onChanged(){}},true);await flush();let tree=render(pages.MorePage,{active:n,onChanged(){}})
     for(const value of ['1.31.2','alpha-94b13ae']){const t=nodes(tree,'Text').find(x=>text(x)===value);assert.ok(t);assert.equal(t.props.fixedSize.horizontal,true)}
     const versionRow=nodes(tree,'HStack').find(x=>text(x).includes('alpha-94b13ae')&&!text(x).includes('运行时间'));assert.ok(!text(versionRow).includes('运行时间'))
-    assert.equal(tree.props.background,'systemBackground');unmount()
+    assert.equal(tree.props.background,'systemGroupedBackground');unmount()
     for(const [Page,props] of [[pages.DNSPage,{c:n}],[pages.ManagementPage,{c:n,kind:'profile'}],[ui.KernelConfigPage,{c:n}],[ui.LogsPage,{}],[app.SettingsPage,{active:n,onChanged(){}}]]){
-      tree=render(Page,props,true);assert.equal(tree.props.background,'systemBackground');if(tree.type==='Form')assert.equal(tree.props.scrollContentBackground,'hidden');unmount()
+      tree=render(Page,props,true);assert.equal(tree.props.background,'systemGroupedBackground');if(tree.type==='Form')assert.equal(tree.props.scrollContentBackground,'hidden');unmount()
     }
-    tree=render(app.Root,{},true);const stack=nodes(tree,'NavigationStack').find(x=>x.props.key==='more-stack');assert.equal(stack.props.scrollContentBackground,'hidden');assert.equal(stack.props.background,'systemBackground');unmount()
+    tree=render(app.Root,{},true);const stack=nodes(tree,'NavigationStack').find(x=>x.props.key==='more-stack');assert.equal(stack.props.scrollContentBackground,'hidden');assert.equal(stack.props.background,'systemGroupedBackground');unmount()
   })
   await test('真实进程时长：auxv时钟频率、32/64位大小端及proc启动时间校验', () => {
     for(const size of [4,8])for(const endian of ['LE','BE']){
@@ -1488,7 +1488,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       const row=nodes(tree,'HStack').find(x=>x.props.children?.some(y=>y?.type==='Image'&&y.props.systemName===icon))
       assert.ok(row);assert.equal(row.props.alignment,'center');assert.ok(row.props.children.some(y=>y?.type==='VStack'&&text(y).includes('运行时间')))
     }
-    assert.ok(nodes(tree,'VStack').some(x=>x.props.background?.props?.fill==='secondarySystemBackground'))
+    assert.ok(nodes(tree,'VStack').some(x=>x.props.background?.props?.fill==='secondarySystemGroupedBackground'))
     now+=5000;[...intervals.values()].find(x=>x.ms===1000).fn();tree=render(pages.MorePage,{active:n,onChanged(){}});assert.ok(text(tree).includes('9天 7时 35分 51秒'))
     tree.props.onDisappear();render(pages.MorePage,{active:n,onChanged(){}});await flush();assert.equal(intervals.size,0);unmount()
   })
@@ -1756,13 +1756,13 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     let release; responder = () => ({ wait: new Promise(r => { release = r }), status: 204 })
     const pending = cards(tree)[1].props.action(); tree = render(pages.GroupSection, { c, g, onChanged() {} })
     assert.ok(text(cards(tree)[1]).includes('B')); assert.equal(nodes(cards(tree)[1], 'Image').length, 0)
-    assert.equal(nodes(cards(tree)[1], 'VStack')[0].props.background.props.fill, 'systemBlue')
+    assert.equal(nodes(cards(tree)[1], 'VStack')[0].props.background.props.fill.light, 'rgba(52,133,235,0.11)')
     assert.equal(nodes(cards(tree)[0], 'Image').length, 0)
     await flush(); release(); await pending; await flush(); unmount()
     tree = await open(); responder = () => ({ status: 500 }); context.confirmResult = true
     await cards(tree)[1].props.action(); await flush(); tree = render(pages.GroupSection, { c, g, onChanged() {} })
     assert.equal(nodes(cards(tree)[0], 'Image').length, 0); assert.equal(nodes(cards(tree)[1], 'Image').length, 0)
-    assert.equal(nodes(cards(tree)[0], 'VStack')[0].props.background.props.fill, 'systemBlue')
+    assert.equal(nodes(cards(tree)[0], 'VStack')[0].props.background.props.fill.light, 'rgba(52,133,235,0.11)')
     responder = () => ({ status: 204 }); unmount()
   })
   await test('策略组：点标题和点箭头都能展开/收拢；节点卡片显示协议；重新进入保留最近一次测速延迟', async () => {

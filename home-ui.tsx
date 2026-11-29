@@ -3,13 +3,28 @@ import { Overview, WrtInfo, fmtBytes, fmtSpeed, fmtUptime } from "./api"
 import { CpuUsage, OverviewHistory } from "./openwrt-metrics"
 import { InlineCanvasPlot } from "./plot-view"
 export const HOME_BG = "systemGroupedBackground"
-const INK="label",PANEL="secondarySystemGroupedBackground",CARD_RADIUS=18
-const CARD_STROKE={shapeStyle:{light:"rgba(60,60,67,0.08)",dark:"rgba(255,255,255,0.09)"},strokeStyle:{lineWidth:0.5}}
+export const CARD_BG = "secondarySystemGroupedBackground"
+export const CARD_RADIUS = 18
+export const CARD_STROKE = {shapeStyle:{light:"rgba(60,60,67,0.08)",dark:"rgba(255,255,255,0.09)"},strokeStyle:{lineWidth:0.5}}
+const INK="label",PANEL=CARD_BG
+const SYSTEM_HEX:Record<string,string>={
+  systemBlue:"#3485eb",systemOrange:"#ff9500",systemGreen:"#22a06b",systemRed:"#ef4444",
+  systemPurple:"#9b6be3",systemIndigo:"#5856d6",systemTeal:"#00a8b5",systemGray:"#8e8e93",
+  secondaryLabel:"#8e8e93",tertiaryLabel:"#8e8e93",
+}
 function hexTint(color:string,alpha:number):string {
-  const m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())
+  const raw=SYSTEM_HEX[color]??color
+  const m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(raw.trim())
   if(!m)return color
   const h=m[1].length===3?m[1].split('').map(c=>c+c).join(''):m[1]
   return `rgba(${parseInt(h.slice(0,2),16)},${parseInt(h.slice(2,4),16)},${parseInt(h.slice(4,6),16)},${alpha})`
+}
+export function tintSurface(color:string,lightAlpha=0.12,darkAlpha=0.20):{light:string;dark:string} {
+  return {light:hexTint(color,lightAlpha),dark:hexTint(color,darkAlpha)}
+}
+export function IconBadge({icon,color,size=26}:{icon:string;color:string;size?:number}) {
+  const radius=Math.max(6,Math.round(size*0.3))
+  return <Image systemName={icon} font={Math.round(size*5.2)/10} fontWeight="semibold" foregroundStyle={color as any} frame={{width:size,height:size}} background={<RoundedRectangle cornerRadius={radius} fill={tintSurface(color)}/>}/>
 }
 declare var Animation: any
 function animationApi(): any {
