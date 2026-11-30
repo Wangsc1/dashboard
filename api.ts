@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.143"
+export const VERSION = "1.144"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -441,7 +441,7 @@ export async function setMode(c: Controller, mode: string) { await patchConfig(c
 export async function loadGroups(c0: Controller, options: { includeGlobal?: boolean } = {}): Promise<Group[]> {
   const c = await cc(c0)
   {
-    const [j, pj] = await Promise.all([http(c, "/proxies"), http(c, "/providers/proxies").catch(() => ({}))])
+    const [j, pj] = await Promise.all([http(c, "/proxies"), fetchProvidersRaw(c, "proxies").catch(() => ({}))])
     const all: Record<string, any> = j.proxies ?? {}, providerNodes: Record<string, any> = {}, providerNames: Record<string, string> = {}
     const testableProviders = new Set<string>()
     for (const [name, provider] of Object.entries<any>(pj.providers ?? {})) {
@@ -756,7 +756,24 @@ export function parseProviders(j: any, kind: "proxies" | "rules"): Provider[] {
     count: kind === "proxies" ? (Array.isArray(p.proxies) ? p.proxies.length : null) : (typeof p.ruleCount === "number" ? p.ruleCount : null),
     updatedAt: typeof p.updatedAt === "string" && Date.parse(p.updatedAt)>0 ? p.updatedAt : "", behavior: p.behavior, format: p.format }))
 }
-export async function loadProviders(c: Controller, kind: "proxies" | "rules") { return parseProviders(await http(await cc(c), "/providers/"+kind),kind) }
+const pendingProviders = new Map<string, Promise<any>>()
+async function fetchProvidersRaw(c: Controller, kind: "proxies" | "rules"): Promise<any> {
+  const key = JSON.stringify([c.id, c.url, kind, getSecret(c.id), customHeaders()])
+  const existing = pendingProviders.get(key)
+  if (existing) return existing
+  const req = http(c, "/providers/" + kind)
+  pendingProviders.set(key, req)
+  try { return await req } finally { if (pendingProviders.get(key) === req) pendingProviders.delete(key) }
+}
+export function providerLoadError(error: unknown): string {
+  if (error instanceof ControllerHTTPError) {
+    if (error.message.includes("404")) return "代理来源读取失败：当前内核不支持代理提供者接口。"
+    if (error.message.includes("认证失败")) return "代理来源读取失败：控制器认证失败，请检查密钥。"
+    return "代理来源读取失败：" + error.message
+  }
+  return "代理来源读取超时或网络异常，请稍后重试。"
+}
+export async function loadProviders(c: Controller, kind: "proxies" | "rules") { return parseProviders(await fetchProvidersRaw(await cc(c), kind), kind) }
 export async function updateProvider(c: Controller, kind: "proxies" | "rules", name: string) { await http(await cc(c), "/providers/"+kind+"/"+enc(name), { method: "PUT" }) }
 function requireNikki(c: Controller) { if (c.kind !== "openwrt" || c.plugin !== "nikki") throw new Error("仅支持 Nikki 的 LuCI RPC；当前来源不是 Nikki") }
 export async function nikkiInfo(c: Controller): Promise<{ app: string; core: string }> { requireNikki(c); const j = await ubus(c,"luci.nikki","version"); return { app: String(j.app || "未提供"), core: String(j.core || "未提供") } }

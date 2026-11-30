@@ -840,7 +840,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.143'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.144'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -2296,6 +2296,36 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     ruleTree = render(pages.NikkiRuleEditor, { c: nikkiDev, base: baseSnap, value: baseSnap.rules[1], entryKey: 'e2', done() {} })
     assert.equal(nodes(ruleTree, 'TextField').find(f => f.props.title === '匹配内容').props.value, '192.0.2.0/24')
     assert.equal(nodes(ruleTree, 'TextField').find(f => f.props.title === '匹配内容').props.autocorrectionDisabled, true)
+    unmount(); responder = () => ({ status: 204 })
+  })
+  await test('v1.144代理页代理来源：同来源并发合并去重、错误独立显示在代理来源区块并成功后清除', async () => {
+    const dev = { id: 'proxy-provider-dedup', name: 'Dedup', kind: 'clash', url: 'http://provider-dedup.invalid' }
+    let release, providerCalls = 0, failProviders = false
+    const wait = new Promise(r => { release = r })
+    responder = url => {
+      if (url.endsWith('/providers/proxies')) {
+        providerCalls++
+        if (failProviders) return { throw: 'timeout' }
+        return { wait, body: { providers: { SubA: { type: 'Proxy', vehicleType: 'HTTP', proxies: [{ name: 'N1', type: 'Shadowsocks' }], updatedAt: '2026-10-20T00:00:00Z' } } } }
+      }
+      if (url.endsWith('/configs')) return { body: { mode: 'rule' } }
+      return { body: { proxies: { G: { type: 'Selector', all: ['N1'], now: 'N1' }, N1: { type: 'Shadowsocks' } } } }
+    }
+    const p1 = api.loadGroups(dev), p2 = api.loadProviders(dev, 'proxies')
+    await flush(); assert.equal(providerCalls, 1, 'concurrent loadGroups + loadProviders must share in-flight /providers/proxies')
+    release(); const [gs, ps] = await Promise.all([p1, p2]); assert.equal(gs.length, 1); assert.equal(ps.length, 1)
+
+    failProviders = true
+    render(pages.ProxiesPage, { active: dev, version: 0, selected: true }, true); await flush()
+    let tree = render(pages.ProxiesPage, { active: dev, version: 0, selected: true })
+    const full = text(tree), groupIdx = full.indexOf('策略组'), provIdx = full.indexOf('代理来源'), errIdx = full.indexOf('代理来源读取超时或网络异常')
+    assert.ok(groupIdx >= 0 && provIdx > groupIdx && errIdx > provIdx, 'provider error must render under 代理来源, not 策略组')
+    assert.ok(!full.includes('显示的0是已加载数量'))
+
+    failProviders = false
+    render(pages.ProxiesPage, { active: dev, version: 1, selected: true }); await flush()
+    tree = render(pages.ProxiesPage, { active: dev, version: 1, selected: true })
+    assert.ok(!text(tree).includes('代理来源读取超时或网络异常'), 'successful reload clears previous provider error')
     unmount(); responder = () => ({ status: 204 })
   })
   console.log(`\n${count} tests passed. All fetch, Storage, Keychain, iCloud and UI bindings were mocked; no device/remote effects executed.`)
