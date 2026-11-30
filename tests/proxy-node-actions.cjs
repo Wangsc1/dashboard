@@ -164,10 +164,11 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
   const a=owner(pages.ProxyNodeDetailPage);responder=()=>({body:{type:'VMess',udp:true,alive:false}})
   let t=a.render({c:device,name});await settle();t=a.render();assert.equal(t.props.navigationTitle,name);assert.ok(text(t).includes('UDP 转发'));assert.ok(text(t).includes('支持'));assert.ok(text(t).includes('最近探测状态'));assert.ok(text(t).includes('未存活'));assert.ok(!/延迟历史|最高|最近错误/.test(text(t)))
   assert.equal(t.type,'ScrollView');assert.equal(t.props.background,'systemGroupedBackground');assert.ok(['light','dark'].includes(t.props.preferredColorScheme))
-  const box=nodes(t,'VStack').find(n=>n.props.background?.type==='RoundedRectangle');assert.ok(box);assert.equal(box.props.background.props.fill,'secondarySystemGroupedBackground');assert.equal(box.props.background.props.cornerRadius,18)
-  assert.equal(nodes(box,'Divider').length,1);assert.equal(nodes(box,'HStack').length,2)
+  const box=nodes(t,'VStack').find(n=>n.props.background?.type==='RoundedRectangle'&&text(n).includes('代理类型'));assert.ok(box);assert.equal(box.props.background.props.fill,'secondarySystemGroupedBackground');assert.equal(box.props.background.props.cornerRadius,18)
+  assert.equal(nodes(box,'Divider').length,2);assert.equal(nodes(box,'HStack').length,3)
   const rows=nodes(box,'HStack');assert.equal(text(rows[0].props.children[0]),'代理类型');assert.equal(text(rows[0].props.children.at(-1)),'VMess');assert.equal(rows[0].props.children.at(-1).props.foregroundStyle,'secondaryLabel')
-  assert.equal(text(rows[1].props.children[0]),'UDP 转发');assert.equal(text(rows[1].props.children.at(-1)),'支持');assert.equal(rows[1].props.children.at(-1).props.foregroundStyle,'secondaryLabel');a.close()
+  assert.equal(text(rows[1].props.children[0]),'UDP 转发');assert.equal(text(rows[1].props.children.at(-1)),'支持');assert.equal(rows[1].props.children.at(-1).props.foregroundStyle,'secondaryLabel')
+  assert.equal(text(rows[2].props.children[0]),'最近探测状态');assert.equal(text(rows[2].props.children.at(-1)),'未存活');a.close()
   for(const udp of [undefined,false]){const view=owner(pages.ProxyNodeDetailPage);responder=()=>({body:{udp,history:[{delay:99}],xudp:true,alive:true}});view.render({c:device,name});await settle();const tree=view.render();assert.ok(text(tree).includes(udp===false?'不支持':'内核未提供'));assert.ok(!/延迟历史|99/.test(text(tree)));view.close()}
   for(const kind of ['failure','unmount','disappear','source']){
    const b=owner(pages.ProxyNodeDetailPage),wait=deferred();responder=()=>({wait:wait.promise,status:kind==='failure'?404:200,body:{type:'OLD-DETAIL'}})

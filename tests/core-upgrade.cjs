@@ -9,7 +9,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
 const upgrades=()=>calls.filter(x=>x.url.endsWith('/upgrade'))
 const versionCalls=()=>calls.filter(x=>x.url.endsWith('/version'))
 function rawNodes(tree,name){const out=[];function walk(n){if(!n||typeof n!=='object')return;if(n.type?.name===name)out.push(n);for(const child of n.props?.children??[])walk(child)}walk(tree);return out}
-const core=tree=>rawNodes(tree,'MoreLine').find(n=>n.props.title==='内核版本')
+const core=tree=>rawNodes(tree,'MoreMetricTile').find(n=>n.props.title==='内核版本')
 const message=tree=>text(tree.props.overlay?.content).trim()
 let posts,reads,after,before,postResult
 function scenario({versions=[next],pre=old,post={body:{status:'ok'}}}={}){
@@ -26,7 +26,7 @@ const timer=context.setTimeout
 context.setTimeout=(fn,ms)=>{if(ms===1000)fn();return 1} // finite waits immediate; retain notices for assertions
 ;(async()=>{
  await test('upgrade remains first arrow.up.circle; unchanged one-layer confirmation; cancellation has zero requests',async()=>{
-  scenario();let tree=await page();const panel=rawNodes(tree,'MorePanel').find(n=>rawNodes(n,'MoreLine').some(x=>x.props.title==='升级核心')),lines=rawNodes(panel,'MoreLine')
+  scenario();let tree=await page();const panel=rawNodes(tree,'MorePanel').find(n=>rawNodes(n,'MoreActionCell').some(x=>x.props.title==='升级核心')),lines=rawNodes(panel,'MoreActionCell')
   assert.equal(JSON.stringify(lines.map(x=>x.props.title)),JSON.stringify(['升级核心','重启核心','重载配置','更新GEO']));assert.equal(lines[0].props.icon,'arrow.up.circle')
   calls.length=0;context.confirmResult=false;const count=confirms.length;await button(tree,'升级核心').props.action();assert.equal(calls.length,0);assert.equal(confirms.length,count+1)
   assert.equal(JSON.stringify(confirms.at(-1)),JSON.stringify({title:'升级核心',message:'将下载并替换核心，可能重启并短暂中断代理服务。是否继续？',confirmLabel:'确认升级',cancelLabel:'取消'}));assert.equal(button(draw(),'升级核心').props.disabled,false)
@@ -35,8 +35,8 @@ context.setTimeout=(fn,ms)=>{if(ms===1000)fn();return 1} // finite waits immedia
  await test('changed live version confirms upgrade, auto-refreshes displayed version and clears latest green dot',async()=>{
   scenario();secrets.set('neko_secret_'+c.id,'direct-token');let tree=await page();assert.equal(core(tree).props.updateDot,true)
   calls.length=0;await button(tree,'升级核心').props.action();tree=draw();assert.equal(posts,1);assert.equal(upgrades().length,1);assert.equal(versionCalls().length,2)
-  assert.equal(upgrades()[0].init.method,'POST');assert.equal(upgrades()[0].init.body,undefined);assert.equal(upgrades()[0].init.headers.Authorization,'Bearer direct-token');assert.equal(core(tree).props.detail,next);assert.equal(core(tree).props.updateDot,false);assert.equal(message(tree),'核心升级成功');assert.equal(button(tree,'升级核心').props.disabled,false)
-  unmount();tree=draw(c,true);assert.equal(core(tree).props.detail,next);unmount()
+  assert.equal(upgrades()[0].init.method,'POST');assert.equal(upgrades()[0].init.body,undefined);assert.equal(upgrades()[0].init.headers.Authorization,'Bearer direct-token');assert.equal(core(tree).props.value,next);assert.equal(core(tree).props.updateDot,false);assert.equal(message(tree),'核心升级成功');assert.equal(button(tree,'升级核心').props.disabled,false)
+  unmount();tree=draw(c,true);assert.equal(core(tree).props.value,next);unmount()
  })
  await test('same version online, no baseline, empty/unknown versions and timeout never claim upgrade success; polling bounded',async()=>{
   for(const options of [{versions:[old]},{pre:{status:500},versions:[next]},{versions:[{body:{version:'unknown'}}]},{versions:[{throw:'timeout'}]},{versions:[{body:{}}]}]){
@@ -46,7 +46,7 @@ context.setTimeout=(fn,ms)=>{if(ms===1000)fn();return 1} // finite waits immedia
  })
  await test('POST disconnect/timeout plus recovery to changed version succeeds, but same-version restart remains unconfirmed',async()=>{
   for(const post of [{throw:'connection reset after restart'},{throw:'timeout'}]){
-   scenario({post,versions:[{throw:'restarting'},{status:503},next]});const tree=await page();calls.length=0;await button(tree,'升级核心').props.action();assert.equal(posts,1);assert.equal(versionCalls().length,4);assert.equal(message(draw()),'核心升级成功');assert.equal(core(draw()).props.detail,next);unmount()
+   scenario({post,versions:[{throw:'restarting'},{status:503},next]});const tree=await page();calls.length=0;await button(tree,'升级核心').props.action();assert.equal(posts,1);assert.equal(versionCalls().length,4);assert.equal(message(draw()),'核心升级成功');assert.equal(core(draw()).props.value,next);unmount()
   }
   scenario({post:{throw:'reset'},versions:[{throw:'down'},old]});const tree=await page();await button(tree,'升级核心').props.action();assert.equal(posts,1);assert.ok(message(draw()).startsWith('尚未确认'));unmount()
  })
@@ -100,8 +100,8 @@ context.setTimeout=(fn,ms)=>{if(ms===1000)fn();return 1} // finite waits immedia
   scenario();const stale=deferred(),original=api.loadRuntimeVersions;let callback
   api.loadRuntimeVersions=async(_c,update)=>{callback=update;return stale.promise}
   try{
-   const tree=await page();await button(tree,'升级核心').props.action();assert.equal(core(draw()).props.detail,next);assert.equal(core(draw()).props.updateDot,false)
-   callback({core:old,app:'不适用',failed:false});stale.resolve({core:old,app:'不适用',failed:false});await flush();assert.equal(core(draw()).props.detail,next);assert.equal(core(draw()).props.updateDot,false)
+   const tree=await page();await button(tree,'升级核心').props.action();assert.equal(core(draw()).props.value,next);assert.equal(core(draw()).props.updateDot,false)
+   callback({core:old,app:'不适用',failed:false});stale.resolve({core:old,app:'不适用',failed:false});await flush();assert.equal(core(draw()).props.value,next);assert.equal(core(draw()).props.updateDot,false)
   }finally{stale.resolve({core:old,app:'不适用',failed:false});api.loadRuntimeVersions=original;unmount()}
  })
  console.log('All '+count+' verified-core-upgrade regression groups passed (mock IO only; no real upgrade).')

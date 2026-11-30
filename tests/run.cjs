@@ -77,7 +77,7 @@ const pref = load('preferences'), api = load('api'), ui = load('settings-ui'), a
 function unmount() { for (const fn of cleanups.values()) fn(); cleanups.clear(); hooks = []; effects = [] }
 function render(fn, props, reset = false) { if (reset) unmount(); hookIndex = 0; effects = []; return fn(props) }
 async function flush() { const es = effects; effects = []; es.forEach(f => f()); for (let i = 0; i < 60; i++) await Promise.resolve() }
-function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','Panel','Note','Badge','Status','IconBadge','SectionTitle'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
+function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','MoreMetricTile','MoreBentoCard','MoreActionCell','MoreDnsCell','Panel','Note','Badge','Status','IconBadge','StatusPill','MiniPill','BentoStat','UsageBar','SettingsRow','SpecRow','ActionTile','SectionTitle'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
 function nodes(tree, type) { const out = []; function visit(n) { if (!n || typeof n !== 'object') return; if (n.type === type) out.push(n); for (const x of n.props?.children ?? []) visit(x) } visit(unwrap(tree)); return out }
 function trailing(toolbar) { return toolbar?.type === 'Toolbar' ? nodes(toolbar,'ToolbarItem').find(n=>n.props.placement==='topBarTrailing')?.props.children[0] : toolbar?.topBarTrailing }
 function button(tree, title) { const b = nodes(tree, 'Button').find(b => b.props.title === title || b.props.accessibilityLabel === title || nodes(b,'Label').some(l => l.props.title === title) || nodes(b,'Text').some(t=>text(t).replace(/ /g,'')===title.replace(/ /g,''))); assert.ok(b, 'button: ' + title); return b }
@@ -463,7 +463,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'ZStack').filter(n => n.props.frame?.width === 20 && n.props.frame?.height === 20).length, 0)
       assert.equal(nodes(tree, 'VStack').filter(n => n.props.frame?.minHeight === 20).length, 1)
       const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
-      assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.frame.maxWidth === 'infinity'))
+      assert.equal(cards.length, 5); assert.ok(cards.every(n => n.props.frame.maxWidth === 'infinity'))
     }
     api.forgetKernelConfig(c) // earlier tests share this source; this case covers the uncached first frame
     let tree = render(ui.KernelConfigPage, { c }, true); check(tree)
@@ -544,7 +544,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     }
     assert.ok(nodes(tree, 'TextField').every(n => n.props.background.style === 'tertiarySystemFill'))
     const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
-    assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.background.props.fill === 'secondarySystemGroupedBackground' && n.props.background.props.stroke?.strokeStyle?.lineWidth === 0.5))
+    assert.equal(cards.length, 5); assert.ok(cards.every(n => n.props.background.props.fill === 'secondarySystemGroupedBackground' && n.props.background.props.stroke?.strokeStyle?.lineWidth === 0.5))
     assert.ok(!nodes(tree, 'Button').some(n => ['规则模式', '全局模式', '直连模式'].includes(text(n))))
     const actions = [
       [() => nodes(tree, 'Toggle').find(n => n.props.title === 'IPv6').props.onChanged(false), { ipv6: false }],
@@ -759,11 +759,10 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   await test('运行日志UI：四级过滤、搜索、刷新、复制全部与清空确认', async () => {
     pref.clearLogs(); pref.recordEvent('start', true); pref.recordEvent('login', false)
     let tree = render(ui.LogsPage, {}, true), menu = trailing(tree.props.toolbar)
-    assert.equal(nodes(tree, 'Section').length, 1)
+    assert.equal(nodes(tree, 'Section').length, 2)
     assert.ok(!text(tree).includes('条日志 · 当前'))
-    const children = nodes(tree, 'Section')[0].props.children
-    const toggleIndex = children.findIndex(n => n.type === 'Toggle')
-    assert.equal(children[toggleIndex + 1].type, 'VStack')
+    const logRows = nodes(tree, 'Section')[1].props.children.filter(Boolean)
+    assert.equal(logRows[0].type, 'VStack')
     assert.equal(pref.getLogs().length, 2)
     assert.equal(nodes(menu, 'Button').length, 8)
     assert.ok(!nodes(menu, 'Button').some(n => n.props.title === '复制停顿诊断'))
@@ -841,7 +840,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.138'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.139'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1164,7 +1163,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     seen.length = 0; await api.saveDockerSettings(router, { logLevel: 'info', httpProxy: '', httpsProxy: '', noProxy: '' }); assert.ok(seen.some(x => x.method === 'commit' && x.args.config === 'dockerd')); assert.ok(seen.some(x => x.obj === 'rc' && x.args.name === 'dockerd'))
     await assert.rejects(() => api.saveContainerPolicy(router, 'f01e8c0c992d37147ed051e6', 'bad'))
     await api.saveContainerPolicy(router, 'f01e8c0c992d37147ed051e6', 'unless-stopped'); assert.ok(seen.some(x => x.obj === 'docker.container' && x.method === 'update'))
-    const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(fs.readFileSync(path.join(root, 'docker-icon.ts'), 'utf8').includes('DOCKER_PNG_BASE64')); assert.ok(src.includes('UIImage.fromBase64String')); assert.ok(src.includes('<DockerLogo')); assert.ok(src.includes('title="保存"')); assert.ok(!src.includes('保存并重启')); assert.ok(!src.includes('title="保持"')); assert.ok(!src.includes('点进可编辑')); assert.ok(src.includes('<DockerLogo size={22} mono />')); assert.ok(!src.includes('SecureField title="Token')); assert.ok(!src.includes('title="Docker 管理" systemImage="shippingbox"')); assert.ok(!src.includes('title="刷新" systemImage="arrow.clockwise" action={() => setTick'))
+    const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(fs.readFileSync(path.join(root, 'docker-icon.ts'), 'utf8').includes('DOCKER_PNG_BASE64')); assert.ok(src.includes('UIImage.fromBase64String')); assert.ok(src.includes('<DockerLogo')); assert.ok(src.includes('title="保存"')); assert.ok(!src.includes('保存并重启')); assert.ok(!src.includes('title="保持"')); assert.ok(!src.includes('点进可编辑')); assert.ok(src.includes('<DockerLogo size={20} />')); assert.ok(!src.includes('SecureField title="Token')); assert.ok(!src.includes('title="Docker 管理" systemImage="shippingbox"')); assert.ok(!src.includes('title="刷新" systemImage="arrow.clockwise" action={() => setTick'))
     const ov = await api.loadDockerOverview(router); assert.equal(ov.version, '29.6.1'); assert.equal(ov.api, '1.59'); assert.equal(ov.root, '/opt/docker')
   })
   await test('1.5.46 Docker容器详情/操作与镜像列表/删除', async () => {
@@ -1205,7 +1204,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     await api.pkgRemove(router, ['htop']); await api.pkgUpgrade(router, ['nikki']); await api.pkgUpdateLists(router)
     for (const bad of [['a b'], ['../x'], ['x;rm'], ['-f'], []]) { await assert.rejects(() => api.pkgInstall(router, bad)); await assert.rejects(() => api.pkgRemove(router, bad)) }
     const d = await api.loadDiskUsage(router); assert.equal(d.size, 20957446144); assert.equal(d.avail, 19443449856); assert.equal(d.used, 20957446144 - 19443449856)
-    const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('title="软件管理"')); assert.ok(src.includes('function SoftwarePage')); assert.ok(src.includes('<NavigationLink destination={<LogsPage />}><Label title="运行日志"')); assert.ok(src.indexOf('title="软件管理"') < src.indexOf('title="运行日志"', src.indexOf('title="软件管理"'))); assert.ok(!src.includes('setPage("logs")')); assert.ok(src.includes('<Button title="安装" tint="systemBlue"')); assert.ok(src.includes('<Button title="卸载" tint="systemRed"')); assert.ok(src.includes('<Button title="升级" tint="systemBlue"')); assert.ok(!src.includes('Dialog.actionSheet')); assert.ok(!src.includes('title="安装" systemImage')); assert.ok(!/(停止|启动|删除|卸载|升级|安装)" systemImage/.test(src)); assert.ok(!/title="重启" systemImage="arrow.clockwise" tint=/.test(src)) // 左滑按钮纯文字
+    const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('title="软件管理"')); assert.ok(src.includes('function SoftwarePage')); assert.ok(src.includes('<NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志"')); assert.ok(src.indexOf('title="软件管理"') < src.indexOf('title="运行日志"', src.indexOf('title="软件管理"'))); assert.ok(!src.includes('setPage("logs")')); assert.ok(src.includes('<Button title="安装" tint="systemBlue"')); assert.ok(src.includes('<Button title="卸载" tint="systemRed"')); assert.ok(src.includes('<Button title="升级" tint="systemBlue"')); assert.ok(!src.includes('Dialog.actionSheet')); assert.ok(!src.includes('title="安装" systemImage')); assert.ok(!/(停止|启动|删除|卸载|升级|安装)" systemImage/.test(src)); assert.ok(!/title="重启" systemImage="arrow.clockwise" tint=/.test(src)) // 左滑按钮纯文字
   })
   await test('1.5.46 面板管理地址打码；FRP页Token完整显示可编辑', () => {
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
@@ -1216,7 +1215,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   await test('1.5.46 面板设置页布局：外观设置在添加OpenWrt下；全局配置在路由器详情最上；运行日志在软件管理后', () => {
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'), body = src.slice(src.indexOf('function SettingsPage'), src.indexOf('function MorePage'))
     const at = s => body.indexOf(s)
-    assert.ok(at('title="添加 OpenWrt"') < at('<Text>路由器详情</Text>')); assert.ok(!src.includes('AppearancePage'))
+    assert.ok(at('>添加 OpenWrt<') < at('<Text>路由器详情</Text>')); assert.ok(!src.includes('AppearancePage'))
     assert.ok(!body.includes('全局配置')); assert.ok(body.indexOf('<PanelSettingsSections') > body.lastIndexOf('title="运行日志"')); assert.ok(body.indexOf('title="软件管理"') < body.indexOf('title="运行日志"', body.indexOf('title="软件管理"')))
     assert.ok(!src.includes('page === "appearance"') && !src.includes('page === "global"') && !src.includes('setPage("appearance")') && !src.includes('setPage("global")'))
   })
@@ -1267,7 +1266,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     setList(listControllers())
     setTimeout(onChanged, 500)`)
     assert.ok(source.includes('trailingSwipeActions={{ allowsFullSwipe: false')); assert.ok(source.includes('title="删除" tint="systemRed" action={() => remove(c.id)}')); assert.ok(!source.includes('onDelete={onDelete}'))
-    assert.ok(source.includes('<Spacer /><Text font={12} foregroundStyle="secondaryLabel">{`v${VERSION}`}</Text>')); assert.ok(!source.includes('非官方实现'))
+    assert.ok(source.includes('<Spacer /><Text font={11} fontWeight="medium" foregroundStyle="secondaryLabel"') && source.includes('{`v${VERSION}`}')); assert.ok(!source.includes('非官方实现'))
   })
   await test('1.5提供者：真实数量/类型/更新时间及URL编码更新', async () => {
     const xs = api.parseProviders({providers:{'A / B':{type:'Proxy',vehicleType:'HTTP',proxies:[{},{}],updatedAt:'2026-10-20T00:00:00Z'},inline:{type:'Proxy',vehicleType:'Inline'}}},'proxies')
@@ -1361,53 +1360,42 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   await test('添加OpenWrt同样返回自动保存，无右上保存按钮', () => {
     const tree=render(app.EditController,{onDone(){}},true);assert.equal(tree.props.navigationTitle,'添加 OpenWrt');assert.equal(tree.props.toolbar,undefined);assert.ok(tree.props.onDisappear);unmount()
   })
-  await test('MorePanel函数组件边界不用padding业务prop，内部12pt链不变（结构检查，非宿主验收）', () => {
+  await test('MorePanel函数组件边界不用padding业务prop，内部inset链不变（结构检查，非宿主验收）', () => {
     for(const active of [c,{...c,kind:'openwrt',plugin:'nikki'}]){
       const tree=render(pages.MorePage,{active,selected:false,onChanged(){}},true),boundaries=[]
       // Deliberately do NOT call unwrap: it discards custom-component boundary props.
       function visit(node){if(!node||typeof node!=='object')return;if(typeof node.type==='function'&&node.type.name==='MorePanel')boundaries.push(node);for(const child of node.props?.children??[])visit(child)}
-      visit(tree);assert.equal(boundaries.length,7);assert.ok(boundaries.every(n=>!Object.prototype.hasOwnProperty.call(n.props,'padding')));assert.deepEqual(boundaries.map(n=>n.props.contentInset),[undefined,undefined,undefined,12,12,undefined,undefined])
-      const themePanel=boundaries[0],themeNative=themePanel.type(themePanel.props)
-      assert.equal(themeNative.props.modifiers,undefined,'theme panel must not add all-edge 16pt inset outside the fixed row')
-      const themeRow=themePanel.props.children[0]
-      assert.deepEqual(clone(themeRow.props.modifiers.steps),[['frame',{height:49,alignment:'center'}],['padding',{horizontal:16}],['frame',{maxWidth:'infinity'}]],'theme card total height is 49pt, not row height plus 32pt outer vertical padding')
-      for(const boundary of boundaries.filter(n=>n.props.contentInset===12)){const native=boundary.type(boundary.props);assert.equal(native.type,'VStack');assert.equal(native.props.alignment,'leading');assert.equal(native.props.padding,undefined);const steps=native.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],12);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground')}
+      visit(tree);assert.equal(boundaries.length,5);assert.ok(boundaries.every(n=>!Object.prototype.hasOwnProperty.call(n.props,'padding')));assert.deepEqual(boundaries.map(n=>n.props.contentInset),[14,12,10,10,undefined])
+      const themePanel=boundaries.at(-1),themeNative=themePanel.type(themePanel.props)
+      assert.equal(themeNative.props.modifiers,undefined,'theme panel keeps plain VStack without extra outer inset')
+      for(const boundary of boundaries.filter(n=>typeof n.props.contentInset==='number')){const native=boundary.type(boundary.props);assert.equal(native.type,'VStack');assert.equal(native.props.alignment,'leading');assert.equal(native.props.padding,undefined);const steps=native.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],boundary.props.contentInset);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground')}
       unmount()
     }
   })
-  await test('非主页四页标题使用基本信息名称，更多分组与图示入口完整', () => {
+  await test('非主页四页标题使用基本信息名称，更多Bento分组与图示入口完整', () => {
     for(const name of ['P320','另一个设备']) for(const Page of [pages.ProxiesPage,pages.RulesPage,pages.ConnectionsPage,pages.MorePage]) {
       const tree=render(Page,{active:{...c,name},version:0,selected:false,onChanged(){}},true)
       assert.equal(tree.props.navigationTitle,name)
     }
     const tree=render(pages.MorePage,{active:{...c,name:'P320'},selected:false,onChanged(){}},true)
     assert.equal(tree.props.background,'systemGroupedBackground')
-    for(const title of ['运行信息','内核版本','插件版本','核心配置','代理配置','快捷管理','配置管理','订阅管理','附加规则','服务管理','核心操作','DNS 工具','域名查询'])assert.ok(text(tree).includes(title),title)
-    const tiles=nodes(tree,'VStack').filter(n=>n.props.modifiers?.steps?.some(s=>s[0]==='background'&&s[1]?.props?.cornerRadius===14))
-    assert.equal(tiles.length,3);assert.ok(tiles.every(n=>n.props.modifiers.steps[0][1].maxWidth==='infinity'))
-    // Inspect explicit order, not just identical maxWidth props (which missed the 12pt inset).
+    for(const title of ['运行状态','内核版本','插件版本','快捷管理','代理配置','配置管理','订阅管理','附加规则','服务管理','核心操作','DNS 工具','域名查询','主题及启动'])assert.ok(text(tree).includes(title),title)
     const allPanels=nodes(tree,'VStack').filter(n=>[n.props.background,...(n.props.modifiers?.steps??[]).filter(s=>s[0]==='background').map(s=>s[1])].some(bg=>bg?.props?.cornerRadius===18&&bg.props.fill==='secondarySystemGroupedBackground'))
-    assert.equal(allPanels.length,7)
-    const panels=allPanels.slice(1);assert.equal(panels.length,6)
-    for(const panel of [panels[0],panels[1],panels[4],panels[5]]){assert.equal(panel.props.modifiers,undefined);assert.equal(panel.props.padding,undefined);assert.deepEqual(clone(panel.props.frame),{maxWidth:'infinity',alignment:'leading'})}
+    assert.equal(allPanels.length,5)
     // Scoped proposal/response derivation for ONLY these three modifiers; not a native renderer.
-    // Pure model assumption: calls wrap inside -> outside. No host/component-boundary semantics are proved.
     function panelWidth(steps,proposal,intrinsic){let painted,contentProposal;function layout(i,width){if(i<0){contentProposal=width;return Math.min(width,intrinsic)}const [kind,value]=steps[i];if(kind==='padding')return layout(i-1,width-2*value)+2*value;if(kind==='frame'){assert.equal(value.minWidth,0);assert.equal(value.maxWidth,'infinity');layout(i-1,width);return width}if(kind==='background'){const reported=layout(i-1,width);painted=reported;return reported}throw Error('unexpected panel modifier: '+kind)}return {reported:layout(steps.length-1,proposal),painted,contentProposal}}
-    for(const [index,panel] of [[2,panels[2]],[3,panels[3]]]){const steps=panel.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],12);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground');assert.equal(panel.props.padding,undefined);assert.equal(panel.props.frame,undefined);assert.equal(panel.props.background,undefined);assert.equal(panel.props.spacing,index===2?0:8)
-      for(const width of [320,374,430])for(const intrinsic of [100,width,1000]){const result=panelWidth(steps,width,intrinsic);assert.equal(result.reported,width);assert.equal(result.painted,width);assert.equal(result.contentProposal,width-24)}
-      // Model-only counterexample: background inside padding paints 24pt narrower despite full outer frame.
-      const wrong=[steps[1],steps[2],steps[0]],result=panelWidth(wrong,374,1000);assert.equal(result.reported,374);assert.equal(result.painted,350);assert.equal((374-result.painted)/2,12)
+    for(const panel of allPanels.slice(0,4)){const steps=panel.props.modifiers.steps;const inset=steps[0][1];assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground');assert.equal(panel.props.padding,undefined);assert.equal(panel.props.frame,undefined);assert.equal(panel.props.background,undefined)
+      for(const width of [320,374,430])for(const intrinsic of [100,width,1000]){const result=panelWidth(steps,width,intrinsic);assert.equal(result.reported,width);assert.equal(result.painted,width);assert.equal(result.contentProposal,width-2*inset)}
     }
-    const quickLinks=nodes(panels[2],'NavigationLink');assert.equal(quickLinks.length,3);assert.ok(quickLinks.every(l=>l.props.frame.minWidth===0&&l.props.frame.maxWidth==='infinity'));assert.deepEqual(clone(tiles.map(t=>t.props.modifiers.steps[0][1])),Array(3).fill({minWidth:0,maxWidth:'infinity',minHeight:88,maxHeight:88,alignment:'center'}))
-    for(const tile of tiles){assert.deepEqual(tile.props.modifiers.steps.map(s=>s[0]),['frame','background']);assert.equal(tile.props.modifiers.steps[1][1].props.fill,'tertiarySystemGroupedBackground');assert.equal(tile.props.padding,undefined);assert.equal(tile.props.alignment,'center');const image=nodes(tile,'Image')[0],label=nodes(tile,'Text')[0];assert.deepEqual(clone(image.props.frame),{width:34,height:34});assert.deepEqual(clone(label.props.frame),{height:18,alignment:'center'});assert.equal(label.props.lineLimit,1)}
-    assert.deepEqual(tiles.map(t=>nodes(t,'Image')[0].props.systemName),['gearshape','icloud.and.arrow.down','list.bullet']);assert.deepEqual(tiles.map(t=>nodes(t,'Image')[0].props.foregroundStyle),['systemOrange','systemIndigo','systemPurple'])
-    assert.deepEqual(tiles.map(t=>text(t).trim()),['配置管理','订阅管理','附加规则'])
-    assert.ok(!text(tree).includes('网页访问'));assert.ok(!tiles.some(t=>text(t).includes('运行日志')))
+    const bentoCards=nodes(tree,'HStack').filter(n=>n.props.modifiers?.steps?.some(s=>s[0]==='background'&&s[1]?.props?.cornerRadius===16&&s[1]?.props?.fill==='secondarySystemGroupedBackground'))
+    assert.equal(bentoCards.length,4)
+    assert.deepEqual(bentoCards.map(t=>nodes(t,'Image')[0].props.systemName),['slider.horizontal.3','gearshape','icloud.and.arrow.down','list.bullet'])
+    assert.ok(!text(tree).includes('网页访问'))
     assert.ok(!nodes(tree,'NavigationLink').some(l=>l.props.destination?.type===pages.ManagementPage&&l.props.destination?.props.kind==='log'))
     assert.ok(!nodes(tree,'NavigationLink').some(l=>l.props.destination?.type===ui.LogsPage));for(const removed of ['全局配置','设置（控制器管理）','脚本安全日志'])assert.ok(!text(tree).includes(removed));const wrapper=render(app.MorePage,{active:c,selected:false,onChanged(){}},true);assert.equal(wrapper.props.settings,undefined)
     const service=nodes(tree,'Button').filter(b=>['启动','停止','重启','重载'].includes(text(b).trim()))
-    assert.equal(service.length,4);assert.ok(service.every(b=>b.props.disabled));assert.ok(service.every(b=>nodes(b,'Image')[0].props.background.type==='Circle'))
-    assert.ok(nodes(tree,'Divider').length>=5)
+    assert.equal(service.length,4);assert.ok(service.every(b=>b.props.disabled))
+    assert.ok(nodes(tree,'Divider').length>=1)
     const links=nodes(tree,'NavigationLink');assert.ok(links.some(l=>l.props.destination.type===ui.KernelConfigPage));assert.ok(links.some(l=>l.props.destination.type===pages.DNSPage))
     assert.equal(nodes(tree,'Tab').length,0);unmount()
   })
@@ -1484,9 +1472,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const read=responder;responder=(url,init)=>url.endsWith('/ubus')?read(url,init):{body:url.endsWith('/version')?{version:'core-live'}:{mode:'rule'}}
     render(pages.MorePage,{active:n,onChanged(){}},true);await flush();let tree=render(pages.MorePage,{active:n,onChanged(){}});await flush()
     assert.ok(text(tree).includes('9天 7时 35分 46秒'));assert.ok(text(tree).includes('Nikki 服务（运行时间：0天 6时 48分 45秒）'))
-    for(const icon of ['desktopcomputer','shippingbox']){
-      const row=nodes(tree,'HStack').find(x=>x.props.children?.some(y=>y?.type==='Image'&&y.props.systemName===icon))
-      assert.ok(row);assert.equal(row.props.alignment,'center');assert.ok(row.props.children.some(y=>y?.type==='VStack'&&text(y).includes('运行时间')))
+    for(const icon of ['cpu','shippingbox']){
+      const tile=nodes(tree,'VStack').find(x=>nodes(x,'Image').some(y=>y.props.systemName===icon)&&text(x).includes('运行时间'))
+      assert.ok(tile)
     }
     assert.ok(nodes(tree,'VStack').some(x=>x.props.background?.props?.fill==='secondarySystemGroupedBackground'))
     now+=5000;[...intervals.values()].find(x=>x.ms===1000).fn();tree=render(pages.MorePage,{active:n,onChanged(){}});assert.ok(text(tree).includes('9天 7时 35分 51秒'))
@@ -1561,7 +1549,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     scripting.Animation={easeOut(){throw Error('native animation unavailable')}};scripting.Transition={opacity(){throw Error('native transition unavailable')}}
     try{
       const tree=render(pages.MorePage,{active:c,onChanged(){}},true)
-      assert.ok(text(tree).includes('运行信息'));assert.ok(text(tree).includes('代理配置'));assert.equal(tree.props.overlay,undefined)
+      assert.ok(text(tree).includes('运行状态'));assert.ok(text(tree).includes('代理配置'));assert.equal(tree.props.overlay,undefined)
     }finally{scripting.Animation=oldAnimation;scripting.Transition=oldTransition;unmount()}
   })
   await test('更多页模式读取缓存按来源隔离，不渲染模式详情',async()=>{
@@ -1970,7 +1958,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     button(tree,'查看连接详情').props.action();tree=render(pages.ConnectionsPage,{active:c,version:0});await flush();assert.equal(tree.props.navigationDestination.isPresented,true)
     const x=tree.props.navigationDestination.content.props.x
     unmount();tree=render(pages.ConnectionDetailPage,{x,onDisconnect(){}},true)
-    assert.deepEqual(nodes(tree,'Section').map(n=>text(n.props.header)),['周期','目标地址','流量','源信息','规则','标识'])
+    assert.deepEqual(nodes(tree,'Section').map(n=>text(n.props.header)),['','周期','目标地址','源信息','规则','标识'])
+    assert.ok(text(nodes(tree,'Section')[0]).includes('上传')&&text(nodes(tree,'Section')[0]).includes('下载'))
     assert.equal(tree.props.toolbar.topBarTrailing.props.title,'断开');unmount()
     tree=render(pages.ConnectionDetailPage,{x:{...x,closedAt:now},onDisconnect(){}},true);assert.equal(tree.props.toolbar,undefined);unmount()
     responder=()=>({status:204})

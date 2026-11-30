@@ -11,7 +11,7 @@ const publicCalls=()=>calls.filter(x=>x.url.startsWith('https://'))
 const draw=(active=c,selected=true,reset=false)=>render(pages.MorePage,{active,selected,onChanged(){}},reset)
 async function settle(active=c,selected=true){for(let i=0;i<3;i++){draw(active,selected);await flush()}return draw(active,selected)}
 function rawNodes(tree,name){const out=[];function walk(n){if(!n||typeof n!=='object')return;if(n.type?.name===name)out.push(n);for(const child of n.props?.children??[])walk(child)}walk(tree);return out}
-const coreLine=tree=>rawNodes(tree,'MoreLine').find(n=>n.props.title==='内核版本')
+const coreLine=tree=>rawNodes(tree,'MoreMetricTile').find(n=>n.props.title==='内核版本')
 const dot=tree=>!!coreLine(tree)?.props.updateDot
 let latest='v1.20.0',versions=new Map([[c.url,'v1.19.0'],[b.url,'v1.20.0']]),publicFailure=false
 function respond(url){
@@ -53,9 +53,9 @@ function respond(url){
  await test('green 6pt dot overlays current version top-right, not row/plugin; layout remains unchanged',async()=>{
   responder=respond;latest='v1.20.0';calls.length=0;draw(c,true,true);await flush();const tree=await settle()
   assert.equal(dot(tree),true);const line=coreLine(tree),native=line.type(line.props),detail=nodes(native,'Text').find(n=>text(n)==='v1.19.0')
-  assert.ok(detail);assert.equal(detail.props.overlay.alignment,'topTrailing');const circle=detail.props.overlay.content;assert.equal(circle.type,'Circle');assert.equal(circle.props.fill,'systemGreen');assert.equal(circle.props.frame.width,6);assert.equal(circle.props.frame.height,6);assert.equal(circle.props.offset.x,5);assert.equal(circle.props.offset.y,-2)
-  assert.equal(native.props.overlay,undefined);assert.equal(native.props.spacing,12);assert.equal(native.props.padding.horizontal,15);assert.equal(detail.props.font,13.5);assert.equal(detail.props.lineLimit,1)
-  const plugin=rawNodes(tree,'MoreLine').find(n=>n.props.title==='插件版本');assert.equal(plugin.props.updateDot,undefined);assert.ok(!calls.some(n=>n.url.endsWith('/upgrade')));unmount()
+  assert.ok(detail);assert.equal(detail.props.overlay.alignment,'topTrailing');const circle=detail.props.overlay.content;assert.equal(circle.type,'Circle');assert.equal(circle.props.fill,'systemGreen');assert.equal(circle.props.frame.width,6);assert.equal(circle.props.frame.height,6);assert.equal(circle.props.offset.x,6);assert.equal(circle.props.offset.y,-2)
+  assert.equal(native.props.overlay,undefined);assert.equal(native.props.spacing,6);assert.equal(detail.props.font,15);assert.equal(detail.props.lineLimit,1)
+  const plugin=rawNodes(tree,'MoreMetricTile').find(n=>n.props.title==='插件版本');assert.equal(plugin.props.updateDot,undefined);assert.ok(!calls.some(n=>n.url.endsWith('/upgrade')));unmount()
  })
  await test('each selected/visible re-entry checks again; hidden, latest, unknown and failures show no dot',async()=>{
   responder=respond;latest='v1.20.0';publicFailure=false;calls.length=0;draw(c,false,true);await flush();await settle(c,false);assert.equal(publicCalls().length,0)

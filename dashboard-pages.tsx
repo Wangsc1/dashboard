@@ -3,7 +3,7 @@ import { rootToolbar } from "./root-toolbar"
 import { AppEvents, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
 import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, loadProviders, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, lastControllerMode, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, overviewSource } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, Range, TestURLField } from "./settings-ui"
-import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, tintSurface } from "./home-ui"
+import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, tintSurface } from "./home-ui"
 import { NODE_SORT_OPTIONS, savePreferences, getPreferences, cachedIcon, readCachedIcon } from "./preferences"
 import { selectable, sortedNodes, historyFor, SceneVisibility, ConnectionRefreshDiagnostic, filterConnections, clientLabels, saveClientLabel, sourceKey, confirmed } from "./dashboard-model"
 
@@ -97,24 +97,58 @@ export function ProxyNodeDetailPage({c,name,target}:{c:Controller;name:string;ta
   useEffect(()=>()=>{owner.alive=false;owner.epoch++},[])
   const refresh=()=>{owner.alive=true;setRevision(n=>n+1)}
   const capability=(v:boolean|undefined)=>v===undefined?"内核未提供":v?"支持":"不支持"
+  const aliveColor=data?.alive===undefined?"systemGray":data.alive?"systemGreen":"systemRed"
+  const aliveLabel=data?.alive===undefined?"内核未提供":data.alive?"存活":"未存活"
   return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={name} navigationBarTitleDisplayMode="inline" onAppear={()=>{owner.alive=true}} onDisappear={()=>{owner.alive=false;owner.epoch++}}>
-    <VStack spacing={16} padding={{horizontal:16,vertical:12}}>
-      <Button title="刷新快照" action={refresh}/>
-      {error?<NodeDetailBox><Text foregroundStyle="systemRed">{error}</Text><Button title="重试" action={refresh}/></NodeDetailBox>:null}
-      {!data&&!error?<NodeDetailBox><Text>正在读取代理信息…</Text></NodeDetailBox>:null}
+    <VStack spacing={14} padding={{horizontal:16,vertical:12}}>
+      <VStack alignment="leading" spacing={12} padding={16} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>
+        <HStack spacing={12}>
+          <IconBadge icon="network" color="systemBlue" size={36}/>
+          <VStack alignment="leading" spacing={4} frame={{maxWidth:"infinity",alignment:"leading"}}>
+            <Text font={16} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{name}</Text>
+            <HStack spacing={6}>
+              <MiniPill text={data?.type||"代理节点"} color="systemBlue"/>
+              <StatusPill text={aliveLabel} color={aliveColor}/>
+            </HStack>
+          </VStack>
+          <Button accessibilityLabel="刷新快照" buttonStyle="plain" action={refresh}>
+            <HStack spacing={4} padding={{horizontal:10,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.12,0.22)}/>}>
+              <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" foregroundStyle="systemBlue"/>
+              <Text font={12} fontWeight="medium" foregroundStyle="systemBlue">刷新快照</Text>
+            </HStack>
+          </Button>
+        </HStack>
+        {data?<HStack spacing={8} frame={{maxWidth:"infinity"}}>
+          {(["udp","xudp","tfo","mptcp"] as const).map(key=>{
+            const v=data[key],color=v===true?"systemGreen":v===false?"systemGray":"secondaryLabel"
+            return <VStack key={key} spacing={3} modifiers={modifiers().padding({vertical:8}).frame({minWidth:0,maxWidth:"infinity",alignment:"center"}).background(<RoundedRectangle cornerRadius={11} fill={v===true?tintSurface("systemGreen",0.10,0.20):"tertiarySystemGroupedBackground"} stroke={CARD_STROKE}/>)}>
+              <Text font={10.5} fontWeight="semibold" foregroundStyle="secondaryLabel">{key.toUpperCase()}</Text>
+              <Text font={11.5} fontWeight="semibold" foregroundStyle={color as any}>{v===undefined?"未知":v?"支持":"不支持"}</Text>
+            </VStack>
+          })}
+        </HStack>:null}
+      </VStack>
+      {error?<NodeDetailBox><VStack spacing={8} padding={{vertical:12}}><Text foregroundStyle="systemRed">{error}</Text><Button title="重试" action={refresh}/></VStack></NodeDetailBox>:null}
+      {!data&&!error?<NodeDetailBox><Text padding={{vertical:14}} foregroundStyle="secondaryLabel">正在读取代理信息…</Text></NodeDetailBox>:null}
       {data?<>
-        <NodeDetailBox><NodeDetailRow label="代理类型" value={data.type||"内核未提供"}/><Divider/><NodeDetailRow label="UDP 转发" value={capability(data.udp)}/></NodeDetailBox>
+        <NodeDetailBox title="基本信息"><NodeDetailRow label="代理类型" value={data.type||"内核未提供"}/><Divider/><NodeDetailRow label="UDP 转发" value={capability(data.udp)}/><Divider/><NodeDetailRow label="最近探测状态" value={aliveLabel}/></NodeDetailBox>
         <NodeDetailBox title="来源"><NodeDetailRow label="所属订阅" value={target?.provider??"未指定提供者（全局代理接口）"}/>{target&&target.name!==name?<><Divider/><NodeDetailRow label="实际节点" value={target.name}/></>:null}</NodeDetailBox>
         <NodeDetailBox title="协议能力">{(["xudp","tfo","mptcp"] as const).map((key,i)=><VStack key={key} spacing={0} frame={{maxWidth:"infinity"}}>{i?<Divider/>:null}<NodeDetailRow label={key.toUpperCase()} value={capability(data[key])}/></VStack>)}</NodeDetailBox>
-        <NodeDetailBox title="最近探测"><NodeDetailRow label="最近探测状态" value={data.alive===undefined?"内核未提供":data.alive?"存活":"未存活"}/></NodeDetailBox>
       </>:null}
-      {connectionError?<NodeDetailBox title="当前关联连接"><Text foregroundStyle="systemRed">{`连接快照读取失败：${connectionError}`}</Text><Button title="重试连接快照" action={refresh}/></NodeDetailBox>:null}
-      {!snapshot&&!connectionError?<NodeDetailBox title="当前关联连接"><Text>正在读取连接快照…</Text></NodeDetailBox>:null}
+      {connectionError?<NodeDetailBox title="当前关联连接"><VStack spacing={8} padding={{vertical:12}}><Text foregroundStyle="systemRed">{`连接快照读取失败：${connectionError}`}</Text><Button title="重试连接快照" action={refresh}/></VStack></NodeDetailBox>:null}
+      {!snapshot&&!connectionError?<NodeDetailBox title="当前关联连接"><Text padding={{vertical:14}} foregroundStyle="secondaryLabel">正在读取连接快照…</Text></NodeDetailBox>:null}
       {snapshot?<>
-        <NodeDetailBox title="当前连接流量"><NodeDetailRow label="总计" value={fmtBytes(snapshot.upload+snapshot.download)}/><Divider/><NodeDetailRow label="上传" value={fmtBytes(snapshot.upload)}/><Divider/><NodeDetailRow label="下载" value={fmtBytes(snapshot.download)}/></NodeDetailBox>
+        <VStack alignment="leading" spacing={8} frame={{maxWidth:"infinity"}}>
+          <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{leading:6}}>当前连接流量</Text>
+          <HStack spacing={8} frame={{maxWidth:"infinity"}}>
+            <BentoStat label="总计" value={fmtBytes(snapshot.upload+snapshot.download)} color="systemPurple" icon="arrow.up.arrow.down"/>
+            <BentoStat label="上传" value={fmtBytes(snapshot.upload)} color="systemBlue" icon="arrow.up"/>
+            <BentoStat label="下载" value={fmtBytes(snapshot.download)} color="systemGreen" icon="arrow.down"/>
+          </HStack>
+        </VStack>
         <NodeDetailBox title="当前关联连接"><NodeDetailRow label="匹配活动连接" value={String(snapshot.connections.length)}/><Divider/><NodeDetailRow label="快照时间" value={new Date(snapshot.at).toLocaleTimeString()}/>
-          {!snapshot.connections.length?<Text padding={{vertical:16}}>快照中没有同名关联活动连接</Text>:null}
-          {snapshot.connections.slice(0,20).map(connection=><VStack key={connection.id} alignment="leading" spacing={6} frame={{maxWidth:"infinity"}}><Divider/><Text padding={{top:12}}>{connection.host}</Text><Text font={12} foregroundStyle="secondaryLabel">{connection.rule||"规则未提供"}</Text><Text font={12} foregroundStyle="secondaryLabel">{connection.chain}</Text><NodeDetailRow label="上传 / 下载" value={`${fmtBytes(connection.up)} / ${fmtBytes(connection.down)}`}/></VStack>)}
+          {!snapshot.connections.length?<Text font={13} foregroundStyle="secondaryLabel" padding={{vertical:16}}>快照中没有同名关联活动连接</Text>:null}
+          {snapshot.connections.slice(0,20).map(connection=><VStack key={connection.id} alignment="leading" spacing={6} padding={{vertical:10}} frame={{maxWidth:"infinity"}}><Divider/><HStack spacing={6}><Image systemName="globe" font={11.5} foregroundStyle="systemBlue"/><Text font={14} fontWeight="semibold" lineLimit={1}>{connection.host}</Text></HStack><HStack spacing={6}><MiniPill text={connection.rule||"规则未提供"} color="systemBlue"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1}>{connection.chain}</Text></HStack><HStack spacing={8}><Text font={11.5} foregroundStyle="secondaryLabel">上传 / 下载</Text><Spacer/><Text font={12} fontWeight="medium" foregroundStyle="systemBlue">{fmtBytes(connection.up)}</Text><Text font={11.5} foregroundStyle="tertiaryLabel">/</Text><Text font={12} fontWeight="medium" foregroundStyle="systemGreen">{fmtBytes(connection.down)}</Text></HStack></VStack>)}
         </NodeDetailBox>
       </>:null}
     </VStack>
@@ -430,10 +464,37 @@ function DetailRow({title,value,color}:{title:string;value:string;color?:string}
 export function ConnectionDetailPage({x,onDisconnect}:{x:Conn;onDisconnect:(x:Conn)=>void}) {
   const pageScheme = usePageColorScheme()
   const end=x.closedAt??Date.now(),[dstIP,dstPort]=splitHostPort(x.dst)
-  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" action={()=>onDisconnect(x)}/>}}>
+  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" tint="systemRed" action={()=>onDisconnect(x)}/>}}>
+    <Section listRowBackground={panelRowBackground()}>
+      <VStack alignment="leading" spacing={12} padding={{vertical:4}}>
+        <HStack spacing={10}>
+          <IconBadge icon="globe" color={x.closedAt?"systemGray":"systemBlue"} size={34}/>
+          <VStack alignment="leading" spacing={3} frame={{maxWidth:"infinity",alignment:"leading"}}>
+            <Text font={15.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{x.host}</Text>
+            <HStack spacing={6}>
+              <MiniPill text={x.network||"未提供"} color="systemGreen"/>
+              {x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}
+              {dstPort?<MiniPill text={`:${dstPort}`}/>:null}
+            </HStack>
+          </VStack>
+          <StatusPill text={x.closedAt?"已关闭":"活跃中"} color={x.closedAt?"systemGray":"systemGreen"}/>
+        </HStack>
+        <HStack spacing={10} frame={{maxWidth:"infinity"}}>
+          <VStack alignment="leading" spacing={4} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={tintSurface("systemBlue",0.09,0.18)} stroke={CARD_STROKE}/>)}>
+            <HStack spacing={5}><Image systemName="arrow.up.circle.fill" font={12} foregroundStyle="systemBlue"/><Text font={11.5} foregroundStyle="secondaryLabel">上传</Text></HStack>
+            <Text font={18} fontWeight="semibold" foregroundStyle="label">{fmtBytes(x.up)}</Text>
+            <Text font={12} fontWeight="medium" foregroundStyle="systemBlue">{fmtSpeed(x.upSpeed??0)}</Text>
+          </VStack>
+          <VStack alignment="leading" spacing={4} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={tintSurface("systemGreen",0.09,0.18)} stroke={CARD_STROKE}/>)}>
+            <HStack spacing={5}><Image systemName="arrow.down.circle.fill" font={12} foregroundStyle="systemGreen"/><Text font={11.5} foregroundStyle="secondaryLabel">下载</Text></HStack>
+            <Text font={18} fontWeight="semibold" foregroundStyle="label">{fmtBytes(x.down)}</Text>
+            <Text font={12} fontWeight="medium" foregroundStyle="systemGreen">{fmtSpeed(x.downSpeed??0)}</Text>
+          </VStack>
+        </HStack>
+      </VStack>
+    </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>周期</Text>}><DetailRow title="请求时间" value={x.start?fmtClock(x.start):""}/><DetailRow title="状态" value={x.closedAt?"已关闭":"活跃中"} color={x.closedAt?"secondaryLabel":"systemGreen"}/><DetailRow title="持续时间" value={x.start?fmtUptime(Math.max(0,(end-x.start)/1000)):""}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>目标地址</Text>}><DetailRow title="地址" value={x.host}/><DetailRow title="端口" value={dstPort}/><DetailRow title="目标IP" value={dstIP}/></Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>流量</Text>}><HStack><VStack alignment="leading" spacing={2}><Hint>上传</Hint><Text font={20} fontWeight="semibold">{fmtBytes(x.up)}</Text><Text font={13} foregroundStyle="systemBlue">{fmtSpeed(x.upSpeed??0)}</Text></VStack><Spacer/><VStack alignment="leading" spacing={2}><Hint>下载</Hint><Text font={20} fontWeight="semibold">{fmtBytes(x.down)}</Text><Text font={13} foregroundStyle="systemGreen">{fmtSpeed(x.downSpeed??0)}</Text></VStack><Spacer/></HStack></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>源信息</Text>}><DetailRow title="源地址" value={x.src}/><DetailRow title="网络" value={x.network}/><DetailRow title="类型" value={x.inboundType??""}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>规则</Text>}><DetailRow title="规则" value={x.rule}/><DetailRow title="链路" value={(x.chains??[]).join(" → ")}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>标识</Text>}><DetailRow title="ID" value={x.id}/></Section>
@@ -554,21 +615,76 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
 export function DNSPage({c}:{c:Controller}) {
   const pageScheme = usePageColorScheme()
   const [name,setName]=useState(""),[type,setType]=useState("A"),[result,setResult]=useState(""),[busy,setBusy]=useState(false),[guard]=useState({alive:true});useEffect(()=>()=>{guard.alive=false},[])
-  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="域名查询"><Section listRowBackground={panelRowBackground()}><TextField title="域名" value={name} onChanged={setName} prompt="输入要查询的域名"/><Picker title="类型" pickerStyle="menu" value={type} onChanged={setType}>{["A","AAAA","CNAME","TXT","MX","HTTPS"].map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker><Button title={busy?"查询中…":"查询"} disabled={busy||!name} action={async()=>{setBusy(true);await attempt(async()=>{await confirmed(c.name,`通过当前内核DNS查询 ${name} (${type})，可能向其配置的DNS服务器发送域名。`,async()=>{const r=await queryDNS(c,name,type);if(guard.alive)setResult(`状态 ${r.status}\n`+r.answers.map((x:any)=>`${x.data} · TTL ${x.ttl}`).join("\n"))})});if(guard.alive)setBusy(false)}}/></Section><Section listRowBackground={panelRowBackground()}><Text font={13}>{result||"尚未查询"}</Text></Section></Form>
+  const lines=result?result.split("\n").filter(Boolean):[],head=lines[0]??"",answers=lines.slice(1)
+  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="域名查询" navigationBarTitleDisplayMode="inline">
+    <Section listRowBackground={panelRowBackground()} header={<Text>查询参数</Text>}>
+      <HStack spacing={10}><IconBadge icon="globe" color="systemTeal" size={26}/><TextField title="域名" value={name} onChanged={setName} prompt="输入要查询的域名" autocorrectionDisabled textInputAutocapitalization="never"/></HStack>
+      <HStack spacing={10}><IconBadge icon="tag" color="systemBlue" size={26}/><Picker title="类型" pickerStyle="menu" value={type} onChanged={setType}>{["A","AAAA","CNAME","TXT","MX","HTTPS"].map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker></HStack>
+      <Button accessibilityLabel="查询" buttonStyle="plain" disabled={busy||!name} action={async()=>{setBusy(true);await attempt(async()=>{await confirmed(c.name,`通过当前内核DNS查询 ${name} (${type})，可能向其配置的DNS服务器发送域名。`,async()=>{const r=await queryDNS(c,name,type);if(guard.alive)setResult(`状态 ${r.status}\n`+r.answers.map((x:any)=>`${x.data} · TTL ${x.ttl}`).join("\n"))})});if(guard.alive)setBusy(false)}}>
+        <HStack spacing={6} padding={{vertical:10}} frame={{maxWidth:"infinity",alignment:"center"}} background={<RoundedRectangle cornerRadius={12} fill={tintSurface("systemTeal",0.13,0.24)} stroke={CARD_STROKE}/>}>
+          <Image systemName="magnifyingglass" font={14} fontWeight="semibold" foregroundStyle="systemTeal"/>
+          <Text font={15} fontWeight="semibold" foregroundStyle="systemTeal">{busy?"查询中…":"查询"}</Text>
+        </HStack>
+      </Button>
+    </Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>解析结果</Text>}>
+      {!result?<Text font={13.5} foregroundStyle="secondaryLabel">尚未查询</Text>:<VStack alignment="leading" spacing={10} padding={{vertical:4}}>
+        <HStack spacing={8}>
+          <StatusPill text={head} color={head==="状态 0"?"systemGreen":"systemOrange"}/>
+          <MiniPill text={`${answers.length} 条记录`} color="systemBlue"/>
+          <Spacer/>
+        </HStack>
+        {answers.length?answers.map((line,i)=>{
+          const parts=line.split(" · ")
+          return <HStack key={`${i}-${line}`} spacing={8} padding={{horizontal:11,vertical:9}} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
+            <Text font={13.5} fontWeight="medium" foregroundStyle="label">{parts[0]}</Text>
+            <Spacer/>
+            {parts[1]?<MiniPill text={parts[1]} color="systemTeal"/>:null}
+          </HStack>
+        }):<Text font={12.5} foregroundStyle="secondaryLabel">无解析记录返回</Text>}
+      </VStack>}
+    </Section>
+  </Form>
 }
 export function ManagementPage({c,kind}:{c:Controller;kind:"profile"|"subscription"|"rule"}) {
   return NikkiManagementPage({c,kind})
 }
-// More-page styling follows the shared iOS grouped card language.
+// More-page Bento dashboard components following the shared iOS grouped card language.
 function MorePanel({children,contentInset=0,spacing=0}:any) {
   // Business inset must not occupy the host's common `padding` prop on MorePanel.
   if(contentInset)return <VStack alignment="leading" spacing={spacing} modifiers={modifiers().padding(contentInset).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>)}>{children}</VStack>
   return <VStack alignment="leading" spacing={spacing} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{children}</VStack>
 }
-function MoreHeading({children}:any) { return <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{leading:6,top:14,bottom:0}} frame={{maxWidth:"infinity",alignment:"leading"}}>{children}</Text> }
-function MoreLine({title,icon,color="systemBlue",detail,subtitle,arrow=false,updateDot=false}:any) { return <HStack alignment="center" spacing={12} padding={{horizontal:15,vertical:13}} frame={{maxWidth:"infinity",alignment:"leading"}}><IconBadge icon={icon} color={color} size={28}/><VStack alignment="leading" spacing={4} frame={{maxWidth:"infinity",alignment:"leading"}}><HStack><Text font={15.5} fontWeight="medium" foregroundStyle="label">{title}</Text><Spacer/>{detail?<Text font={13.5} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}} lineLimit={1} overlay={updateDot?{alignment:"topTrailing",content:<Circle fill="systemGreen" frame={{width:6,height:6}} offset={{x:5,y:-2}}/>}:undefined}>{detail}</Text>:null}{arrow?<Image systemName="chevron.right" font={12} foregroundStyle="tertiaryLabel"/>:null}</HStack>{subtitle?<Text font={12} foregroundStyle="secondaryLabel">{subtitle}</Text>:null}</VStack></HStack> }
+function MoreHeading({children}:any) { return <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{leading:6,top:10,bottom:0}} frame={{maxWidth:"infinity",alignment:"leading"}}>{children}</Text> }
 function MoreSeparator() { return <Divider padding={{leading:55}}/> }
-function MoreTile({title,icon,color}:any) { return <VStack alignment="center" spacing={9} modifiers={modifiers().frame({minWidth:0,maxWidth:"infinity",minHeight:88,maxHeight:88,alignment:"center"}).background(<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}><IconBadge icon={icon} color={color} size={34}/><Text font={12.5} fontWeight="medium" foregroundStyle="label" lineLimit={1} frame={{height:18,alignment:"center"}}>{title}</Text></VStack> }
+function MoreMetricTile({title,icon,color,value,subtitle,updateDot=false}:{title:string;icon:string;color:string;value:string;subtitle:string;updateDot?:boolean}) {
+  return <VStack alignment="leading" spacing={6} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
+    <HStack spacing={5}><Image systemName={icon} font={11.5} fontWeight="semibold" foregroundStyle={color as any}/><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>{title}</Text><Spacer/></HStack>
+    <Text font={15} fontWeight="semibold" foregroundStyle="label" fixedSize={{horizontal:true,vertical:false}} lineLimit={1} minimumScaleFactor={0.78} overlay={updateDot?{alignment:"topTrailing",content:<Circle fill="systemGreen" frame={{width:6,height:6}} offset={{x:6,y:-2}}/>}:undefined}>{value}</Text>
+    <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.72}>{subtitle}</Text>
+  </VStack>
+}
+function MoreBentoCard({title,subtitle,icon,color}:{title:string;subtitle:string;icon:string;color:string}) {
+  return <HStack alignment="center" spacing={10} modifiers={modifiers().padding({horizontal:13,vertical:13}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>)}>
+    <IconBadge icon={icon} color={color} size={32}/>
+    <VStack alignment="leading" spacing={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+      <Text font={14.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{title}</Text>
+      <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.85}>{subtitle}</Text>
+    </VStack>
+  </HStack>
+}
+function MoreActionCell({title,icon,color}:{title:string;icon:string;color:string}) {
+  return <HStack alignment="center" spacing={9} modifiers={modifiers().padding({horizontal:11,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
+    <IconBadge icon={icon} color={color} size={28}/>
+    <Text font={13.5} fontWeight="medium" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.85}>{title}</Text>
+  </HStack>
+}
+function MoreDnsCell({title,icon}:{title:string;icon:string}) {
+  return <VStack alignment="center" spacing={8} modifiers={modifiers().padding({horizontal:6,vertical:12}).frame({minWidth:0,maxWidth:"infinity",alignment:"center"}).background(<RoundedRectangle cornerRadius={13} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
+    <IconBadge icon={icon} color="systemTeal" size={30}/>
+    <Text font={11.5} fontWeight="medium" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.82}>{title}</Text>
+  </VStack>
+}
 const moreSnapshots=new Map<string,{core?:string;app?:string;runtime?:NikkiRuntime;running?:boolean|null}>()
 const morePrefetch=new Set<string>()
 export function prefetchMoreVersions(active:Controller|null){
@@ -711,17 +827,69 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
     }
   }
   const nikki=active?.kind==="openwrt"&&active.plugin==="nikki"
-  const actions:[CoreAction,string,string,string][]=[["upgrade","升级核心","arrow.up.circle","将下载并替换核心，可能重启并短暂中断代理服务。"],["restart","重启核心","arrow.clockwise","会短暂中断代理服务及连接；禁用管理API的内核可能拒绝。"],["reload","重载配置","arrow.triangle.2.circlepath","强制重新读取当前核心配置并应用，可能断开连接；不会保存Nikki UCI。"],["geo","更新GEO","globe","内核将从其配置的上游下载GEO文件并替换本地数据库，产生外部请求。"]]
+  const actions:[CoreAction,string,string,string,string][]=[
+    ["upgrade","升级核心","arrow.up.circle","systemBlue","将下载并替换核心，可能重启并短暂中断代理服务。"],
+    ["restart","重启核心","arrow.clockwise","systemOrange","会短暂中断代理服务及连接；禁用管理API的内核可能拒绝。"],
+    ["reload","重载配置","arrow.triangle.2.circlepath","systemIndigo","强制重新读取当前核心配置并应用，可能断开连接；不会保存Nikki UCI。"],
+    ["geo","更新GEO","globe","systemGreen","内核将从其配置的上游下载GEO文件并替换本地数据库，产生外部请求。"],
+  ]
+  const statusColor=nikki?(running===true?"systemGreen":running===false?"systemRed":"systemGray"):"systemBlue"
+  const statusText=nikki?(running===true?"Nikki 运行中":running===false?"Nikki 已停止":"Nikki · 状态未提供"):(active?.plugin??"控制器")
+  const hasCoreUpdate=!!(selected&&visible&&active&&coreUpdate?.source===moreKey&&coreUpdate.version===core&&coreUpdate.available)
   return Shell({title:active?.name??"更多",background:HOME_BG,toolbar:rootToolbar("more",onClose),overlay:notice?{alignment:"top",content:<VStack padding={{horizontal:16,top:8}}><HStack spacing={12} padding={16} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{noticeKind==="progress"?<ProgressView/>:<Image systemName={noticeKind==="warning"?"exclamationmark.circle.fill":"checkmark.circle.fill"} font={22} foregroundStyle={noticeKind==="warning"?"systemOrange":"systemGreen"}/>}<Text font={15} fontWeight="medium">{notice}</Text><Spacer/><Button buttonStyle="plain" action={()=>setNotice("")}><Image systemName="xmark" font={15} foregroundStyle="secondaryLabel"/></Button></HStack></VStack>}:undefined,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(!scene.vis.disappear(Date.now()))return;guard.epoch++;guard.active=false;setVisible(false)},children:<>
-    <MoreHeading>主题及启动</MoreHeading><MorePanel><HStack spacing={12} modifiers={modifiers().frame({height:49,alignment:"center"}).padding({horizontal:16}).frame({maxWidth:"infinity"})}><HStack frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}><Choice title="外观模式" value={p.theme} values={[["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]]} onChanged={v=>updatePreference({theme:v as any})}/></HStack><HStack frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}><Choice title="默认打开界面" value={p.defaultPage} values={[["overview", "主页"], ["proxies", "代理"], ["rules", "规则"], ["connections", "连接"], ["more", "更多"]]} onChanged={v=>updatePreference({defaultPage:v as any})}/></HStack></HStack></MorePanel>
     {!active?<Empty/>:<>{err?<Hint>{err}</Hint>:null}
-    <MoreHeading>运行信息</MoreHeading><MorePanel><MoreLine title="内核版本" icon="desktopcomputer" detail={core} updateDot={!!(selected&&visible&&active&&coreUpdate?.source===moreKey&&coreUpdate.version===core&&coreUpdate.available)} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.coreSeconds)}`}/><MoreSeparator/><MoreLine title="插件版本" icon="shippingbox" color="systemOrange" detail={app} subtitle={nikki&&running===false?"Nikki 服务 · 未运行":`${nikki?"Nikki 服务":active.plugin??"独立控制器"}（运行时间：${running===false?"未运行":duration(runtime?.serviceSeconds)}）`}/></MorePanel>
-    <MoreHeading>核心配置</MoreHeading><MorePanel><NavigationLink destination={<KernelConfigPage c={active}/>}><MoreLine title="代理配置" icon="slider.horizontal.3" color="systemOrange" arrow/></NavigationLink></MorePanel>
-    <MoreHeading>快捷管理</MoreHeading><MorePanel contentInset={12}><HStack spacing={12} frame={{maxWidth:"infinity"}}><NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile"/>}><MoreTile title="配置管理" icon="gearshape" color="systemOrange"/></NavigationLink><NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="subscription"/>}><MoreTile title="订阅管理" icon="icloud.and.arrow.down" color="systemIndigo"/></NavigationLink><NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="rule"/>}><MoreTile title="附加规则" icon="list.bullet" color="systemPurple"/></NavigationLink></HStack></MorePanel>
-    <MoreHeading>服务管理</MoreHeading><MorePanel contentInset={12} spacing={8}>{!nikki?<Hint>不可用：当前不是Nikki来源，不会对其他插件发送服务命令。</Hint>:<Hint>{`Nikki · ${running===null?"状态未提供":running?"运行中":"已停止"}`}</Hint>}<HStack spacing={8}>{([["start","启动","play.fill","systemGreen","#EEF9F0","#20382A"],["stop","停止","stop.fill","systemRed","#FDEEEE","#3D2426"],["restart","重启","arrow.clockwise","systemBlue","#EAF2FF","#20314A"],["reload","重载","arrow.triangle.2.circlepath","systemOrange","#FFF6E8","#403222"]] as const).map(([action,title,icon,color,light,dark])=><Button key={action} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={!nikki||busy} action={()=>service(action,title)}><VStack spacing={10} padding={{vertical:4}}><Image systemName={icon} font={21} foregroundStyle={color} padding={14} background={<Circle fill={{light,dark}}/>}/><Text font={12} foregroundStyle="label">{title}</Text></VStack></Button>)}</HStack></MorePanel>
-    <MoreHeading>核心操作</MoreHeading><MorePanel>{actions.map(([a,title,icon,impact],i)=><VStack key={a} spacing={0}>{i?<MoreSeparator/>:null}<Button buttonStyle="plain" disabled={busy} action={()=>act(a,title,impact)}><MoreLine title={title} icon={icon}/></Button></VStack>)}</MorePanel>
-    <MoreHeading>DNS 工具</MoreHeading><MorePanel><Button buttonStyle="plain" disabled={busy} action={()=>act("dns","刷新DNS缓存","清空Mihomo内存DNS缓存，后续域名需重新解析，不是路由器dnsmasq缓存。")}><MoreLine title="刷新 DNS 缓存" icon="arrow.clockwise.circle" color="systemTeal"/></Button><MoreSeparator/><Button buttonStyle="plain" disabled={busy} action={()=>act("fakeip","刷新FakeIP缓存","清空Mihomo FakeIP映射，可能导致已有连接或旧DNS结果失效。") }><MoreLine title="刷新 FakeIP 缓存" icon="shield" color="systemTeal"/></Button><MoreSeparator/><NavigationLink destination={<DNSPage c={active}/>}><MoreLine title="域名查询" icon="magnifyingglass" color="systemTeal" arrow/></NavigationLink></MorePanel>
-    </>}</>})
+    <MorePanel contentInset={14} spacing={12}>
+      <HStack spacing={8}>
+        <IconBadge icon="gauge.with.dots.needle.33percent" color="systemBlue" size={26}/>
+        <Text font={15} fontWeight="semibold" foregroundStyle="label">运行状态</Text>
+        <Spacer/>
+        <HStack spacing={5} padding={{horizontal:8,vertical:4}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface(statusColor,0.11,0.22)}/>}>
+          <Circle fill={statusColor} frame={{width:6,height:6}}/>
+          <Text font={11} fontWeight="medium" foregroundStyle={statusColor}>{statusText}</Text>
+        </HStack>
+      </HStack>
+      <HStack spacing={10} frame={{maxWidth:"infinity"}}>
+        <MoreMetricTile title="内核版本" icon="cpu" color="systemBlue" value={core} updateDot={hasCoreUpdate} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.coreSeconds)}`}/>
+        <MoreMetricTile title="插件版本" icon="shippingbox" color="systemOrange" value={app} subtitle={nikki&&running===false?"Nikki 服务 · 未运行":`${nikki?"Nikki 服务":active.plugin??"独立控制器"}（运行时间：${running===false?"未运行":duration(runtime?.serviceSeconds)}）`}/>
+      </HStack>
+    </MorePanel>
+    <MoreHeading>快捷管理</MoreHeading>
+    <VStack spacing={10} frame={{maxWidth:"infinity"}}>
+      <HStack spacing={10} frame={{maxWidth:"infinity"}}>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" subtitle="端口 · TUN · 日志" icon="slider.horizontal.3" color="systemOrange"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile"/>}><MoreBentoCard title="配置管理" subtitle="选用与编辑 YAML" icon="gearshape" color="systemBlue"/></NavigationLink>
+      </HStack>
+      <HStack spacing={10} frame={{maxWidth:"infinity"}}>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="subscription"/>}><MoreBentoCard title="订阅管理" subtitle="订阅链接与更新" icon="icloud.and.arrow.down" color="systemIndigo"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="rule"/>}><MoreBentoCard title="附加规则" subtitle="自定义分流规则" icon="list.bullet" color="systemPurple"/></NavigationLink>
+      </HStack>
+    </VStack>
+    <MoreHeading>服务管理</MoreHeading>
+    <MorePanel contentInset={12} spacing={10}>
+      {!nikki?<Hint>不可用：当前不是Nikki来源，不会对其他插件发送服务命令。</Hint>:null}
+      <HStack spacing={8}>{([["start","启动","play.fill","systemGreen"],["stop","停止","stop.fill","systemRed"],["restart","重启","arrow.clockwise","systemBlue"],["reload","重载","arrow.triangle.2.circlepath","systemOrange"]] as const).map(([action,title,icon,color])=><Button key={action} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={!nikki||busy} action={()=>service(action,title)}><VStack spacing={7} modifiers={modifiers().padding({vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"center"}).background(<RoundedRectangle cornerRadius={14} fill={tintSurface(color,0.10,0.20)} stroke={CARD_STROKE}/>)}><Image systemName={icon} font={18} fontWeight="semibold" foregroundStyle={color}/><Text font={12} fontWeight="medium" foregroundStyle="label">{title}</Text></VStack></Button>)}</HStack>
+    </MorePanel>
+    <MoreHeading>核心操作</MoreHeading>
+    <MorePanel contentInset={10} spacing={8}>
+      <HStack spacing={8}>{actions.slice(0,2).map(([a,title,icon,color,impact])=><Button key={a} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act(a,title,impact)}><MoreActionCell title={title} icon={icon} color={color}/></Button>)}</HStack>
+      <HStack spacing={8}>{actions.slice(2,4).map(([a,title,icon,color,impact])=><Button key={a} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act(a,title,impact)}><MoreActionCell title={title} icon={icon} color={color}/></Button>)}</HStack>
+    </MorePanel>
+    <MoreHeading>DNS 工具</MoreHeading>
+    <MorePanel contentInset={10}>
+      <HStack spacing={8} frame={{maxWidth:"infinity"}}>
+        <Button accessibilityLabel="刷新 DNS 缓存" buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act("dns","刷新DNS缓存","清空Mihomo内存DNS缓存，后续域名需重新解析，不是路由器dnsmasq缓存。")}><MoreDnsCell title="刷新 DNS 缓存" icon="arrow.clockwise.circle"/></Button>
+        <Button accessibilityLabel="刷新 FakeIP 缓存" buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act("fakeip","刷新FakeIP缓存","清空Mihomo FakeIP映射，可能导致已有连接或旧DNS结果失效。")}><MoreDnsCell title="刷新 FakeIP 缓存" icon="shield"/></Button>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<DNSPage c={active}/>}><MoreDnsCell title="域名查询" icon="magnifyingglass"/></NavigationLink>
+      </HStack>
+    </MorePanel>
+    </>}
+    <MoreHeading>主题及启动</MoreHeading>
+    <MorePanel>
+      <HStack spacing={12} padding={{horizontal:15,vertical:10}}><IconBadge icon="paintbrush" color="systemPurple" size={28}/><Choice title="外观模式" value={p.theme} values={[["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]]} onChanged={v=>updatePreference({theme:v as any})}/></HStack>
+      <MoreSeparator/>
+      <HStack spacing={12} padding={{horizontal:15,vertical:10}}><IconBadge icon="house" color="systemBlue" size={28}/><Choice title="默认打开界面" value={p.defaultPage} values={[["overview", "主页"], ["proxies", "代理"], ["rules", "规则"], ["connections", "连接"], ["more", "更多"]]} onChanged={v=>updatePreference({defaultPage:v as any})}/></HStack>
+    </MorePanel>
+  </>})
 }
 
 // Native Nikki management: kept in this shipped module so existing download lists remain complete.
@@ -795,12 +963,75 @@ export function NikkiManagementPage({c,kind}:{c:Controller;kind:"profile"|"subsc
         {error?<><Note error>{error}</Note><Button title="重试" action={refresh}/></>:null}<Status work={work}/>
         {!data&&!error?<Note>正在读取…</Note>:null}
         {data&&kind==="rule"?<>
-          {data.rules.length===0?<VStack spacing={14} frame={{maxWidth:"infinity",minHeight:360}}><Image systemName="text.badge.plus" font={56} foregroundStyle="secondaryLabel"/><Text font="title2" fontWeight="bold">没有规则</Text><Note>点击右上角菜单添加规则</Note></VStack>:<><Note>{`总开关：${data.appendRules?"启用":"禁用"} · 提交可能自动重载 Nikki 服务`}</Note>{data.rules.map(r=><Panel key={r.id}><HStack><Text fontWeight="semibold">{r.type}</Text><Spacer/><Badge>{r.enabled?"启用":"禁用"}</Badge></HStack><Text>{r.matcher||"所有请求"}</Text><Note>{`${r.node}${r.noResolve?" · no-resolve":""}`}</Note><HStack><Button title="编辑" disabled={work.busy||!fresh} action={()=>openEdit({kind:"rule",value:r})}/><Spacer/><Button title="删除规则" systemImage="trash" role="destructive" disabled={work.busy||!fresh} action={()=>{if(!fresh)return;void work.run(()=>work.commitConfirm(`删除规则「${r.type} · ${r.matcher}」？`,async()=>{await deleteNikkiRule(work.owner,data,r.id);if(work.current())refreshAfterWrite()}))}}/></HStack></Panel>)}</>}
+          {data.rules.length===0?<Panel><VStack spacing={12} padding={{vertical:28}} frame={{maxWidth:"infinity",alignment:"center"}}><IconBadge icon="text.badge.plus" color="systemPurple" size={48}/><Text font={18} fontWeight="semibold">没有规则</Text><Note>点击右上角菜单添加规则</Note></VStack></Panel>:<>
+            <Panel>
+              <HStack spacing={10}>
+                <IconBadge icon="list.bullet" color="systemPurple" size={30}/>
+                <VStack alignment="leading" spacing={2} frame={{maxWidth:"infinity",alignment:"leading"}}>
+                  <Text font={15} fontWeight="semibold" foregroundStyle="label">{`共 ${data.rules.length} 条附加规则`}</Text>
+                  <Note>提交可能自动重载 Nikki 服务</Note>
+                </VStack>
+                <StatusPill text={`总开关：${data.appendRules?"启用":"禁用"}`} color={data.appendRules?"systemGreen":"systemRed"}/>
+              </HStack>
+            </Panel>
+            {data.rules.map(r=><Panel key={r.id}>
+              <HStack spacing={8}>
+                <Chip title={r.type} color={ruleColor(r.type)}/>
+                <Spacer/>
+                <StatusPill text={r.enabled?"启用":"禁用"} color={r.enabled?"systemGreen":"systemGray"}/>
+              </HStack>
+              <Text font={16} fontWeight="semibold" foregroundStyle="label" opacity={r.enabled?1:0.55}>{r.matcher||"所有请求"}</Text>
+              <HStack spacing={6}>
+                <MiniPill text={`→ ${r.node}`} color="systemBlue"/>
+                {r.noResolve?<MiniPill text="no-resolve" color="systemOrange"/>:null}
+                <Spacer/>
+              </HStack>
+              <Divider/>
+              <HStack spacing={10}>
+                <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={work.busy||!fresh} action={()=>openEdit({kind:"rule",value:r})}>
+                  <HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.11,0.22)}/>}>
+                    <Image systemName="pencil" font={12} foregroundStyle="systemBlue"/>
+                    <Text font={13} fontWeight="medium" foregroundStyle="systemBlue">编辑</Text>
+                  </HStack>
+                </Button>
+                <Spacer/>
+                <Button accessibilityLabel="删除规则" buttonStyle="plain" disabled={work.busy||!fresh} action={()=>{if(!fresh)return;void work.run(()=>work.commitConfirm(`删除规则「${r.type} · ${r.matcher}」？`,async()=>{await deleteNikkiRule(work.owner,data,r.id);if(work.current())refreshAfterWrite()}))}}>
+                  <HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemRed",0.11,0.22)}/>}>
+                    <Image systemName="trash" font={12} foregroundStyle="systemRed"/>
+                    <Text font={13} fontWeight="medium" foregroundStyle="systemRed">删除规则</Text>
+                  </HStack>
+                </Button>
+              </HStack>
+            </Panel>)}
+          </>}
         </>:null}
-        {data&&kind==="subscription"?<>{data.subscriptions.length===0?<Note>暂无订阅，请点击右上角 + 添加</Note>:data.subscriptions.map(s=>subscriptionCard({s,busy:work.busy,updating:updatingSubscription===s.id,edit:()=>openEdit({kind:"subscription",value:s}),update:()=>update(s),remove:()=>removeSubscription(s)}))}</>:null}
+        {data&&kind==="subscription"?<>{data.subscriptions.length===0?<Panel><VStack spacing={12} padding={{vertical:28}} frame={{maxWidth:"infinity",alignment:"center"}}><IconBadge icon="icloud.and.arrow.down" color="systemIndigo" size={48}/><Text font={18} fontWeight="semibold">暂无订阅</Text><Note>暂无订阅，请点击右上角 + 添加</Note></VStack></Panel>:data.subscriptions.map(s=>subscriptionCard({s,busy:work.busy,updating:updatingSubscription===s.id,edit:()=>openEdit({kind:"subscription",value:s}),update:()=>update(s),remove:()=>removeSubscription(s)}))}</>:null}
         {data&&kind==="profile"?<>
           {data.filesError?<Note error>部分目录无读取权限，文件列表或元信息可能不完整。</Note>:null}
-          {data.files.length===0?<Note>没有配置文件，请先在订阅管理添加并更新订阅，或通过原有设备文件管理上传本地配置。</Note>:<>{data.files.map(f=><Panel key={f.key}><Button buttonStyle="plain" disabled={work.busy} action={()=>enable(f)}><VStack alignment="leading" spacing={10} frame={{maxWidth:"infinity",alignment:"topLeading"}}><HStack><Badge>{f.origin==="subscription"?"订阅":"本地"}</Badge><Spacer/>{data.profile===f.key?<Image systemName="checkmark.circle.fill" foregroundStyle="systemGreen"/>:null}</HStack><Text font={24} fontWeight="bold" lineLimit={2}>{f.name}</Text>{data.profile!==f.key?<Note>点击启用</Note>:null}<Note>{`更新于 ${f.mtime&&f.mtime>0?new Date(f.mtime*1000).toLocaleString():"未提供"}`}</Note><Note>{f.size===null?"文件大小未提供（可能尚未下载）":fmtBytes(f.size)}</Note></VStack></Button><Button accessibilityLabel="编辑" buttonStyle="plain" disabled={work.busy||f.size===null} action={()=>openEdit({kind:"file",value:f})}>{nikkiEditLabel()}</Button></Panel>)}</>}
+          {data.files.length===0?<Panel><VStack spacing={12} padding={{vertical:28}} frame={{maxWidth:"infinity",alignment:"center"}}><IconBadge icon="doc.badge.gearshape" color="systemBlue" size={48}/><Text font={18} fontWeight="semibold">没有配置文件</Text><Note>请先在订阅管理添加并更新订阅，或通过原有设备文件管理上传本地配置。</Note></VStack></Panel>:<>{data.files.map(f=>{
+            const activeFile=data.profile===f.key
+            return <VStack key={f.key} alignment="leading" spacing={12} padding={16} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={activeFile?{shapeStyle:{light:"rgba(34,160,107,0.52)",dark:"rgba(52,211,153,0.58)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}>
+              <Button buttonStyle="plain" disabled={work.busy} action={()=>enable(f)}>
+                <VStack alignment="leading" spacing={10} frame={{maxWidth:"infinity",alignment:"topLeading"}}>
+                  <HStack spacing={8}>
+                    <IconBadge icon={f.origin==="subscription"?"icloud.and.arrow.down":"doc.text"} color={f.origin==="subscription"?"systemIndigo":"systemBlue"} size={28}/>
+                    <MiniPill text={f.origin==="subscription"?"订阅":"本地"} color={f.origin==="subscription"?"systemIndigo":"systemBlue"}/>
+                    <Spacer/>
+                    {activeFile?<HStack spacing={4} padding={{horizontal:8,vertical:3}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemGreen",0.11,0.22)}/>}><Image systemName="checkmark.circle.fill" font={11.5} foregroundStyle="systemGreen"/><Text font={11} fontWeight="medium" foregroundStyle="systemGreen">使用中</Text></HStack>:<MiniPill text="点击启用"/>}
+                  </HStack>
+                  <Text font={18} fontWeight="semibold" foregroundStyle="label" lineLimit={2}>{f.name}</Text>
+                </VStack>
+              </Button>
+              <Divider/>
+              <HStack spacing={8}>
+                <VStack alignment="leading" spacing={3} frame={{maxWidth:"infinity",alignment:"leading"}}>
+                  <Note>{`更新于 ${f.mtime&&f.mtime>0?new Date(f.mtime*1000).toLocaleString():"未提供"}`}</Note>
+                  <Note>{f.size===null?"文件大小未提供（可能尚未下载）":fmtBytes(f.size)}</Note>
+                </VStack>
+                <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={work.busy||f.size===null} action={()=>openEdit({kind:"file",value:f})}>{nikkiEditLabel()}</Button>
+              </HStack>
+            </VStack>
+          })}</>}
         </>:null}
       </>}
     </VStack>
@@ -823,18 +1054,26 @@ export function nikkiRelativeUpdate(value:string,now=Date.now()):string {
   if(seconds<86400)return Math.floor(seconds/3600)+"小时前"
   return Math.floor(seconds/86400)+"天前"
 }
-function nikkiEditLabel() {return <Image systemName="pencil" font={14} foregroundStyle="label" frame={{width:34,height:34}} background={<Circle fill="tertiarySystemFill"/>}/>}
+function nikkiEditLabel() {return <Image systemName="pencil" font={14} foregroundStyle="systemBlue" frame={{width:34,height:34}} background={<Circle fill={tintSurface("systemBlue",0.11,0.22)}/>}/>}
 function subscriptionCard({s,busy,updating,edit,update,remove}:{s:NikkiSubscription;busy:boolean;updating:boolean;edit:()=>void;update:()=>void;remove:()=>void}) {
   return <Panel key={s.id}>
-    <HStack spacing={5} padding={{horizontal:8,vertical:5}} background={<RoundedRectangle cornerRadius={7} fill="tertiarySystemGroupedBackground"/>}><Image systemName="link" font={12}/><Text font={12}>订阅</Text></HStack>
-    <Text font={24} fontWeight="bold" lineLimit={2}>{s.name}</Text>
-    <Text font={13} foregroundStyle="secondaryLabel" lineLimit={1}>{s.url||"未设置URL"}</Text>
-    <HStack spacing={6} foregroundStyle="secondaryLabel"><Image systemName="clock" font={12}/><Text font={12}>{`更新: ${nikkiRelativeUpdate(s.updated)}`}</Text></HStack>
+    <HStack spacing={8}>
+      <IconBadge icon="icloud.and.arrow.down" color="systemIndigo" size={28}/>
+      <MiniPill text="订阅" color="systemIndigo"/>
+      <MiniPill text={s.prefer==="local"?"本地优先":"远程优先"}/>
+      <Spacer/>
+      <HStack spacing={4} foregroundStyle="secondaryLabel"><Image systemName="clock" font={11}/><Text font={11.5}>{`更新: ${nikkiRelativeUpdate(s.updated)}`}</Text></HStack>
+    </HStack>
+    <Text font={18} fontWeight="semibold" foregroundStyle="label" lineLimit={2}>{s.name}</Text>
+    <HStack spacing={6} padding={{horizontal:10,vertical:8}} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
+      <Image systemName="link" font={11.5} foregroundStyle="secondaryLabel"/>
+      <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{s.url||"未设置URL"}</Text>
+    </HStack>
     <HStack spacing={10}>
       <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={busy} action={edit}>{nikkiEditLabel()}</Button>
       <Spacer/>
-      <Button accessibilityLabel="更新订阅" buttonStyle="plain" disabled={busy} action={update}>{providerRefreshLabel(updating,"label")}</Button>
-      <Button accessibilityLabel="删除订阅" buttonStyle="plain" disabled={busy} action={remove}><Image systemName="trash" font={14} foregroundStyle="label" frame={{width:34,height:34}} background={<Circle fill="tertiarySystemFill"/>}/></Button>
+      <Button accessibilityLabel="更新订阅" buttonStyle="plain" disabled={busy} action={update}>{providerRefreshLabel(updating,"systemBlue")}</Button>
+      <Button accessibilityLabel="删除订阅" buttonStyle="plain" disabled={busy} action={remove}><Image systemName="trash" font={14} foregroundStyle="systemRed" frame={{width:34,height:34}} background={<Circle fill={tintSurface("systemRed",0.11,0.22)}/>}/></Button>
     </HStack>
   </Panel>
 }
@@ -873,7 +1112,7 @@ export function NikkiRuleSort({c,base,done}:{c:Controller;base:NikkiManagement;d
   const work=useWork(c),[ids,setIDs]=useState(()=>base.rules.map(r=>r.id)),[draft]=useState(()=>({ids:base.rules.map(r=>r.id)}))
   function move(i:number,d:number) {const next=[...draft.ids];[next[i],next[i+d]]=[next[i+d],next[i]];draft.ids=next;setIDs(next)}
   async function save(){const next=[...draft.ids];if(!next.some((id,i)=>id!==base.rules[i].id))return;await work.run(()=>work.commitConfirm("提交此规则顺序？",async()=>{await reorderNikkiRules(work.owner,base,next);if(work.current())done(true)}))}
-  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={()=>work.leave(save)}><VStack spacing={12} padding={16}><Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id)!;return <Panel key={id}><Text>{`${i+1}. ${r.type} · ${r.matcher||r.node}`}</Text><HStack><Button title="上移" systemImage="arrow.up" disabled={work.busy||i===0} action={()=>move(i,-1)}/><Spacer/><Button title="下移" systemImage="arrow.down" disabled={work.busy||i===ids.length-1} action={()=>move(i,1)}/></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
+  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={()=>work.leave(save)}><VStack spacing={12} padding={16}><Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id)!;return <Panel key={id}><HStack spacing={10}><Text font={12} fontWeight="bold" foregroundStyle="systemBlue" frame={{width:26,height:26}} background={<Circle fill={tintSurface("systemBlue",0.12,0.22)}/>}>{String(i+1)}</Text><Chip title={r.type} color={ruleColor(r.type)}/><Text font={14} fontWeight="medium" lineLimit={1}>{r.matcher||r.node}</Text><Spacer/></HStack><HStack spacing={10}><Button accessibilityLabel="上移" buttonStyle="plain" disabled={work.busy||i===0} action={()=>move(i,-1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.up" font={12} foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}>上移</Text></HStack></Button><Spacer/><Button accessibilityLabel="下移" buttonStyle="plain" disabled={work.busy||i===ids.length-1} action={()=>move(i,1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.down" font={12} foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}>下移</Text></HStack></Button></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
 }
 // File editing uses the existing native push stack; hiding the tab bar here
 // preserves the full editor area without a downward modal dismissal.

@@ -19,15 +19,15 @@ function rawNodes(tree,name){const out=[];function walk(n){if(!n||typeof n!=='ob
   try{
    for(const active of [null,{id:'more-fixture',name:'Fixture',kind:'clash',url:'http://more-fixture.invalid'}]){
     const page=owner(pages.MorePage),tree=page.render({...props,active,selected:false});await page.flush()
-    same(rawNodes(tree,'MoreHeading').map(text),active?['主题及启动','运行信息','核心配置','快捷管理','服务管理','核心操作','DNS 工具']:['主题及启动'])
+    same(rawNodes(tree,'MoreHeading').map(text),active?['快捷管理','服务管理','核心操作','DNS 工具','主题及启动']:['主题及启动'])
     const content=tree.props.children[0].props.children[0].props.children
-    same(content.slice(0,2).map(n=>n.type.name),['MoreHeading','MorePanel']);const one=x=>[].concat(x);const row=one(content[1].props.children)[0];assert.equal(row.props.spacing,12);const cells=one(row.props.children);assert.equal(cells.length,2);same(cells.map(c=>c.props.frame.alignment),['leading','trailing']);same(cells.map(c=>one(c.props.children)[0].props.title),['外观模式','默认打开界面'])
+    same(content.slice(-2).map(n=>n.type.name),['MoreHeading','MorePanel']);const one=x=>[].concat(x);const themePanel=content.at(-1),rows=one(themePanel.props.children).filter(n=>n?.type==='HStack');assert.equal(rows.length,2);same(rows.map(r=>nodes(r,ui.Choice)[0].props.title),['外观模式','默认打开界面'])
     same(nodes(tree,ui.Choice).map(n=>n.props.title),['外观模式','默认打开界面'])
     for(const [title,options,value] of [['外观模式',themeOptions,'dark'],['默认打开界面',pageOptions,'rules']]){
      const node=choice(tree,title),native=ui.Choice(node.props);assert.equal(native.type,'Picker');assert.equal(native.props.pickerStyle,'menu');assert.equal(native.props.value,value);same(native.props.children.map(n=>[n.props.tag,text(n)]),options)
     }
-    for(const panel of rawNodes(tree,'MorePanel').slice(0,1)){assert.equal(panel.props.contentInset,undefined);assert.equal(panel.props.padding,undefined);const native=panel.type(panel.props);assert.equal(native.type,'VStack');assert.equal(native.props.modifiers,undefined);same(row.props.modifiers.steps,[['frame',{height:49,alignment:'center'}],['padding',{horizontal:16}],['frame',{maxWidth:'infinity'}]])}
-    assert.equal(tree.props.toolbar.topBarTrailing,undefined);assert.equal(tree.props.navigationTitle,active?.name??'更多');if(active){assert.ok(text(tree).includes('运行信息'));assert.ok(nodes(tree,'NavigationLink').length>=5)}
+    assert.equal(themePanel.props.contentInset,undefined);assert.equal(themePanel.props.padding,undefined);const native=themePanel.type(themePanel.props);assert.equal(native.type,'VStack');assert.equal(native.props.modifiers,undefined)
+    assert.equal(tree.props.toolbar.topBarTrailing,undefined);assert.equal(tree.props.navigationTitle,active?.name??'更多');if(active){assert.ok(text(tree).includes('运行状态'));assert.ok(nodes(tree,'NavigationLink').length>=5)}
     page.close()
    }
    const global=owner(ui.PanelSettingsSections),tree=global.render({active:null});await global.flush();same(nodes(tree,ui.Choice),[]);same(nodes(tree,'Section').map(n=>text(n.props.header)),['缓存管理']);global.close()

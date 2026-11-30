@@ -1,9 +1,10 @@
-import { AppEvents, Button, Form, Section, Text, ScrollView, RoundedRectangle, useEffect, useState } from "scripting"
+import { AppEvents, Button, Form, HStack, Image, Section, Spacer, Text, ScrollView, RoundedRectangle, VStack, useEffect, useState } from "scripting"
 import { Controller, NikkiLogKind, readNikkiLog } from "./api"
 import { useDetailPage } from "./router-details"
-import { HOME_BG, CARD_BG } from "./home-ui"
+import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface } from "./home-ui"
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
+const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
 export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const page=useDetailPage(),source=JSON.stringify(c)+kind
   const [view,setView]=useState({source,text:"",status:"尚未读取",loaded:false,busy:false,mtime:null as number|null})
@@ -36,12 +37,26 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
     return()=>{alive=false;epoch++;page.listeners.delete(visibility);AppEvents.scenePhase.removeListener(phase)}
   },[source,page,supported])
   const shown=view.source===source?view:null
+  const [icon,color]=LOG_META[kind]
   return <Form background={HOME_BG} scrollContentBackground="hidden" navigationTitle={nikkiLogTitles[kind]} navigationBarTitleDisplayMode="inline" onAppear={page.onAppear} onDisappear={page.onDisappear}>
     <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      {shown?.status?<Text>{shown.status}</Text>:null}
-      {shown?.mtime!==null&&shown?.mtime!==undefined?<Text>更新时间：{new Date(shown.mtime*1000).toLocaleString()}</Text>:null}
-      <Button title="刷新" disabled={!supported||!!shown?.busy} action={()=>owner.refresh()}/>
+      <HStack spacing={12} padding={{vertical:3}}>
+        <IconBadge icon={icon} color={color} size={32}/>
+        <VStack alignment="leading" spacing={3} frame={{maxWidth:"infinity",alignment:"leading"}}>
+          <HStack spacing={6}>
+            <Text font={15} fontWeight="semibold" foregroundStyle="label">{nikkiLogTitles[kind]}</Text>
+            {shown?.status?<StatusPill text={shown.status} color={supported?"systemOrange":"systemRed"} dot={false}/>:null}
+          </HStack>
+          {shown?.mtime!==null&&shown?.mtime!==undefined?<Text font={11.5} foregroundStyle="secondaryLabel">更新时间：{new Date(shown.mtime*1000).toLocaleString()}</Text>:null}
+        </VStack>
+        <Button accessibilityLabel="刷新" buttonStyle="plain" disabled={!supported||!!shown?.busy} action={()=>owner.refresh()}>
+          <HStack spacing={4} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.12,0.22)}/>}>
+            <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" foregroundStyle="systemBlue"/>
+            <Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue">刷新</Text>
+          </HStack>
+        </Button>
+      </HStack>
     </Section>
-    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>{shown?.loaded&&shown.text?<ScrollView><Text font={12}>{shown.text}</Text></ScrollView>:<Text font={12} frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.loaded?"（空日志）":"尚无可显示的日志"}</Text>}</Section>
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>{shown?.loaded&&shown.text?<ScrollView><Text font={12} foregroundStyle="label" padding={{vertical:4}}>{shown.text}</Text></ScrollView>:<Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.loaded?"（空日志）":"尚无可显示的日志"}</Text>}</Section>
   </Form>
 }

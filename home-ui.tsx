@@ -1,4 +1,4 @@
-import { Divider, HStack, VStack, Text, Image, RoundedRectangle, Spacer, ZStack, Device, modifiers, GeometryReader, useColorScheme } from "scripting"
+import { Circle, Divider, HStack, VStack, Text, Image, RoundedRectangle, Spacer, ZStack, Device, modifiers, GeometryReader, useColorScheme } from "scripting"
 import { Overview, WrtInfo, fmtBytes, fmtSpeed, fmtUptime } from "./api"
 import { CpuUsage, OverviewHistory } from "./openwrt-metrics"
 import { InlineCanvasPlot } from "./plot-view"
@@ -25,6 +25,29 @@ export function tintSurface(color:string,lightAlpha=0.12,darkAlpha=0.20):{light:
 export function IconBadge({icon,color,size=26}:{icon:string;color:string;size?:number}) {
   const radius=Math.max(6,Math.round(size*0.3))
   return <Image systemName={icon} font={Math.round(size*5.2)/10} fontWeight="semibold" foregroundStyle={color as any} frame={{width:size,height:size}} background={<RoundedRectangle cornerRadius={radius} fill={tintSurface(color)}/>}/>
+}
+export function StatusPill({text,color,dot=true}:{text:string;color:string;dot?:boolean}) {
+  return <HStack spacing={5} padding={{horizontal:8,vertical:3}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface(color,0.11,0.22)}/>}>
+    {dot?<Circle fill={color as any} frame={{width:6,height:6}}/>:null}
+    <Text font={11} fontWeight="medium" foregroundStyle={color as any} lineLimit={1}>{text}</Text>
+  </HStack>
+}
+export function MiniPill({text,color="secondaryLabel"}:{text:string;color?:string}) {
+  const bg=color==="secondaryLabel"?"tertiarySystemFill":tintSurface(color,0.10,0.20)
+  return <Text font={10.5} fontWeight="medium" foregroundStyle={color as any} lineLimit={1} padding={{horizontal:6,vertical:2}} background={<RoundedRectangle cornerRadius={6} fill={bg as any}/>}>{text}</Text>
+}
+export function BentoStat({label,value,color,icon}:{label:string;value:string;color:string;icon?:string}) {
+  return <VStack alignment="leading" spacing={4} modifiers={modifiers().padding({horizontal:10,vertical:10}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
+    <HStack spacing={4}>{icon?<Image systemName={icon} font={10.5} fontWeight="semibold" foregroundStyle={color as any}/>:null}<Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{label}</Text></HStack>
+    <Text font={17} fontWeight="semibold" foregroundStyle={color as any} lineLimit={1} minimumScaleFactor={0.75}>{value}</Text>
+  </VStack>
+}
+export function UsageBar({ratio,color="systemBlue"}:{ratio:number;color?:string}) {
+  const clamped=Math.max(0,Math.min(1,Number.isFinite(ratio)?ratio:0))
+  return <GeometryReader frame={{height:7}}>{(proxy:{size:{width:number}})=><ZStack alignment="leading" frame={{width:proxy.size.width,height:7}}>
+    <RoundedRectangle cornerRadius={4} fill="tertiarySystemFill" frame={{width:proxy.size.width,height:7}}/>
+    <RoundedRectangle cornerRadius={4} fill={color as any} frame={{width:Math.max(clamped>0?6:0,proxy.size.width*clamped),height:7}}/>
+  </ZStack>}</GeometryReader>
 }
 declare var Animation: any
 function animationApi(): any {

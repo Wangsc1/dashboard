@@ -1,5 +1,5 @@
 import { detailReads, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
-import { HOME_BG, HomeBadge, HomeCard, HomeConnectionsCard, HomeDashboard } from "./home-ui"
+import { HOME_BG, CARD_STROKE, HomeBadge, HomeCard, HomeConnectionsCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
@@ -193,19 +193,75 @@ function OverviewPage({ active, version, onSwitch, onClose, selected = true }: {
   </VStack>
 }
 
+function ifaceMeta(name: string, up: boolean): { icon: string; color: string } {
+  if (!up) return { icon: "wifi.slash", color: "systemRed" }
+  const n = name.toLowerCase()
+  if (n.includes("wan") || n.includes("pppoe")) return { icon: "globe", color: "systemBlue" }
+  if (n.includes("lan") || n.includes("br")) return { icon: "network", color: "systemGreen" }
+  if (n.includes("wg") || n.includes("tun") || n.includes("vpn") || n.includes("tailscale")) return { icon: "shield.lefthalf.filled", color: "systemPurple" }
+  if (n.includes("docker")) return { icon: "shippingbox", color: "systemTeal" }
+  return { icon: "cable.connector", color: "systemIndigo" }
+}
+function deviceMeta(host: string): { icon: string; color: string } {
+  const h = (host || "").toLowerCase()
+  if (/iphone|phone|pixel|xiaomi|huawei|oppo|vivo|oneplus|redmi/.test(h)) return { icon: "iphone", color: "systemBlue" }
+  if (/ipad|tablet|pad/.test(h)) return { icon: "ipad", color: "systemIndigo" }
+  if (/mac|mbp|imac|air|book/.test(h)) return { icon: "laptopcomputer", color: "systemPurple" }
+  if (/tv|appletv|box|atv|homepod/.test(h)) return { icon: "appletv", color: "systemOrange" }
+  if (/nas|server|openwrt|router|ap|switch|synology/.test(h)) return { icon: "server.rack", color: "systemTeal" }
+  return { icon: "desktopcomputer", color: "systemGreen" }
+}
+function ActionTile({ title, icon, color, disabled = false, action }: { title: string; icon: string; color: string; disabled?: boolean; action: () => void }) {
+  return <Button buttonStyle="plain" accessibilityLabel={title} frame={{ maxWidth: "infinity" }} disabled={disabled} action={action}>
+    <VStack spacing={6} modifiers={modifiers().padding({ vertical: 10 }).frame({ minWidth: 0, maxWidth: "infinity", alignment: "center" }).background(<RoundedRectangle cornerRadius={13} fill={tintSurface(color, 0.10, 0.20)} stroke={CARD_STROKE} />)}>
+      <Image systemName={icon} font={16} fontWeight="semibold" foregroundStyle={color as any} />
+      <Text font={12} fontWeight="medium" foregroundStyle="label" lineLimit={1}>{title}</Text>
+    </VStack>
+  </Button>
+}
+function SpecRow({ icon, color, title, value }: { icon: string; color: string; title: string; value: string }) {
+  return <HStack spacing={10} padding={{ vertical: 1 }}>
+    <IconBadge icon={icon} color={color} size={24} />
+    <Text font={14.5} foregroundStyle="label">{title}</Text>
+    <Spacer />
+    <Text font={13.5} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{value || "-"}</Text>
+  </HStack>
+}
 function WrtInterfacesPage({ active, version }: { active: Controller; version: number }) {
   const page=useDetailPage()
   const {value:list,error:err}=useRouterDetail(active,"interfaces",()=>detailReads.interfaces(active),version,5000,page)
+  const upCount = list?.filter(i => i.up).length ?? 0, downCount = (list?.length ?? 0) - upCount
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="网络接口" navigationBarTitleDisplayMode="inline">
-    {!list&&!err?<Text>正在读取…</Text>:null}
+    {!list&&!err?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取…</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
-    <Section listRowBackground={panelRowBackground()}>
-      {list?.map(i => <VStack key={i.name} alignment="leading" spacing={2}>
-        <HStack><Text>{i.name}</Text><Spacer /><Text font={13} foregroundStyle={i.up ? "systemGreen" : "systemRed"}>{i.up ? "已连接" : "未连接"}</Text></HStack>
-        <Text font={12} foregroundStyle="secondaryLabel">{`${i.proto || "-"} · ${i.device || "-"} · ${i.ip || "无 IPv4"}${i.up ? " · " + fmtUptime(i.uptime) : ""}`}</Text>
-      </VStack>)}
+    {list ? <Section listRowBackground={panelRowBackground()}>
+      <HStack spacing={8} padding={{ vertical: 4 }}>
+        <BentoStat label="总接口" value={String(list.length)} color="systemBlue" icon="network" />
+        <BentoStat label="已连接" value={String(upCount)} color="systemGreen" icon="checkmark.circle" />
+        <BentoStat label="未连接" value={String(downCount)} color={downCount ? "systemRed" : "secondaryLabel"} icon="xmark.circle" />
+      </HStack>
+    </Section> : null}
+    <Section listRowBackground={panelRowBackground()} header={<Text>接口列表</Text>}>
+      {list?.map(i => {
+        const meta = ifaceMeta(i.name, i.up)
+        return <HStack key={i.name} spacing={12} padding={{ vertical: 3 }}>
+          <IconBadge icon={meta.icon} color={meta.color} size={32} />
+          <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={6}>
+              <Text font={15} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{i.name}</Text>
+              {i.proto ? <MiniPill text={i.proto.toUpperCase()} color="systemBlue" /> : null}
+              <Spacer />
+              <StatusPill text={i.up ? "已连接" : "未连接"} color={i.up ? "systemGreen" : "systemRed"} />
+            </HStack>
+            <HStack spacing={6}>
+              <Text font={12.5} fontWeight="medium" foregroundStyle={i.ip ? "label" : "secondaryLabel"} lineLimit={1}>{i.ip || "无 IPv4"}</Text>
+              <Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1}>{`· ${i.device || "-"}${i.up ? " · " + fmtUptime(i.uptime) : ""}`}</Text>
+            </HStack>
+          </VStack>
+        </HStack>
+      })}
     </Section>
   </Form>
 }
@@ -215,13 +271,34 @@ function WrtLeasesPage({ active, version }: { active: Controller; version: numbe
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={list ? `在线设备 (${list.length})` : "在线设备"} navigationBarTitleDisplayMode="inline">
-    {!list&&!err?<Text>正在读取…</Text>:null}
+    {!list&&!err?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取…</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
-    <Section listRowBackground={panelRowBackground()} footer={<Text>来自 DHCP 租约，不含静态地址设备。</Text>}>
-      {list?.map(l => <VStack key={l.mac + l.ip} alignment="leading" spacing={2}>
-        <Text>{l.host || "未命名设备"}</Text>
-        <Text font={12} foregroundStyle="secondaryLabel">{`${l.ip} · ${l.mac}`}</Text>
-      </VStack>)}
+    {list ? <Section listRowBackground={panelRowBackground()}>
+      <HStack spacing={12} padding={{ vertical: 3 }}>
+        <IconBadge icon="laptopcomputer.and.iphone" color="systemGreen" size={34} />
+        <VStack alignment="leading" spacing={2}>
+          <Text font={15.5} fontWeight="semibold" foregroundStyle="label">{`当前 ${list.length} 台设备在线`}</Text>
+          <Text font={11.5} foregroundStyle="secondaryLabel">每 10 秒自动刷新 DHCP 租约</Text>
+        </VStack>
+        <Spacer />
+        <StatusPill text="实时" color="systemGreen" />
+      </HStack>
+    </Section> : null}
+    <Section listRowBackground={panelRowBackground()} header={<Text>设备清单</Text>} footer={<Text>来自 DHCP 租约，不含静态地址设备。</Text>}>
+      {list?.map(l => {
+        const meta = deviceMeta(l.host)
+        return <HStack key={l.mac + l.ip} spacing={12} padding={{ vertical: 3 }}>
+          <IconBadge icon={meta.icon} color={meta.color} size={30} />
+          <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={6}>
+              <Text font={14.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{l.host || "未命名设备"}</Text>
+              <Spacer />
+              <MiniPill text={l.ip} color="systemBlue" />
+            </HStack>
+            <Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1}>{l.mac}</Text>
+          </VStack>
+        </HStack>
+      })}
     </Section>
   </Form>
 }
@@ -253,52 +330,74 @@ function DockerPage({ active }: { active: Controller }) {
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="Docker 管理" navigationBarTitleDisplayMode="inline">
-    {!ov&&!overviewError?<Text>正在读取 Docker 概览…</Text>:null}
-    {overviewError?<Text foregroundStyle="systemRed">{overviewError}</Text>:null}
-    {!list&&!err?<Text>正在读取容器…</Text>:null}
-    {!images&&!imageError?<Text>正在读取镜像…</Text>:null}
-    {imageError?<Text foregroundStyle="systemRed">{imageError}</Text>:null}
+    {!ov&&!overviewError?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取 Docker 概览…</Text></Section>:null}
+    {overviewError?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{overviewError}</Text></Section>:null}
+    {!list&&!err?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取容器…</Text></Section>:null}
+    {!images&&!imageError?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取镜像…</Text></Section>:null}
+    {imageError?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{imageError}</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
-    {ov ? <Section listRowBackground={panelRowBackground()} header={<Text>概览</Text>}>
-      <HStack spacing={14}>
-        <DockerLogo size={52} />
-        <VStack alignment="leading" spacing={4}>
-          <Text>{`容器 总计 ${ov.containers} · 运行中 ${ov.running}`}</Text>
-          <Text foregroundStyle="secondaryLabel">{`镜像 总计 ${ov.images}`}</Text>
-        </VStack>
-      </HStack>
-      <HStack><Text>Docker 版本</Text><Spacer /><Text foregroundStyle="secondaryLabel">{ov.version || "-"}</Text></HStack>
-      <HStack><Text>API 版本</Text><Spacer /><Text foregroundStyle="secondaryLabel">{ov.api || "-"}</Text></HStack>
-      <HStack><Text>线程数量</Text><Spacer /><Text foregroundStyle="secondaryLabel">{String(ov.threads)}</Text></HStack>
-      <HStack><Text>总内存</Text><Spacer /><Text foregroundStyle="secondaryLabel">{gi(ov.memTotal)}</Text></HStack>
-      <HStack><Text>Docker 根目录</Text><Spacer /><Text foregroundStyle="secondaryLabel">{ov.root || "-"}</Text></HStack>
-      <HStack><Text>索引服务器地址</Text><Spacer /><Text font={13} foregroundStyle="secondaryLabel">{ov.index || "-"}</Text></HStack>
-      <VStack alignment="leading" spacing={4}><Text>Registry 镜像</Text>{ov.mirrors.length ? ov.mirrors.map(m => <Text key={m} font={13} foregroundStyle="secondaryLabel">{m}</Text>) : <Text font={13} foregroundStyle="secondaryLabel">无</Text>}</VStack>
+    {ov ? <Section listRowBackground={panelRowBackground()} header={<Text>引擎概览</Text>}>
+      <VStack alignment="leading" spacing={12} padding={{ vertical: 4 }}>
+        <HStack spacing={12}>
+          <ZStack frame={{ width: 42, height: 42 }} background={<RoundedRectangle cornerRadius={12} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={28} /></ZStack>
+          <VStack alignment="leading" spacing={3}>
+            <Text font={16} fontWeight="semibold" foregroundStyle="label">Docker Engine</Text>
+            <HStack spacing={6}>
+              <MiniPill text={`v${ov.version || "-"}`} color="systemBlue" />
+              <MiniPill text={`API ${ov.api || "-"}`} />
+            </HStack>
+          </VStack>
+          <Spacer />
+        </HStack>
+        <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
+          <BentoStat label="运行中" value={String(ov.running)} color="systemGreen" icon="play.circle" />
+          <BentoStat label="总容器" value={String(ov.containers)} color="systemBlue" icon="shippingbox" />
+          <BentoStat label="镜像" value={String(ov.images)} color="systemOrange" icon="opticaldiscdrive" />
+        </HStack>
+      </VStack>
+      <SpecRow icon="cpu" color="systemPurple" title="线程数量" value={String(ov.threads)} />
+      <SpecRow icon="memorychip" color="systemGreen" title="总内存" value={gi(ov.memTotal)} />
+      <SpecRow icon="folder" color="systemBlue" title="Docker 根目录" value={ov.root || "-"} />
+      <SpecRow icon="globe" color="systemTeal" title="索引服务器地址" value={ov.index || "-"} />
+      <VStack alignment="leading" spacing={6} padding={{ vertical: 2 }}>
+        <HStack spacing={10}><IconBadge icon="arrow.down.circle" color="systemIndigo" size={24} /><Text font={14.5}>Registry 镜像</Text></HStack>
+        {ov.mirrors.length ? ov.mirrors.map(m => <Text key={m} font={12.5} foregroundStyle="secondaryLabel" padding={{ leading: 34 }}>{m}</Text>) : <Text font={12.5} foregroundStyle="secondaryLabel" padding={{ leading: 34 }}>无</Text>}
+      </VStack>
     </Section> : null}
-    <Section listRowBackground={panelRowBackground()}><NavigationLink destination={<DockerSettingsPage active={active} />}><Label title="Docker 参数" systemImage="slider.horizontal.3" /></NavigationLink></Section>
+    <Section listRowBackground={panelRowBackground()}><NavigationLink destination={<DockerSettingsPage active={active} />}><SettingsRow icon="slider.horizontal.3" color="systemIndigo" title="Docker 参数" subtitle="日志级别、数据目录与代理配置" /></NavigationLink></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>容器</Text>}>
       {list?.map(x => <NavigationLink key={x.id} destination={<ContainerPage active={active} x={x} />}
           trailingSwipeActions={{ allowsFullSwipe: false, actions: [
             x.state === "running" ? <Button title="停止" tint="systemRed" action={() => act(x, "stop", "停止")} /> : <Button title="启动" tint="systemGreen" action={() => act(x, "start", "启动")} />,
             <Button title="重启" tint="systemBlue" action={() => act(x, "restart", "重启")} />,
           ] }}>
-        <HStack spacing={10}>
-          <DockerLogo size={26} />
-          <VStack alignment="leading" spacing={3}>
-            <HStack spacing={6}><Text fontWeight="semibold">{x.name}</Text><Circle fill={x.state === "running" ? "systemGreen" : "systemGray"} frame={{ width: 7, height: 7 }} /></HStack>
-            <Text font={12} foregroundStyle="secondaryLabel">{x.image}</Text>
-            <Text font={12} foregroundStyle="secondaryLabel">{x.status}</Text>
+        <HStack spacing={12} padding={{ vertical: 3 }}>
+          <ZStack frame={{ width: 32, height: 32 }} background={<RoundedRectangle cornerRadius={10} fill={tintSurface(x.state === "running" ? "#2496ed" : "systemGray", 0.12, 0.22)} />}><DockerLogo size={20} mono={x.state !== "running"} /></ZStack>
+          <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={6}>
+              <Text font={15} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{x.name}</Text>
+              <Spacer />
+              <StatusPill text={x.state === "running" ? "运行中" : x.state || "已停止"} color={x.state === "running" ? "systemGreen" : "systemGray"} />
+            </HStack>
+            <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{x.image}</Text>
+            <Text font={11.5} foregroundStyle="tertiaryLabel" lineLimit={1}>{x.status}</Text>
           </VStack>
         </HStack>
       </NavigationLink>)}
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>镜像</Text>}>
       {images?.map(x => <NavigationLink key={x.id} destination={<ImagePage active={active} x={x} onDone={() => setTick(t => t + 1)} />}>
-        <HStack spacing={10}>
-          <DockerLogo size={26} />
-          <VStack alignment="leading" spacing={3}>
-            <Text fontWeight="semibold">{x.tags[0] ?? x.id.replace("sha256:", "").slice(0, 12)}</Text>
-            <Text font={12} foregroundStyle="secondaryLabel">{`${mib(x.size)} · ${x.containers.length ? x.containers.join(", ") : "未使用"}`}</Text>
+        <HStack spacing={12} padding={{ vertical: 3 }}>
+          <IconBadge icon="opticaldiscdrive" color={x.containers.length ? "systemBlue" : "systemOrange"} size={30} />
+          <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={6}>
+              <Text font={14.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{x.tags[0] ?? x.id.replace("sha256:", "").slice(0, 12)}</Text>
+              <Spacer />
+              <MiniPill text={mib(x.size)} color="systemBlue" />
+            </HStack>
+            <HStack spacing={6}>
+              <MiniPill text={x.containers.length ? `使用中 · ${x.containers.join(", ")}` : "未使用"} color={x.containers.length ? "systemGreen" : "secondaryLabel"} />
+            </HStack>
           </VStack>
         </HStack>
       </NavigationLink>)}
@@ -308,25 +407,41 @@ function DockerPage({ active }: { active: Controller }) {
 
 const mib = (n: number) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + " GiB" : (n / 1048576).toFixed(2) + " MiB"
 const when = (ms: number) => { if (!ms) return "-"; const d = new Date(ms), p = (v: number) => String(v).padStart(2, "0"); return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` }
-function Row({ title, value }: { title: string; value: string }) { return <VStack alignment="leading" spacing={2}><Text font={12} foregroundStyle="secondaryLabel">{title}</Text><Text>{value || "-"}</Text></VStack> }
+function Row({ title, value }: { title: string; value: string }) { return <VStack alignment="leading" spacing={3} padding={{ vertical: 2 }}><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">{title}</Text><Text font={14.5} foregroundStyle="label">{value || "-"}</Text></VStack> }
 
 function ImagePage({ active, x, onDone }: { active: Controller; x: DockerImage; onDone: () => void }) {
   const dismiss = Navigation.useDismiss(), [busy, setBusy] = useState(false)
   const del = (force: boolean) => guarded(setBusy, async () => { if (await confirmed(`${active.name} · ${x.tags[0] ?? x.id.slice(7, 19)}`, `${force ? "强制" : ""}删除镜像；${x.containers.length ? "仍有容器使用它，" : ""}不可恢复。`, () => detailWrite(active,"docker",() => dockerImageRemove(active, x.id, force)))) { onDone(); dismiss() } })
+  const shortId = x.id.replace("sha256:", "").slice(0, 12)
 
   const page=useDetailPage()
   const pageScheme = usePageColorScheme(page)
   return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="镜像" navigationBarTitleDisplayMode="inline">
+    <Section listRowBackground={panelRowBackground()}>
+      <HStack spacing={12} padding={{ vertical: 4 }}>
+        <IconBadge icon="opticaldiscdrive" color="systemBlue" size={38} />
+        <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          <Text font={15.5} fontWeight="semibold" foregroundStyle="label" lineLimit={2}>{x.tags[0] ?? shortId}</Text>
+          <HStack spacing={6}>
+            <MiniPill text={mib(x.size)} color="systemBlue" />
+            <MiniPill text={shortId} />
+            <MiniPill text={x.containers.length ? "使用中" : "未使用"} color={x.containers.length ? "systemGreen" : "secondaryLabel"} />
+          </HStack>
+        </VStack>
+      </HStack>
+    </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>镜像文件概览</Text>}>
       <Row title="标签" value={x.tags.join("\n")} />
       <Row title="容器" value={x.containers.join(", ")} />
       <Row title="大小" value={mib(x.size)} />
       <Row title="创建时间" value={when(x.created)} />
-      <Row title="ID" value={x.id.replace("sha256:", "").slice(0, 12)} />
+      <Row title="ID" value={shortId} />
     </Section>
-    <Section listRowBackground={panelRowBackground()}>
-      <Button title="删除" tint="systemRed" disabled={busy} action={() => del(false)} />
-      <Button title="强制删除" tint="systemRed" disabled={busy} action={() => del(true)} />
+    <Section listRowBackground={panelRowBackground()} header={<Text>危险操作</Text>}>
+      <HStack spacing={10} padding={{ vertical: 4 }}>
+        <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy} action={() => del(false)} />
+        <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy} action={() => del(true)} />
+      </HStack>
     </Section>
   </Form>
 }
@@ -340,28 +455,52 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
   useEffect(()=>{if(d&&policy===orig){setPolicy(d.policy);setOrig(d.policy)}},[d])
   const op = (label: string, effect: string, fn: () => Promise<any>, leave = false) => guarded(setBusy, async () => { if (await confirmed(`${active.name} · ${x.name}`, effect, fn)) { if (leave) dismiss(); else setTimeout(() => setTick(t => t + 1), 800) } })
   const save = () => guarded(setBusy, async () => { await confirmed(`${active.name} · ${x.name}`, `将重启策略改为 ${policy}，不重启容器。`, () => detailWrite(active,"docker",() => saveContainerPolicy(active, x.id, policy))); setOrig(policy) })
+  const stateColor = d ? (d.paused ? "systemOrange" : d.state === "running" ? "systemGreen" : "systemGray") : "systemGray"
+  const stateLabel = d ? (d.paused ? "paused" : d.state) : ""
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={x.name} navigationBarTitleDisplayMode="inline">
-    {!d&&!err?<Text>正在读取…</Text>:null}
+    {!d&&!err?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取…</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
+    {d ? <Section listRowBackground={panelRowBackground()}>
+      <HStack spacing={12} padding={{ vertical: 4 }}>
+        <ZStack frame={{ width: 40, height: 40 }} background={<RoundedRectangle cornerRadius={11} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={24} /></ZStack>
+        <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          <HStack spacing={6}>
+            <Text font={16} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{d.name}</Text>
+            <Spacer />
+            <StatusPill text={stateLabel} color={stateColor} />
+          </HStack>
+          <HStack spacing={6}>
+            <MiniPill text={d.id.slice(0, 12)} />
+            {d.network ? <MiniPill text={d.network} color="systemBlue" /> : null}
+          </HStack>
+        </VStack>
+      </HStack>
+    </Section> : null}
+    {d ? <Section listRowBackground={panelRowBackground()} header={<Text>快捷控制</Text>}>
+      <VStack spacing={8} padding={{ vertical: 4 }}>
+        <HStack spacing={8}>
+          <ActionTile title={d.paused ? "恢复" : "暂停"} icon={d.paused ? "play.fill" : "pause.fill"} color="systemOrange" disabled={busy} action={() => op("", `${d.paused ? "恢复" : "暂停"}容器。`, () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, d.paused ? "unpause" : "pause")))} />
+          <ActionTile title="重启" icon="arrow.clockwise" color="systemBlue" disabled={busy} action={() => op("", "重启容器；服务会短暂中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "restart")))} />
+          <ActionTile title="停止" icon="stop.fill" color="systemRed" disabled={busy} action={() => op("", "停止容器；服务会中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "stop")))} />
+        </HStack>
+        <HStack spacing={8}>
+          <ActionTile title="强制结束" icon="bolt.slash.fill" color="systemRed" disabled={busy} action={() => op("", "向容器发送 KILL 信号，立即终止进程。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "kill")))} />
+          <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy} action={() => op("", "删除容器（需先停止）；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "remove")), true)} />
+          <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy} action={() => op("", "强制删除容器，即使正在运行；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "force-remove")), true)} />
+        </HStack>
+      </VStack>
+    </Section> : null}
     {d ? <Section listRowBackground={panelRowBackground()} header={<Text>容器概览</Text>}>
       <Row title="容器" value={d.name} />
-      <Row title="状态" value={d.paused ? "paused" : d.state} />
+      <Row title="状态" value={stateLabel} />
       <Row title="ID" value={d.id.slice(0, 12)} />
       <Row title="映像" value={d.image} />
       <Row title="网络" value={d.network} />
       <Row title="端口" value={d.ports} />
       <Row title="命令" value={d.command} />
       <Row title="创建时间" value={when(d.created)} />
-    </Section> : null}
-    {d ? <Section listRowBackground={panelRowBackground()}>
-      <Button title={d.paused ? "恢复" : "暂停"} disabled={busy} action={() => op("", `${d.paused ? "恢复" : "暂停"}容器。`, () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, d.paused ? "unpause" : "pause")))} />
-      <Button title="重启" disabled={busy} action={() => op("", "重启容器；服务会短暂中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "restart")))} />
-      <Button title="停止" disabled={busy} action={() => op("", "停止容器；服务会中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "stop")))} />
-      <Button title="强制结束" tint="systemRed" disabled={busy} action={() => op("", "向容器发送 KILL 信号，立即终止进程。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "kill")))} />
-      <Button title="删除" tint="systemRed" disabled={busy} action={() => op("", "删除容器（需先停止）；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "remove")), true)} />
-      <Button title="强制删除" tint="systemRed" disabled={busy} action={() => op("", "强制删除容器，即使正在运行；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "force-remove")), true)} />
     </Section> : null}
     {policy ? <Section listRowBackground={panelRowBackground()} header={<Text>参数</Text>} footer={<Text>仅修改重启策略；端口、挂载、环境变量需重建容器，这里不提供。</Text>}>
       <Picker title="重启策略" pickerStyle="menu" value={policy} onChanged={setPolicy}>
@@ -386,13 +525,13 @@ function DockerSettingsPage({ active }: { active: Controller }) {
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="Docker 参数" navigationBarTitleDisplayMode="inline">
-    {!s&&!err?<Text>正在读取…</Text>:null}
+    {!s&&!err?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取…</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     {s ? <Section listRowBackground={panelRowBackground()} header={<Text>常规</Text>} footer={<Text>数据目录为只读（改动会让现有容器消失）。保存会重启 Docker。</Text>}>
-      <HStack><Text>数据目录</Text><Spacer /><Text foregroundStyle="secondaryLabel">{s.dataRoot}</Text></HStack>
-      <Picker title="日志级别" pickerStyle="menu" value={s.logLevel} onChanged={(v: string) => set("logLevel", v)}>
+      <SpecRow icon="folder" color="systemBlue" title="数据目录" value={s.dataRoot} />
+      <HStack spacing={10}><IconBadge icon="doc.text" color="systemGray" size={24} /><Picker title="日志级别" pickerStyle="menu" value={s.logLevel} onChanged={(v: string) => set("logLevel", v)}>
         {["debug", "info", "warn", "error", "fatal"].map(l => <Text key={l} tag={l}>{l}</Text>)}
-      </Picker>
+      </Picker></HStack>
     </Section> : null}
     {s ? <Section listRowBackground={panelRowBackground()} header={<Text>代理</Text>} footer={<Text>留空表示不使用。地址需以 http:// 或 https:// 开头。</Text>}>
       <Field title="HTTP" value={s.httpProxy} onChanged={v => set("httpProxy", v)} />
@@ -415,24 +554,60 @@ function FrpPage({ active }: { active: Controller }) {
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="FRP 管理" navigationBarTitleDisplayMode="inline">
-    {!info&&!err?<Text>正在读取…</Text>:null}
+    {!info&&!err?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取…</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
-    {info ? <Section listRowBackground={panelRowBackground()} header={<Text>服务</Text>}>
-      <HStack><Text>状态</Text><Spacer /><HStack spacing={6}><Circle fill={info.running ? "systemGreen" : "systemRed"} frame={{ width: 7, height: 7 }} /><Text foregroundStyle="secondaryLabel">{info.running ? "运行中" : "已停止"}</Text></HStack></HStack>
-      <HStack><Text>开机启动</Text><Spacer /><Text foregroundStyle="secondaryLabel">{info.enabled ? "已启用" : "未启用"}</Text></HStack>
-      <NavigationLink destination={<FrpCommonPage active={active} info={info} onDone={reload} />}><HStack><Text>服务端参数</Text><Spacer /><Text foregroundStyle="secondaryLabel">{maskUrl(info.server)}</Text></HStack></NavigationLink>
-      <Button title={info.running ? "停止" : "启动"} systemImage={info.running ? "stop.fill" : "play.fill"} disabled={busy} action={() => act(info.running ? "stop" : "start", info.running ? "停止" : "启动")} />
-      <Button title="重启" systemImage="arrow.clockwise" disabled={busy} action={() => act("restart", "重启")} />
+    {info ? <Section listRowBackground={panelRowBackground()} header={<Text>服务状态</Text>}>
+      <VStack alignment="leading" spacing={12} padding={{ vertical: 4 }}>
+        <HStack spacing={12}>
+          <IconBadge icon="arrow.left.arrow.right" color={info.running ? "systemIndigo" : "systemGray"} size={38} />
+          <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={6}>
+              <Text font={16} fontWeight="semibold" foregroundStyle="label">frpc 客户端</Text>
+              <Spacer />
+              <StatusPill text={info.running ? "运行中" : "已停止"} color={info.running ? "systemGreen" : "systemRed"} />
+            </HStack>
+            <HStack spacing={6}>
+              <MiniPill text={info.enabled ? "开机自启" : "未开机自启"} color={info.enabled ? "systemBlue" : "secondaryLabel"} />
+              <MiniPill text={`${info.proxies.length} 条规则`} />
+            </HStack>
+          </VStack>
+        </HStack>
+        <HStack spacing={10}>
+          <ActionTile title={info.running ? "停止" : "启动"} icon={info.running ? "stop.fill" : "play.fill"} color={info.running ? "systemRed" : "systemGreen"} disabled={busy} action={() => act(info.running ? "stop" : "start", info.running ? "停止" : "启动")} />
+          <ActionTile title="重启" icon="arrow.clockwise" color="systemBlue" disabled={busy} action={() => act("restart", "重启")} />
+        </HStack>
+      </VStack>
+      <NavigationLink destination={<FrpCommonPage active={active} info={info} onDone={reload} />}>
+        <HStack spacing={12} padding={{ vertical: 2 }}>
+          <IconBadge icon="server.rack" color="systemBlue" size={28} />
+          <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <Text font={15} fontWeight="medium" foregroundStyle="label">服务端参数</Text>
+            <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{maskUrl(info.server)}</Text>
+          </VStack>
+        </HStack>
+      </NavigationLink>
     </Section> : null}
     {info ? <Section listRowBackground={panelRowBackground()} header={<Text>穿透规则</Text>}>
       {info.proxies.map(x => <NavigationLink key={x.id} destination={<FrpProxyPage active={active} initial={x} onDone={reload} />}
           trailingSwipeActions={{ allowsFullSwipe: false, actions: [<Button title="删除" tint="systemRed" action={() => { void guarded(setBusy, async () => { await confirmed(`${active.name} · ${x.name}`, "删除该穿透规则并重启 frpc。", () => detailWrite(active,"frp",() => deleteFrpProxy(active, x.id))); reload() }) }} />] }}>
-        <VStack alignment="leading" spacing={2}>
-          <Text fontWeight="semibold">{x.name}</Text>
-          <Text font={12} foregroundStyle="secondaryLabel">{`${x.type.toUpperCase()} · ${x.local} → ${x.remote}`}</Text>
-        </VStack>
+        <HStack spacing={12} padding={{ vertical: 3 }}>
+          <IconBadge icon={x.type.toLowerCase() === "udp" ? "waveform.path" : "arrow.forward.circle"} color={x.type.toLowerCase() === "udp" ? "systemPurple" : "systemBlue"} size={30} />
+          <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={6}>
+              <Text font={15} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{x.name}</Text>
+              <Spacer />
+              <MiniPill text={x.type.toUpperCase()} color={x.type.toLowerCase() === "udp" ? "systemPurple" : "systemBlue"} />
+            </HStack>
+            <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{`${x.local} → ${x.remote}`}</Text>
+          </VStack>
+        </HStack>
       </NavigationLink>)}
-      <NavigationLink destination={<FrpProxyPage active={active} onDone={reload} />}><Label title="添加规则" systemImage="plus" /></NavigationLink>
+      <NavigationLink destination={<FrpProxyPage active={active} onDone={reload} />}>
+        <HStack spacing={12} padding={{ vertical: 2 }}>
+          <IconBadge icon="plus" color="systemBlue" size={28} />
+          <Text font={15} fontWeight="medium" foregroundStyle="systemBlue">添加规则</Text>
+        </HStack>
+      </NavigationLink>
     </Section> : null}
   </Form>
 }
@@ -480,10 +655,17 @@ function FrpProxyPage({ active, initial, onDone }: { active: Controller; initial
 }
 
 function PkgRow({ p, actions }: { p: Pkg; actions: any[] }) {
-  return <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" as any }} trailingSwipeActions={{ allowsFullSwipe: false, actions }}>
-    <HStack><Text fontWeight="semibold">{p.name}</Text><Spacer /><Text font={12} foregroundStyle="secondaryLabel">{p.upgradeTo ? `${p.version} → ${p.upgradeTo}` : p.version}</Text></HStack>
+  return <VStack alignment="leading" spacing={5} padding={{ vertical: 2 }} frame={{ maxWidth: "infinity", alignment: "leading" as any }} trailingSwipeActions={{ allowsFullSwipe: false, actions }}>
+    <HStack spacing={6}>
+      <Text font={14.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{p.name}</Text>
+      <Spacer />
+      <MiniPill text={p.upgradeTo ? `${p.version} → ${p.upgradeTo}` : p.version} color={p.upgradeTo ? "systemOrange" : "secondaryLabel"} />
+    </HStack>
     <Text font={12} foregroundStyle="secondaryLabel" lineLimit={2}>{p.desc || "无描述"}</Text>
-    <Text font={11} foregroundStyle="tertiaryLabel">{`${p.installed ? "已安装 · " : ""}${p.size ? mib(p.size) : ""}`}</Text>
+    <HStack spacing={6}>
+      {p.installed ? <MiniPill text="已安装" color="systemGreen" /> : null}
+      {p.size ? <MiniPill text={mib(p.size)} /> : null}
+    </HStack>
   </VStack>
 }
 
@@ -515,21 +697,46 @@ function SoftwarePage({ active }: { active: Controller }) {
        <Button title="卸载" tint="systemRed" action={() => run(p.name, "卸载软件包及其不再需要的依赖；可能导致依赖它的功能失效。", () => detailWrite(active,"software",() => pkgRemove(active, [p.name])))} />]
     : [<Button title="安装" tint="systemBlue" action={() => run(p.name, "下载并安装；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [p.name])))} />]
 
+  const diskRatio = diskData && diskData.size > 0 ? diskData.used / diskData.size : 0
+  const diskColor = diskRatio >= 0.9 ? "systemRed" : diskRatio >= 0.75 ? "systemOrange" : "systemGreen"
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="软件管理" navigationBarTitleDisplayMode="inline">
-    {installedError||availableError?<Text foregroundStyle="systemRed">{installedError||availableError}</Text>:null}
+    {installedError||availableError?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{installedError||availableError}</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
-    <Section listRowBackground={panelRowBackground()} header={<Text>磁盘空间</Text>} footer={<Text>软件包操作可能破坏系统，请谨慎。</Text>}><Text foregroundStyle="secondaryLabel">{disk || (diskData===undefined?"正在读取…":"-")}</Text></Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>过滤器</Text>}><TextField title="输入关键字过滤" value={q} onChanged={(v: string) => { setQ(v); setLimit(100) }} autocorrectionDisabled textInputAutocapitalization="never" /></Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>下载并安装</Text>}>
-      <TextField title="软件包名称" value={url} onChanged={setUrl} autocorrectionDisabled textInputAutocapitalization="never" />
-      <Button title="安装" disabled={busy || !url.trim()} action={() => run(url.trim(), "下载并安装；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [url.trim()])))} />
+    <Section listRowBackground={panelRowBackground()} header={<Text>空间与概览</Text>} footer={<Text>软件包操作可能破坏系统，请谨慎。</Text>}>
+      <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
+        <HStack spacing={10}>
+          <IconBadge icon="internaldrive" color={diskColor} size={30} />
+          <VStack alignment="leading" spacing={2}>
+            <Text font={14.5} fontWeight="semibold" foregroundStyle="label">存储空间</Text>
+            <Text font={11.5} foregroundStyle="secondaryLabel">{disk || (diskData === undefined ? "正在读取…" : "-")}</Text>
+          </VStack>
+          <Spacer />
+          {diskData ? <MiniPill text={`${Math.round(diskRatio * 100)}%`} color={diskColor} /> : null}
+        </HStack>
+        {diskData ? <UsageBar ratio={diskRatio} color={diskColor} /> : null}
+        <HStack spacing={8}>
+          <BentoStat label="已安装" value={installedData ? String(installed.length) : "--"} color="systemBlue" icon="shippingbox" />
+          <BentoStat label="可更新" value={available ? String(updates.length) : "--"} color={updates.length ? "systemOrange" : "systemGreen"} icon="arrow.up.circle" />
+        </HStack>
+      </VStack>
     </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>操作</Text>}>
-      <Button title="更新列表" disabled={busy} action={() => run("软件源", "刷新软件源索引，需联网，不安装任何软件。", () => detailWrite(active,"software",() => pkgUpdateLists(active)))} />
-      {updates.length ? <Button title="升级全部" tint="systemRed" disabled={busy} action={() => run(`${updates.length} 个软件包`, "升级全部可更新的软件包；可能重启服务，系统核心包升级有风险。", () => detailWrite(active,"software",() => pkgUpgrade(active, updates.map(p => p.name))))} /> : null}
+    <Section listRowBackground={panelRowBackground()} header={<Text>快捷操作</Text>}>
+      <HStack spacing={10} padding={{ vertical: 4 }}>
+        <ActionTile title="更新列表" icon="arrow.triangle.2.circlepath" color="systemBlue" disabled={busy} action={() => run("软件源", "刷新软件源索引，需联网，不安装任何软件。", () => detailWrite(active,"software",() => pkgUpdateLists(active)))} />
+        {updates.length ? <ActionTile title={`升级全部 (${updates.length})`} icon="arrow.up.circle.fill" color="systemRed" disabled={busy} action={() => run(`${updates.length} 个软件包`, "升级全部可更新的软件包；可能重启服务，系统核心包升级有风险。", () => detailWrite(active,"software",() => pkgUpgrade(active, updates.map(p => p.name))))} /> : null}
+      </HStack>
+      <HStack spacing={10}>
+        <IconBadge icon="arrow.down.doc" color="systemIndigo" size={24} />
+        <TextField title="软件包名称" value={url} onChanged={setUrl} autocorrectionDisabled textInputAutocapitalization="never" />
+        <Button title="安装" disabled={busy || !url.trim()} action={() => run(url.trim(), "下载并安装；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [url.trim()])))} />
+      </HStack>
     </Section>
-    <Section listRowBackground={panelRowBackground()}>
+    <Section listRowBackground={panelRowBackground()} header={<Text>软件包列表</Text>}>
+      <HStack spacing={8}>
+        <Image systemName="magnifyingglass" font={14} foregroundStyle="secondaryLabel" />
+        <TextField title="输入关键字过滤" value={q} onChanged={(v: string) => { setQ(v); setLimit(100) }} autocorrectionDisabled textInputAutocapitalization="never" />
+      </HStack>
       <HStack spacing={4} padding={4} background={<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground"/>}>{([["available","可用"],["installed","已安装"],["updates","更新"]] as const).map(([value,title])=><Button key={value} buttonStyle="plain" action={()=>{setTab(value);setLimit(100)}}><Text font={13} fontWeight={tab===value?"semibold":"regular"} foregroundStyle={tab===value?"label":"secondaryLabel"} frame={{maxWidth:"infinity"}} background={<RoundedRectangle cornerRadius={10} frame={{height:32}} fill={tab===value?"secondarySystemGroupedBackground":"clear"}/>}>{title}</Text></Button>)}</HStack>
     </Section>
     <Section listRowBackground={panelRowBackground()} footer={<Text>{tab !== "installed" && !available ? "正在读取软件源（首次约十几秒）…" : shown.total > shown.items.length ? `显示 ${shown.items.length} / ${shown.total}，输入关键字缩小范围` : !installedData ? "正在读取…" : `共 ${shown.total} 项`}</Text>}>
@@ -544,16 +751,25 @@ function HelpPage({ onVisibility }: { onVisibility?: (open: boolean) => void }) 
   const showHelp = () => onVisibility?.(true), hideHelp = () => onVisibility?.(false)
   const pageScheme = usePageColorScheme()
   return <Form preferredColorScheme={pageScheme} onAppear={showHelp} onDisappear={hideHelp} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="使用说明" navigationBarTitleDisplayMode="inline">
-    <Section listRowBackground={panelRowBackground()} header={<Text>OpenWrt</Text>}>
-      <Text>地址填路由器 LuCI 后台的 IP，端口为 LuCI 的端口（默认 80；开启 HTTPS 时通常 443）。用户名、密码是登录 LuCI 的账号。</Text>
+    <Section listRowBackground={panelRowBackground()}>
+      <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
+        <HStack spacing={10}><IconBadge icon="server.rack" color="systemBlue" size={28} /><Text font={15.5} fontWeight="semibold">OpenWrt 连接信息</Text></HStack>
+        <Text font={14} foregroundStyle="secondaryLabel">地址填路由器 LuCI 后台的 IP，端口为 LuCI 的端口（默认 80；开启 HTTPS 时通常 443）。用户名、密码是登录 LuCI 的账号。</Text>
+      </VStack>
     </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>自动获取配置</Text>}>
-      <Text>开启后，登录路由器读取所选插件（OpenClash / Nikki / MihomoTProxy）的配置，自动得到 Clash 控制器端口和密钥，无需手动填写。需要账号有读取配置的权限。</Text>
-      <Text>关闭后可手动填写控制器端口和密钥。</Text>
+    <Section listRowBackground={panelRowBackground()}>
+      <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
+        <HStack spacing={10}><IconBadge icon="wand.and.stars" color="systemPurple" size={28} /><Text font={15.5} fontWeight="semibold">自动获取配置</Text></HStack>
+        <Text font={14} foregroundStyle="secondaryLabel">开启后，登录路由器读取所选插件（OpenClash / Nikki / MihomoTProxy）的配置，自动得到 Clash 控制器端口和密钥，无需手动填写。需要账号有读取配置的权限。</Text>
+        <Text font={13} foregroundStyle="tertiaryLabel">关闭后可手动填写控制器端口和密钥。</Text>
+      </VStack>
     </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>注意</Text>}>
-      <Text>Clash 控制器通过“路由器地址 + 控制器端口”访问，请确认该端口监听在局域网地址，而不是只监听 127.0.0.1。</Text>
-      <Text>密码和密钥保存在 Keychain。</Text>
+    <Section listRowBackground={panelRowBackground()}>
+      <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
+        <HStack spacing={10}><IconBadge icon="exclamationmark.shield" color="systemOrange" size={28} /><Text font={15.5} fontWeight="semibold">安全与网络注意</Text></HStack>
+        <Text font={14} foregroundStyle="secondaryLabel">Clash 控制器通过“路由器地址 + 控制器端口”访问，请确认该端口监听在局域网地址，而不是只监听 127.0.0.1。</Text>
+        <Text font={13} foregroundStyle="tertiaryLabel">密码和密钥保存在系统 Keychain 中。</Text>
+      </VStack>
     </Section>
   </Form>
 }
@@ -639,11 +855,20 @@ function EditController({ initial, onDone }: { initial?: Controller; onDone: () 
     </Section>
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     <Section listRowBackground={panelRowBackground()}>
-      <NavigationLink destination={<HelpPage onVisibility={open => { entry.helpOpen = open }} />}><Label title="使用说明" systemImage="questionmark.circle.fill" /></NavigationLink>
+      <NavigationLink destination={<HelpPage onVisibility={open => { entry.helpOpen = open }} />}><SettingsRow icon="questionmark.circle.fill" color="systemBlue" title="使用说明" subtitle="端口填写、自动配置与安全说明" /></NavigationLink>
     </Section>
   </Form>
 }
 
+function SettingsRow({ icon, color, title, subtitle, customIcon }: { icon?: string; color?: string; title: string; subtitle: string; customIcon?: any }) {
+  return <HStack spacing={12} padding={{ vertical: 2 }}>
+    {customIcon ?? <IconBadge icon={icon!} color={color!} size={30} />}
+    <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+      <Text font={15} fontWeight="medium" foregroundStyle="label">{title}</Text>
+      <Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1}>{subtitle}</Text>
+    </VStack>
+  </HStack>
+}
 function SettingsPage({ active, onChanged }: { active: Controller | null; onChanged: () => void }) {
   useEffect(()=>active?prefetchRouterDetails(active):undefined,[active?overviewSource(active):""])
   const [revealed, setRevealed] = useState<string[]>([])
@@ -658,26 +883,47 @@ function SettingsPage({ active, onChanged }: { active: Controller | null; onChan
 
   const pageScheme = usePageColorScheme()
   return <Form preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板设置" navigationBarTitleDisplayMode="inline">
-    <Section listRowBackground={panelRowBackground()} header={<HStack><Text>OpenWrt</Text><Spacer /><Text font={12} foregroundStyle="secondaryLabel">{`v${VERSION}`}</Text></HStack>}>
-      {list.map(c => <NavigationLink key={c.id} destination={<EditController initial={c} onDone={reload} />}
-          contextMenu={controllerHealth[c.id] === false && !revealed.includes(c.id) ? {menuItems:<Button title="展开地址" action={() => setRevealed(ids => ids.includes(c.id) ? ids : [...ids, c.id])} />} : undefined}
+    <Section listRowBackground={panelRowBackground()} header={<HStack><Text>OpenWrt</Text><Spacer /><Text font={11} fontWeight="medium" foregroundStyle="secondaryLabel" padding={{ horizontal: 7, vertical: 2 }} background={<RoundedRectangle cornerRadius={6} fill="tertiarySystemFill" />}>{`v${VERSION}`}</Text></HStack>}>
+      {list.map(c => {
+        const health = controllerHealth[c.id], offline = health === false, current = active?.id === c.id
+        const badgeColor = offline ? "systemRed" : health === true ? "systemBlue" : "systemGray"
+        const pluginLabel = c.plugin ? (PLUGINS.find(([k]) => k === c.plugin)?.[1] ?? c.plugin) : undefined
+        return <NavigationLink key={c.id} destination={<EditController initial={c} onDone={reload} />}
+          contextMenu={offline && !revealed.includes(c.id) ? {menuItems:<Button title="展开地址" action={() => setRevealed(ids => ids.includes(c.id) ? ids : [...ids, c.id])} />} : undefined}
           trailingSwipeActions={{ allowsFullSwipe: false, actions: [<Button title="删除" tint="systemRed" action={() => remove(c.id)} />] }}>
-          <VStack alignment="leading" frame={{maxWidth:"infinity",alignment:"leading"}}><Text>{c.name}</Text>{controllerHealth[c.id] === false && !revealed.includes(c.id)
-            ? <Text font={12} foregroundStyle="secondaryLabel">连接失败 · 长按菜单展开地址</Text>
-            : <Text font={12} foregroundStyle="secondaryLabel">{maskUrl(c.url)}</Text>}</VStack>
-        </NavigationLink>)}
-      <NavigationLink destination={<EditController onDone={reload} />}><Label title="添加 OpenWrt" systemImage="plus" /></NavigationLink>
+          <HStack spacing={12} padding={{ vertical: 3 }}>
+            <IconBadge icon="server.rack" color={badgeColor} size={34} />
+            <VStack alignment="leading" spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <HStack spacing={6}>
+                <Text font={15.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{c.name}</Text>
+                <Circle fill={offline ? "systemRed" : health === true ? "systemGreen" : "tertiaryLabel"} frame={{ width: 6, height: 6 }} />
+                {pluginLabel ? <Text font={10.5} fontWeight="medium" foregroundStyle="systemBlue" padding={{ horizontal: 6, vertical: 2 }} background={<RoundedRectangle cornerRadius={5} fill={tintSurface("systemBlue", 0.11, 0.22)} />}>{pluginLabel}</Text> : null}
+                {current && list.length > 1 ? <Text font={10.5} fontWeight="medium" foregroundStyle="systemGreen" padding={{ horizontal: 6, vertical: 2 }} background={<RoundedRectangle cornerRadius={5} fill={tintSurface("systemGreen", 0.11, 0.22)} />}>当前</Text> : null}
+              </HStack>
+              {offline && !revealed.includes(c.id)
+                ? <Text font={12} foregroundStyle="secondaryLabel">连接失败 · 长按菜单展开地址</Text>
+                : <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{maskUrl(c.url)}</Text>}
+            </VStack>
+          </HStack>
+        </NavigationLink>
+      })}
+      <NavigationLink destination={<EditController onDone={reload} />}>
+        <HStack spacing={12} padding={{ vertical: 2 }}>
+          <IconBadge icon="plus" color="systemBlue" size={30} />
+          <Text font={15} fontWeight="medium" foregroundStyle="systemBlue">添加 OpenWrt</Text>
+        </HStack>
+      </NavigationLink>
     </Section>
     {!active ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
-      <NavigationLink destination={<LogsPage />}><Label title="运行日志" systemImage="doc.text" /></NavigationLink>
+      <NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志" subtitle="本地安全事件摘要与偏好" /></NavigationLink>
     </Section> : null}
     {active ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
-      <NavigationLink destination={<WrtInterfacesPage key={overviewSource(active)} active={active} version={0} />}><Label title="网络接口" systemImage="network" /></NavigationLink>
-      <NavigationLink destination={<WrtLeasesPage key={overviewSource(active)} active={active} version={0} />}><Label title="在线设备" systemImage="laptopcomputer.and.iphone" /></NavigationLink>
-      <NavigationLink destination={<DockerPage key={overviewSource(active)} active={active} />}><HStack spacing={10}><DockerLogo size={22} mono /><Text>Docker 管理</Text></HStack></NavigationLink>
-      <NavigationLink destination={<FrpPage key={overviewSource(active)} active={active} />}><Label title="FRP 管理" systemImage="arrow.left.arrow.right" /></NavigationLink>
-      <NavigationLink destination={<SoftwarePage key={overviewSource(active)} active={active} />}><Label title="软件管理" systemImage="shippingbox" /></NavigationLink>
-      <NavigationLink destination={<LogsPage />}><Label title="运行日志" systemImage="doc.text" /></NavigationLink>
+      <NavigationLink destination={<WrtInterfacesPage key={overviewSource(active)} active={active} version={0} />}><SettingsRow icon="network" color="systemBlue" title="网络接口" subtitle="WAN / LAN 连接状态与 IPv4" /></NavigationLink>
+      <NavigationLink destination={<WrtLeasesPage key={overviewSource(active)} active={active} version={0} />}><SettingsRow icon="laptopcomputer.and.iphone" color="systemGreen" title="在线设备" subtitle="DHCP 租约与局域网终端" /></NavigationLink>
+      <NavigationLink destination={<DockerPage key={overviewSource(active)} active={active} />}><SettingsRow title="Docker 管理" subtitle="容器、镜像与引擎参数" customIcon={<ZStack frame={{ width: 30, height: 30 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={20} /></ZStack>} /></NavigationLink>
+      <NavigationLink destination={<FrpPage key={overviewSource(active)} active={active} />}><SettingsRow icon="arrow.left.arrow.right" color="systemIndigo" title="FRP 管理" subtitle="内网穿透服务与转发规则" /></NavigationLink>
+      <NavigationLink destination={<SoftwarePage key={overviewSource(active)} active={active} />}><SettingsRow icon="shippingbox" color="systemOrange" title="软件管理" subtitle="已安装软件包与可用更新" /></NavigationLink>
+      <NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志" subtitle="本地安全事件摘要与偏好" /></NavigationLink>
     </Section> : null}
     <PanelSettingsSections />
   </Form>

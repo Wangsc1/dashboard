@@ -1,5 +1,5 @@
 import { NikkiLogPage, nikkiLogTitles } from "./nikki-logs"
-import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge } from "./home-ui"
+import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, tintSurface } from "./home-ui"
 import { useDetailPage } from "./router-details"
 import { NavigationLink, AppEvents, Device, useColorScheme, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, gradient, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
 import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch } from "./api"
@@ -305,11 +305,41 @@ export function KernelConfigPage({ c }: { c: Controller }) {
     : <HStack frame={{minHeight:31,maxHeight:31,maxWidth:"infinity"}}><Text>{title}</Text><Spacer /><Text font={14} foregroundStyle="secondaryLabel">{busy ? "" : "未提供"}</Text></HStack>
 
   const pageScheme = usePageColorScheme()
+  const tunOn = dirty.tun?.enable ?? cfg?.tun?.enable
+  const lanOn = dirty["allow-lan"] ?? cfg?.["allow-lan"]
+  const ipv6On = dirty.ipv6 ?? cfg?.ipv6
+  const logLevelMap: Record<string, string> = { silent: "静默", error: "错误", warning: "警告", info: "信息", debug: "调试" }
+  const portItems: [string, string, string, string][] = [
+    ["mixed-port", "混合端口", "shuffle", "systemBlue"],
+    ["port", "HTTP 端口", "globe", "systemIndigo"],
+    ["socks-port", "SOCKS5 端口", "arrow.left.arrow.right", "systemTeal"],
+    ["redir-port", "透明代理端口", "arrow.triangle.turn.up.right.diamond", "systemOrange"],
+    ["tproxy-port", "TProxy 端口", "bolt.shield", "systemPurple"],
+  ]
+  const nikkiLogIcons: Record<"app" | "core" | "debug", [string, string]> = {
+    app: ["app.badge", "systemBlue"],
+    core: ["cpu", "systemOrange"],
+    debug: ["ladybug", "systemPurple"],
+  }
   return <ScrollView preferredColorScheme={pageScheme} onAppear={silentRefresh} navigationTitle="代理配置" navigationBarTitleDisplayMode="inline" background={HOME_BG}>
     <VStack alignment="leading" spacing={10} padding={{ horizontal: 16, vertical: 14 }} frame={{maxWidth:"infinity",alignment:"leading"}}>
+      <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE} />}>
+        <HStack spacing={8}>
+          <IconBadge icon="slider.horizontal.3" color="systemOrange" size={26} />
+          <Text font={15} fontWeight="semibold" foregroundStyle="label">实时配置摘要</Text>
+          <Spacer />
+          {cfg?.["log-level"] ? <MiniPill text={logLevelMap[dirty["log-level"] ?? cfg["log-level"] ?? ""] ?? cfg["log-level"]} color="systemBlue" /> : null}
+        </HStack>
+        <HStack spacing={6} frame={{ minHeight: 22 }}>
+          {typeof tunOn === "boolean" ? <StatusPill text={tunOn ? "TUN 开启" : "TUN 关闭"} color={tunOn ? "systemGreen" : "systemGray"} /> : null}
+          {typeof lanOn === "boolean" ? <StatusPill text={lanOn ? "局域网允许" : "仅本机"} color={lanOn ? "systemBlue" : "systemGray"} /> : null}
+          {typeof ipv6On === "boolean" ? <StatusPill text={ipv6On ? "IPv6 开启" : "IPv6 关闭"} color={ipv6On ? "systemPurple" : "systemGray"} /> : null}
+          <Spacer />
+        </HStack>
+      </VStack>
       {heading("端口配置")}
-      {card(([ ["mixed-port", "混合端口"], ["port", "HTTP 端口"], ["socks-port", "SOCKS5 端口"], ["redir-port", "透明代理端口"], ["tproxy-port", "TProxy 端口"] ]).map(([key, title], i) => <VStack key={key} spacing={0}>
-        {i ? separator() : null}<HStack padding={{ vertical: 10 }}><Text>{title}</Text><Spacer />{field(key, title)}</HStack>
+      {card(portItems.map(([key, title, sym, color], i) => <VStack key={key} spacing={0}>
+        {i ? separator() : null}<HStack spacing={12} padding={{ vertical: 10 }}>{icon(sym, color)}<Text font={15}>{title}</Text><Spacer />{field(key, title)}</HStack>
       </VStack>))}
       {heading("网络设置")}
       {card(<>
@@ -335,13 +365,13 @@ export function KernelConfigPage({ c }: { c: Controller }) {
       </>)}
       {heading("日志")}
       {card(<VStack spacing={0}><HStack spacing={12} padding={{ vertical: 12 }}>{icon("doc.text", "systemGray")}<Text>日志级别</Text><Spacer />
-        <Menu disabled={busy || !provided("log-level")} label={<HStack spacing={6}><Text foregroundStyle="secondaryLabel">{({silent:"静默",error:"错误",warning:"警告",info:"信息",debug:"调试"} as Record<string,string>)[dirty["log-level"] ?? cfg?.["log-level"] ?? ""] ?? (busy ? "" : "未提供")}</Text><Image systemName="chevron.up.chevron.down" font={12} foregroundStyle="secondaryLabel" /></HStack>}>
-          {LOG_LEVELS.map(value => <Button key={value} title={({silent:"静默",error:"错误",warning:"警告",info:"信息",debug:"调试"} as Record<string,string>)[value]??value} action={() => change("log-level", value)} />)}
+        <Menu disabled={busy || !provided("log-level")} label={<HStack spacing={6}><Text foregroundStyle="secondaryLabel">{logLevelMap[dirty["log-level"] ?? cfg?.["log-level"] ?? ""] ?? (busy ? "" : "未提供")}</Text><Image systemName="chevron.up.chevron.down" font={12} foregroundStyle="secondaryLabel" /></HStack>}>
+          {LOG_LEVELS.map(value => <Button key={value} title={logLevelMap[value]??value} action={() => change("log-level", value)} />)}
         </Menu>
       </HStack>
       {(["app","core","debug"] as const).map(kind=><VStack key={kind} spacing={0}>
         {separator()}
-        <NavigationLink disabled={c.kind!=="openwrt"||c.plugin!=="nikki"} destination={<NikkiLogPage c={c} kind={kind}/>}><HStack spacing={12} padding={{vertical:12}}>{icon("doc.text", "systemGray")}<Text>{nikkiLogTitles[kind]}</Text><Spacer/><Text foregroundStyle="secondaryLabel">{c.kind==="openwrt"&&c.plugin==="nikki"?"":"仅支持 Nikki"}</Text><Image systemName="chevron.right" font={12}/></HStack></NavigationLink>
+        <NavigationLink disabled={c.kind!=="openwrt"||c.plugin!=="nikki"} destination={<NikkiLogPage c={c} kind={kind}/>}><HStack spacing={12} padding={{vertical:12}}>{icon(nikkiLogIcons[kind][0], nikkiLogIcons[kind][1])}<Text>{nikkiLogTitles[kind]}</Text><Spacer/><Text font={12.5} foregroundStyle="secondaryLabel">{c.kind==="openwrt"&&c.plugin==="nikki"?"":"仅支持 Nikki"}</Text><Image systemName="chevron.right" font={12} foregroundStyle="tertiaryLabel"/></HStack></NavigationLink>
       </VStack>)}</VStack>)}
       <VStack alignment="leading" spacing={4} frame={{minHeight:20,maxWidth:"infinity",alignment:"leading"}}>
         {busy ? <Text font={13} foregroundStyle="secondaryLabel">读取中…</Text> : null}
@@ -376,7 +406,18 @@ export function PanelSettingsSections() {
     const n = clearImageCache(); await Dialog.alert({ message: `已清除 ${n} 项脚本图片缓存；已显示图片在重新进入代理页后重载。` })
   }
   return <>
-    <Section listRowBackground={panelRowBackground()} header={<Text>缓存管理</Text>}><Button title="清除缓存" action={clear} /></Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>缓存管理</Text>}>
+      <Button buttonStyle="plain" accessibilityLabel="清除缓存" action={clear}>
+        <HStack spacing={12} padding={{ vertical: 2 }} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          <IconBadge icon="trash" color="systemRed" size={30} />
+          <VStack alignment="leading" spacing={2}>
+            <Text font={15} fontWeight="medium" foregroundStyle="label">清除缓存</Text>
+            <Text font={11.5} foregroundStyle="secondaryLabel">清理代理组图标缓存，不影响账号与设置</Text>
+          </VStack>
+          <Spacer />
+        </HStack>
+      </Button>
+    </Section>
   </>
 }
 const LEVELS: [LogLevel, string, string][] = [["info", "信息", "systemBlue"], ["success", "成功", "systemGreen"], ["warning", "警告", "systemOrange"], ["error", "错误", "systemRed"]]
@@ -401,8 +442,40 @@ export function LogsPage() {
     <Button title="复制全部" systemImage="doc.on.doc" action={async () => { try { await Pasteboard.setString(exportLogs()); await Dialog.alert({ message: "已复制全部日志（不受筛选影响）" }) } catch { await Dialog.alert({ message: "复制失败" }) } }} />
     <Button title="清空日志" systemImage="trash" action={clear} />
   </Menu> }}>
-    <Section listRowBackground={panelRowBackground()} header={<Text>运行日志设置</Text>}><Range title="最大记录条数" min={100} max={2000} step={100} value={p.logLimit} onChanged={n => update({ logLimit: n })} /><Toggle title="记录详细 API 请求" value={p.detailedAPI} onChanged={(v: boolean) => update({ detailedAPI: v })} />
-    {search ? <TextField title="搜索日志" value={query} onChanged={setQuery} /> : null}
-    {shown.map(l => <VStack key={l.id} alignment="leading" spacing={4}><HStack spacing={6}><Circle fill={LEVELS.find(x => x[0] === l.level)?.[2] ?? "systemBlue"} frame={{ width: 6, height: 6 }} /><Text font={12} foregroundStyle="secondaryLabel">{logTime(l.at)}</Text><Spacer /><Text font={11} foregroundStyle="secondaryLabel">{l.category}</Text></HStack><Text>{l.title + (l.count > 1 ? ` ×${l.count}` : "")}</Text>{l.detail ? <Text font={12} foregroundStyle="secondaryLabel">{l.detail}</Text> : null}</VStack>)}{!shown.length ? <Text foregroundStyle="secondaryLabel">暂无符合条件的应用日志</Text> : null}</Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>运行日志设置</Text>}>
+      <Range title="最大记录条数" min={100} max={2000} step={100} value={p.logLimit} onChanged={n => update({ logLimit: n })} />
+      <HStack spacing={10}><IconBadge icon="antenna.radiowaves.left.and.right" color="systemBlue" size={26} /><Toggle title="记录详细 API 请求" value={p.detailedAPI} onChanged={(v: boolean) => update({ detailedAPI: v })} /></HStack>
+      <HStack spacing={6} padding={{ vertical: 2 }}>
+        {LEVELS.map(([v, title, color]) => {
+          const on = levels.includes(v)
+          return <Button key={v} buttonStyle="plain" frame={{ maxWidth: "infinity" }} action={() => setLevels(s => s.includes(v) ? s.filter(x => x !== v) : [...s, v])}>
+            <HStack spacing={4} padding={{ vertical: 6 }} frame={{ maxWidth: "infinity", alignment: "center" }} background={<RoundedRectangle cornerRadius={9} fill={on ? tintSurface(color, 0.12, 0.24) : "tertiarySystemFill"} />}>
+              <Circle fill={on ? (color as any) : "tertiaryLabel"} frame={{ width: 6, height: 6 }} />
+              <Text font={12} fontWeight={on ? "semibold" : "regular"} foregroundStyle={on ? (color as any) : "secondaryLabel"}>{title}</Text>
+            </HStack>
+          </Button>
+        })}
+      </HStack>
+    </Section>
+    <Section listRowBackground={panelRowBackground()} header={<HStack><Text>日志记录</Text><Spacer /><MiniPill text={`${shown.length} 条`} color="systemBlue" /></HStack>}>
+      {search ? <HStack spacing={8}><Image systemName="magnifyingglass" font={14} foregroundStyle="secondaryLabel" /><TextField title="搜索日志" value={query} onChanged={setQuery} /></HStack> : null}
+      {shown.map(l => {
+        const meta = LEVELS.find(x => x[0] === l.level) ?? LEVELS[0]
+        return <VStack key={l.id} alignment="leading" spacing={5} padding={{ vertical: 3 }}>
+          <HStack spacing={6}>
+            <StatusPill text={meta[1]} color={meta[2]} />
+            <MiniPill text={l.category} />
+            <Spacer />
+            <Text font={11.5} foregroundStyle="secondaryLabel">{logTime(l.at)}</Text>
+          </HStack>
+          <HStack spacing={6}>
+            <Text font={14.5} fontWeight="medium" foregroundStyle="label">{l.title}</Text>
+            {l.count > 1 ? <MiniPill text={`×${l.count}`} color="systemOrange" /> : null}
+          </HStack>
+          {l.detail ? <Text font={12} foregroundStyle="secondaryLabel">{l.detail}</Text> : null}
+        </VStack>
+      })}
+      {!shown.length ? <Text font={13.5} foregroundStyle="secondaryLabel">暂无符合条件的应用日志</Text> : null}
+    </Section>
   </Form>
 }
