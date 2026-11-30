@@ -135,7 +135,9 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
  })
  await test('主页使用精致iOS原生分组底色与统一18圆角细描边卡片，含活动连接卡片与徽章，已移除CPU详情页',()=>{
    assert.equal(home.HOME_BG,'systemGroupedBackground');const card=home.HomeCard({children:[]}),bg=card.props.modifiers.steps.find(s=>s[0]==='background')[1];assert.equal(bg.props.fill,'secondarySystemGroupedBackground');assert.equal(bg.props.cornerRadius,18);assert.equal(bg.props.stroke.strokeStyle.lineWidth,0.5);assert.equal(card.props.foregroundStyle,'label');assert.equal(card.props.shadow,undefined)
-   const conn=home.HomeConnectionsCard({count:42});assert.equal(conn.type,home.HomeCard);assert.ok(text(conn).includes('活动连接'));assert.equal(nodes(conn,home.MetricNumber)[0].props.value,42);assert.equal(nodes(conn,home.HomeBadge).length,1)
+   const conn=home.HomeConnectionsCard({count:42,onOpen(){}});assert.equal(conn.type,home.HomeCard);assert.ok(typeof conn.props.onOpen==='function');assert.ok(text(conn).includes('活动连接'));assert.equal(nodes(conn,home.MetricNumber)[0].props.value,42);assert.equal(nodes(conn,home.HomeBadge)[0].props.color,'#5856d6');assert.ok(nodes(conn,'Image').some(i=>i.props.systemName==='chevron.right'))
+   assert.equal(home.usageTone(0.5,'#9b6be3'),'#9b6be3');assert.equal(home.usageTone(0.85,'#9b6be3'),'#f59e0b');assert.equal(home.usageTone(0.95,'#9b6be3'),'#ef4444')
+   const num=render(home.MetricNumber,{value:12.3,unit:'%',digits:1,running:false},true);assert.equal(num.props.monospacedDigit,true);unmount()
    assert.equal(home.CpuDetails,undefined);assert.equal(home.LiveCpuDetails,undefined)
    const source=fs.readFileSync(path.join(root,'home-ui.tsx'),'utf8');assert.ok(!source.includes('gradient('));assert.ok(!source.includes('shadow='));assert.ok(source.includes('#17965b'));assert.ok(source.includes('#3485eb'))
  })
@@ -152,7 +154,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    deep(home.splitReleaseTitle('OpenWrt SNAPSHOT r28000-abcdef1234'),['OpenWrt','SNAPSHOT r28000-abcdef1234'])
    deep(home.splitReleaseTitle('OpenWrt'),['OpenWrt',''])
    deep(home.splitReleaseTitle(undefined),['系统版本未提供',''])
-   for(const label of ['Uptime','Arch','Cpu','Kernel','Board']) {const n=nodes(back,'Text').find(n=>text(n)===label);assert.ok(n,label);assert.equal(n.props.foregroundStyle,'label')}
+   for(const label of ['运行时间','架构','逻辑核心','内核','设备型号']) {const n=nodes(back,'Text').find(n=>text(n)===label);assert.ok(n,label);assert.equal(n.props.foregroundStyle,'label')}
  })
  await test('所有数值逐采样直接显示，无数字timer；曲线共用Canvas槽',async()=>{
    for(const running of [true,false])for(const value of [10,20,0,undefined,NaN]){

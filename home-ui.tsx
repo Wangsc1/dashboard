@@ -103,7 +103,13 @@ export function HomeCard({children,onOpen,fixedHeight}:{children?:any;onOpen?:()
 }
 export function MetricNumber({value,unit="",pointSize=16,tone="label",digits=0,running=true}:{running?:boolean;value?:number;unit?:string;pointSize?:number;tone?:any;digits?:number}) {
   const shown=value===undefined||!Number.isFinite(value)?"--":value.toFixed(digits)
-  return <Text font={pointSize} fontWeight="semibold" foregroundStyle={tone} lineLimit={1} minimumScaleFactor={0.65}>{`${shown}${unit}`}</Text>
+  return <Text font={pointSize} fontWeight="semibold" foregroundStyle={tone} monospacedDigit lineLimit={1} minimumScaleFactor={0.65}>{`${shown}${unit}`}</Text>
+}
+export function usageTone(fraction:number|undefined,normal:string):string {
+  if(fraction===undefined||!Number.isFinite(fraction))return normal
+  if(fraction>=0.92)return "#ef4444"
+  if(fraction>=0.80)return "#f59e0b"
+  return normal
 }
 // Both pages use the same inline Canvas runtime; only samples cross the native bridge.
 const SCREEN_W:number|undefined=(Device as any)?.screen?.width
@@ -131,11 +137,11 @@ export function splitReleaseTitle(release?:string):[string,string] {
 export function CpuSystemCard({w,onFlip,bare=false}:{w?:WrtInfo;onFlip?:()=>void;bare?:boolean}) {
   const cores=w?.cpus?.filter(x=>x.id!=='cpu')??[]
   const [releaseName,releaseVer]=splitReleaseTitle(w?.release)
-  const info=[['Uptime',w?fmtUptime(w.uptime,true):'--'],['Arch',w?.arch||'--'],['Cpu',cores.length?String(cores.length):'--'],['Kernel',w?.kernel||'--'],['Board',w?.model||'--']] as const
+  const info=[['运行时间',w?fmtUptime(w.uptime,true):'--'],['架构',w?.arch||'--'],['逻辑核心',cores.length?String(cores.length):'--'],['内核',w?.kernel||'--'],['设备型号',w?.model||'--']] as const
   const rows:any[]=[]
   info.forEach(([title,value],i)=>{
     if(i>0){rows.push(<Spacer key={`s0-${title}`}/>);rows.push(<Divider key={`d-${title}`}/>);rows.push(<Spacer key={`s1-${title}`}/>)}
-    rows.push(<HStack key={title}><Text font={12.5} foregroundStyle="label">{title}</Text><Spacer/><Text font={12.5} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.85} multilineTextAlignment="trailing">{value}</Text></HStack>)
+    rows.push(<HStack key={title}><Text font={12.5} foregroundStyle="label">{title}</Text><Spacer/><Text font={12.5} foregroundStyle="secondaryLabel" monospacedDigit lineLimit={1} minimumScaleFactor={0.85} multilineTextAlignment="trailing">{value}</Text></HStack>)
   })
   const title=releaseVer
     ? <HStack spacing={6} alignment="lastTextBaseline"><Text font={15} fontWeight="semibold" lineLimit={1} {...(releaseName.length<=18?{fixedSize:{horizontal:true,vertical:false}}:{minimumScaleFactor:0.85})}>{releaseName}</Text><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.55}>{releaseVer}</Text></HStack>
@@ -153,7 +159,7 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
       <VStack alignment="leading" spacing={0} frame={CPU_FACE_FRAME}
         opacity={flipped?0:1} scaleEffect={flipped?0.97:1}
         {...(anim?{animation:anim}:{})}>
-        <VStack alignment="leading" spacing={4}><HStack spacing={8}><HomeBadge icon="cpu" color="#3485eb"/><Text font={16} fontWeight="semibold" lineLimit={1}>CPU</Text><Spacer/><HStack spacing={6}><HStack spacing={3} padding={{horizontal:8,vertical:3.5}} background={<RoundedRectangle cornerRadius={10} fill={temp.bg}/>}><Image systemName="thermometer.medium" font={10} foregroundStyle={temp.fg}/><Text font={11} fontWeight="bold" foregroundStyle={temp.fg}>{w?.temperature===undefined?"-- °C":`${w.temperature.toFixed(1)} °C`}</Text></HStack><Image systemName="arrowshape.turn.up.left" font={11.5} fontWeight="semibold" foregroundStyle="tertiaryLabel"/></HStack></HStack><Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.82}>{cpuModel||(w?"CPU 型号未提供":"--")}</Text></VStack><Spacer/><GridPlot samples={history} tone="#3485eb" plotHeight={92} area percent running={running} plotWidth={PLOT_FULL_W}/><Spacer/><CpuBreakdown cpu={w?.cpus?.find(c=>c.id==='cpu')} running={running}/>
+        <VStack alignment="leading" spacing={4}><HStack spacing={8}><HomeBadge icon="cpu" color="#3485eb"/><Text font={16} fontWeight="semibold" lineLimit={1}>CPU</Text><Spacer/><HStack spacing={6}><HStack spacing={3} padding={{horizontal:8,vertical:3.5}} background={<RoundedRectangle cornerRadius={10} fill={temp.bg}/>}><Image systemName="thermometer.medium" font={10} foregroundStyle={temp.fg}/><Text font={11} fontWeight="bold" monospacedDigit foregroundStyle={temp.fg}>{w?.temperature===undefined?"-- °C":`${w.temperature.toFixed(1)} °C`}</Text></HStack><Image systemName="arrowshape.turn.up.left" font={11.5} fontWeight="semibold" foregroundStyle="tertiaryLabel"/></HStack></HStack><Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.82}>{cpuModel||(w?"CPU 型号未提供":"--")}</Text></VStack><Spacer/><GridPlot samples={history} tone="#3485eb" plotHeight={92} area percent running={running} plotWidth={PLOT_FULL_W}/><Spacer/><CpuBreakdown cpu={w?.cpus?.find(c=>c.id==='cpu')} running={running}/>
       </VStack>
       <VStack alignment="leading" spacing={0} frame={CPU_FACE_FRAME}
         opacity={flipped?1:0} scaleEffect={flipped?1:0.97}
@@ -165,7 +171,7 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
 }
 export function TrafficCard({heading,rate,total,history,tone,running}:{heading:string;rate?:number;total?:number;history:number[];tone:string;running:boolean}) {
   const parts=rate===undefined?undefined:fmtSpeed(rate).split(' '),value=parts?Number(parts[0]):undefined,unit=parts?" "+parts.slice(1).join(' '):""
-  return <HomeCard><HStack spacing={6}><HomeBadge icon={heading==="上传"?"arrow.up":"arrow.down"} color={tone}/><Text font={15} fontWeight="semibold" lineLimit={1}>{heading}</Text><Spacer/><MetricNumber running={false} value={value} unit={unit} pointSize={14} tone={tone} digits={value!==undefined&&value<100?1:0}/></HStack><GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={PLOT_HALF_W}/><HStack spacing={4}><Text font={11.5} foregroundStyle="secondaryLabel">{`已用 ${total===undefined?'--':fmtBytes(total)}`}</Text><Spacer/></HStack></HomeCard>
+  return <HomeCard><HStack spacing={6}><HomeBadge icon={heading==="上传"?"arrow.up":"arrow.down"} color={tone}/><Text font={15} fontWeight="semibold" lineLimit={1}>{heading}</Text><Spacer/><MetricNumber running={false} value={value} unit={unit} pointSize={14} tone={tone} digits={value!==undefined&&value<100?1:0}/></HStack><GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={PLOT_HALF_W}/><HStack spacing={4}><Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{`已用 ${total===undefined?'--':fmtBytes(total)}`}</Text><Spacer/></HStack></HomeCard>
 }
 // Deterministic bars: no GeometryReader. Equal flexible-width bars, one fixed 24pt row height.
 const BAR_ROW={minWidth:0,maxWidth:"infinity" as const,minHeight:24,maxHeight:24}
@@ -196,14 +202,15 @@ export function CompactMetricCard({heading,icon,iconColor,trailing,bars,footer}:
 }
 export function MetricFooterValue({value,caption,valueEdge="center"}:{value:string;caption:string;valueEdge?:"leading"|"center"|"trailing"}) {
   return <VStack alignment={valueEdge} spacing={3} frame={{minWidth:0,maxWidth:"infinity",alignment:valueEdge}} fixedSize={{horizontal:false,vertical:true}}>
-    <Text font={12} fontWeight="medium" multilineTextAlignment={valueEdge==='leading'?'leading':valueEdge==='trailing'?'trailing':'center'}>{value}</Text>
+    <Text font={12} fontWeight="medium" monospacedDigit multilineTextAlignment={valueEdge==='leading'?'leading':valueEdge==='trailing'?'trailing':'center'}>{value}</Text>
     <Text font={10} foregroundStyle="secondaryLabel">{caption}</Text>
   </VStack>
 }
 export function RamCard({w,running=true}:{w?:WrtInfo;running?:boolean}) {
   const total=w?.memTotal&&w.memTotal>0?w.memTotal:undefined,used=total===undefined||w?.memFree===undefined?undefined:Math.max(0,total-w.memFree),fraction=total&&used!==undefined?used/total:undefined
-  return <CompactMetricCard heading="内存" icon="memorychip" iconColor="#9b6be3" trailing={<MetricNumber running={running} value={fraction===undefined?undefined:fraction*100} unit="%" pointSize={15} tone="#9b6be3"/>}
-    bars={<CapacityBars fraction={fraction} tone="#9b6be3"/>}
+  const tone=usageTone(fraction,"#9b6be3")
+  return <CompactMetricCard heading="内存" icon="memorychip" iconColor="#9b6be3" trailing={<MetricNumber running={running} value={fraction===undefined?undefined:fraction*100} unit="%" pointSize={15} tone={tone}/>}
+    bars={<CapacityBars fraction={fraction} tone={tone}/>}
     footer={<HStack spacing={8} alignment="top"><MetricFooterValue value={used===undefined?'--':fmtBytes(used)} caption="已用" valueEdge="leading"/><MetricFooterValue value={total===undefined?'--':fmtBytes(total)} caption="总计" valueEdge="trailing"/></HStack>}/>
 }
 export function LoadCard({w}:{w?:WrtInfo}) {
@@ -213,15 +220,15 @@ export function LoadCard({w}:{w?:WrtInfo}) {
   const cores=w?.cpus?.filter(c=>c.id!=='cpu').length
   const values=[0,1,2].map(i=>w?.load[i]),tones=LOAD_TONES[scheme]
   return <CompactMetricCard heading="负载" icon="speedometer" iconColor="#d97706"
-    trailing={cores?<Text font={11} foregroundStyle="tertiaryLabel">{`${cores}核`}</Text>:null}
+    trailing={cores?<MiniPill text={`${cores}核`} color="systemOrange"/>:null}
     bars={<HStack spacing={8}>{values.map((value,i)=><LoadBars key={String(i)} fraction={cores&&value!==undefined?value/cores:undefined} tone={tones[i]}/>)}</HStack>}
     footer={<HStack spacing={8} alignment="top">{values.map((value,i)=><MetricFooterValue key={String(i)} value={value===undefined||!Number.isFinite(value)?'--':value.toFixed(2)} caption={`${[1,5,15][i]}分钟`}/>)}</HStack>}/>
 }
-export function DiskCapacityBar({used,size}:{used?:number;size?:number}) {
+export function DiskCapacityBar({used,size,tone="#00bdc8"}:{used?:number;size?:number;tone?:string}) {
   const known=size!==undefined&&Number.isFinite(size)&&size>0&&used!==undefined&&Number.isFinite(used)&&used>=0
   const fraction=known?Math.min(1,used/size):undefined
   return <GeometryReader modifiers={modifiers().frame({height:10}).frame({minWidth:0,maxWidth:"infinity"})}>{(geometry:{size:{width:number;height:number}})=>{
-    const W=Math.max(1,geometry.size.width),count=50,gap=Math.min(2,W/(count*2)),cell=(W-gap*(count-1))/count,tone="#00bdc8"
+    const W=Math.max(1,geometry.size.width),count=50,gap=Math.min(2,W/(count*2)),cell=(W-gap*(count-1))/count
     return <HStack spacing={gap} frame={{width:W,height:10}}>{Array.from({length:count},(_,i)=>{
       // A fractional final segment preserves the actual ratio instead of rounding up.
       const fill=fraction===undefined?0:cell*Math.max(0,Math.min(1,fraction*count-i))
@@ -234,16 +241,19 @@ export function DiskCapacityBar({used,size}:{used?:number;size?:number}) {
 }
 export function DiskCard({w}:{w?:WrtInfo}) {
   const d=w?.disk
-  const pct=d&&d.size>0?Math.round(Math.min(1,d.used/d.size)*100):undefined
-  return <HomeCard><HStack spacing={8}><HomeBadge icon="internaldrive" color="#00a8b5"/><Text font={15} fontWeight="semibold">磁盘</Text><Spacer/>{pct!==undefined?<Text font={13} fontWeight="semibold" foregroundStyle="#00a8b5">{`${pct}%`}</Text>:<Text font={12} foregroundStyle="secondaryLabel">容量未提供</Text>}</HStack>{d?<><HStack spacing={6}><Text font={13} fontWeight="medium" lineLimit={1}>{d.device||'文件系统'}</Text><Text font={10.5} foregroundStyle="secondaryLabel" padding={{horizontal:6,vertical:2}} background={<RoundedRectangle cornerRadius={6} fill="tertiarySystemFill"/>}>{d.mount||'--'}</Text><Spacer/><Text font={11.5} foregroundStyle="secondaryLabel">{fmtBytes(d.size)}</Text></HStack><DiskCapacityBar used={d.used} size={d.size}/><HStack><Text font={12} fontWeight="medium">{`已用 ${fmtBytes(d.used)}`}</Text><Spacer/><Text font={12} foregroundStyle="secondaryLabel">{`可用 ${fmtBytes(d.avail)}`}</Text></HStack></>:<Text font={12} foregroundStyle="secondaryLabel">LuCI未提供挂载点容量，或当前账号无只读权限。</Text>}</HomeCard>
+  const fraction=d&&d.size>0?Math.min(1,d.used/d.size):undefined
+  const pct=fraction!==undefined?Math.round(fraction*100):undefined
+  const barTone=usageTone(fraction,"#00bdc8"),pillTone=usageTone(fraction,"#00a8b5")
+  return <HomeCard><HStack spacing={8}><HomeBadge icon="internaldrive" color="#00a8b5"/><Text font={15} fontWeight="semibold">磁盘</Text><Spacer/>{pct!==undefined?<MiniPill text={`${pct}%`} color={pillTone}/>:<MiniPill text="容量未提供"/>}</HStack>{d?<><HStack spacing={6}><Text font={13} fontWeight="medium" lineLimit={1}>{d.device||'文件系统'}</Text><MiniPill text={d.mount||'--'}/><Spacer/><Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{fmtBytes(d.size)}</Text></HStack><DiskCapacityBar used={d.used} size={d.size} tone={barTone}/><HStack><Text font={12} fontWeight="medium" monospacedDigit>{`已用 ${fmtBytes(d.used)}`}</Text><Spacer/><Text font={12} foregroundStyle="secondaryLabel" monospacedDigit>{`可用 ${fmtBytes(d.avail)}`}</Text></HStack></>:<Text font={12} foregroundStyle="secondaryLabel">LuCI未提供挂载点容量，或当前账号无只读权限。</Text>}</HomeCard>
 }
-export function HomeConnectionsCard({count}:{count?:number}) {
-  return <HomeCard>
+export function HomeConnectionsCard({count,onOpen}:{count?:number;onOpen?:()=>void}) {
+  return <HomeCard onOpen={onOpen}>
     <HStack spacing={8}>
-      <HomeBadge icon="link" color="#9b6be3"/>
+      <HomeBadge icon="link" color="#5856d6"/>
       <Text font={15} fontWeight="semibold" lineLimit={1}>活动连接</Text>
       <Spacer/>
-      <MetricNumber value={count} pointSize={20} tone="#9b6be3"/>
+      <MetricNumber value={count} pointSize={20} tone="#5856d6"/>
+      {onOpen?<Image systemName="chevron.right" font={12} fontWeight="semibold" foregroundStyle="tertiaryLabel"/>:null}
     </HStack>
   </HomeCard>
 }

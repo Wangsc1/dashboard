@@ -77,7 +77,7 @@ const pref = load('preferences'), api = load('api'), ui = load('settings-ui'), a
 function unmount() { for (const fn of cleanups.values()) fn(); cleanups.clear(); hooks = []; effects = [] }
 function render(fn, props, reset = false) { if (reset) unmount(); hookIndex = 0; effects = []; return fn(props) }
 async function flush() { const es = effects; effects = []; es.forEach(f => f()); for (let i = 0; i < 60; i++) await Promise.resolve() }
-function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','MoreMetricTile','MoreBentoCard','MoreActionCell','MoreDnsCell','Panel','Note','Status','IconBadge','StatusPill','MiniPill','BentoStat','UsageBar','SettingsRow','SpecRow','ActionTile','SectionTitle'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
+function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','MoreMetricTile','MoreBentoCard','MoreActionCell','MoreDnsCell','Panel','Note','Status','IconBadge','StatusPill','MiniPill','BentoStat','UsageBar','SettingsRow','SpecRow','ActionTile','SectionTitle','NoController','HomeCard'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
 function nodes(tree, type) { const out = []; function visit(n) { if (!n || typeof n !== 'object') return; if (n.type === type) out.push(n); for (const x of n.props?.children ?? []) visit(x) } visit(unwrap(tree)); return out }
 function trailing(toolbar) { return toolbar?.type === 'Toolbar' ? nodes(toolbar,'ToolbarItem').find(n=>n.props.placement==='topBarTrailing')?.props.children[0] : toolbar?.topBarTrailing }
 function button(tree, title) { const b = nodes(tree, 'Button').find(b => b.props.title === title || b.props.accessibilityLabel === title || nodes(b,'Label').some(l => l.props.title === title) || nodes(b,'Text').some(t=>text(t).replace(/ /g,'')===title.replace(/ /g,''))); assert.ok(b, 'button: ' + title); return b }
@@ -840,7 +840,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.142'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.143'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -2217,6 +2217,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.deepEqual(rowsOf(d2).filter(([k]) => k === '端口' || k === '目标IP'), [['端口', ''], ['目标IP', '2001:db8::9']])
     const badHome = render(app.OverviewPage, { active: c, version: 0, onSwitch() {} }, true)
     assert.equal(nodes(badHome.props.toolbar.principal.props.overlay.content, 'Circle')[0].props.fill, 'systemRed')
+    const emptyHome = render(app.OverviewPage, { active: null, version: 0, onSwitch() {} }, true)
+    assert.equal(nodes(emptyHome.props.toolbar.principal.props.overlay.content, 'Circle')[0].props.fill, 'systemOrange')
+    assert.ok(text(emptyHome).includes('尚未添加路由器') && text(emptyHome).includes('添加 OpenWrt'))
     unmount()
   })
   await test('v1.140代码审查修复回归：手动主题联动、编辑器后台保护与实例同步、解析竞态、FRP/DNS/cport校验与IPv6打码', async () => {

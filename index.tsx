@@ -21,8 +21,22 @@ import { getPreferences, controllerHealth, recordEvent } from "./preferences"
 
 const msg = (e: any) => String(e?.message ?? e ?? "未知错误")
 
-function NoController() {
-  return <Section><Text foregroundStyle="secondaryLabel">尚未添加控制器，请到“设置”页添加 OpenWrt 路由器。</Text></Section>
+function NoController({ onDone }: { onDone?: () => void }) {
+  return <HomeCard>
+    <VStack spacing={14} padding={{ vertical: 20 }} frame={{ maxWidth: "infinity", alignment: "center" }}>
+      <IconBadge icon="server.rack" color="systemBlue" size={50} />
+      <VStack spacing={5} alignment="center">
+        <Text font={17} fontWeight="semibold" foregroundStyle="label">尚未添加路由器</Text>
+        <Text font={13} foregroundStyle="secondaryLabel" multilineTextAlignment="center">添加 OpenWrt LuCI 连接信息后即可实时查看硬件监控、代理与连接状态。</Text>
+      </VStack>
+      <NavigationLink destination={<EditController onDone={onDone ?? (() => {})} />}>
+        <HStack spacing={6} padding={{ horizontal: 18, vertical: 10 }} background={<RoundedRectangle cornerRadius={12} fill={tintSurface("systemBlue", 0.13, 0.24)} stroke={CARD_STROKE} />}>
+          <Image systemName="plus" font={13} fontWeight="semibold" foregroundStyle="systemBlue" />
+          <Text font={14.5} fontWeight="semibold" foregroundStyle="systemBlue">添加 OpenWrt</Text>
+        </HStack>
+      </NavigationLink>
+    </VStack>
+  </HomeCard>
 }
 
 const MAIN_FG = { light: "#41434B", dark: "#CFD0D7" }
@@ -129,7 +143,7 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
   if (foreground) resume()
   return () => { disposed = true; pause(); AppEvents.scenePhase.removeListener(phaseChanged) }
 }
-function OverviewPage({ active, version, onSwitch, onClose, selected = true }: { active: Controller | null; version: number; onSwitch: () => void; onClose?: () => void; selected?: boolean }) {
+function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, selected = true }: { active: Controller | null; version: number; onSwitch: () => void; onClose?: () => void; onOpenConnections?: () => void; selected?: boolean }) {
   const [ov, setOv] = useState<Overview | null>(() => (active ? overviewPrime.get(overviewSource(active))?.overview ?? null : null))
   const [err, setErr] = useState("")
   const [histories, setHistories] = useState(() => (active ? overviewPrime.get(overviewSource(active))?.histories : undefined) ?? newHistory())
@@ -173,21 +187,21 @@ function OverviewPage({ active, version, onSwitch, onClose, selected = true }: {
   const toggleCpu=useMemo(()=>()=>setCpuFlipped(v=>!v),[])
   const homeContent=useMemo(()=><HomeDashboard overview={shownOv} histories={shownHistory} running={showCharts&&visible} cpuFlipped={cpuFlipped} onToggleCpu={toggleCpu}/>,[shownOv,shownHistory,showCharts&&visible,cpuFlipped,toggleCpu])
   const shownError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : err
-  const statusText = shownError ? "连接失败" : ov ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : "systemGreen"
+  const statusText = shownError ? "连接失败" : ov ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : ov ? "systemGreen" : "systemOrange"
   const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} />}><Image systemName="ellipsis.circle" /></NavigationLink>),
     // Status is an overlay: only the single title participates in toolbar layout,
     // so adding the subtitle does not lift the title above other tabs' baseline.
     principal: <Text font={17} fontWeight="semibold" overlay={{alignment:"bottom",content:
       <HStack spacing={4} offset={{x:0,y:14}}><Circle fill={statusColor} frame={{ width: 5, height: 5 }} /><Text font={11} foregroundStyle={statusColor}>{statusText}</Text></HStack>
     }}>{active?.name||"OpenWrt 状态"}</Text> }), [active, onSwitch, onClose, statusText, statusColor])
-  if (!active) return <Form navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><NoController /></Form>
+  if (!active) return <ScrollView background={HOME_BG} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} padding={{ horizontal: 16, top: 20, bottom: 24 }}><NoController onDone={onSwitch} /></VStack></ScrollView>
   return <VStack spacing={0} navigationTitle={active.name} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}>
     <ScrollView background={HOME_BG}>
       <VStack spacing={14} padding={{horizontal:16,top:12,bottom:24}}>
         {all.length>1?<HomeCard><HStack spacing={8}><HomeBadge icon="server.rack" color="#3485eb"/><Picker title="当前路由器" pickerStyle="menu" value={active.id} onChanged={(v:string)=>{setActive(v);onSwitch()}}>{all.map(c=><Text key={c.id} tag={c.id}>{c.name}</Text>)}</Picker></HStack></HomeCard>:null}
-        {shownError&&!/^请求超时[。.!！]?$/.test(shownError.trim())?<Text font={12} foregroundStyle="systemRed">{shownError}</Text>:null}
+        {shownError&&!/^请求超时[。.!！]?$/.test(shownError.trim())?<HomeCard><HStack spacing={10}><IconBadge icon="exclamationmark.triangle.fill" color="systemRed" size={26}/><Text font={12.5} foregroundStyle="systemRed" frame={{maxWidth:"infinity",alignment:"leading"}}>{shownError}</Text></HStack></HomeCard>:null}
         {homeContent}
-        <HomeConnectionsCard count={shownOv?.connCount}/>
+        <HomeConnectionsCard count={shownOv?.connCount} onOpen={onOpenConnections}/>
       </VStack>
     </ScrollView>
   </VStack>
@@ -989,7 +1003,7 @@ function Root() {
   return <TabView selection={selection} symbolVariant="none" font={14} foregroundStyle={MAIN_FG}>
     <Tab key="home" title="主页" systemImage="apple.homekit" value="home">
       <NavigationStack key="home-stack">
-        <OverviewPage selected={tab === "home"} key={`home:${active?.id ?? "empty"}`} active={active} version={version} onSwitch={bump} onClose={dismiss} />
+        <OverviewPage selected={tab === "home"} key={`home:${active?.id ?? "empty"}`} active={active} version={version} onSwitch={bump} onClose={dismiss} onOpenConnections={() => selection.setValue("connections")} />
       </NavigationStack>
     </Tab>
     <Tab key="proxies" title="代理" systemImage="network" value="proxies">
