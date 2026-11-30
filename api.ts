@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.144"
+export const VERSION = "1.145"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -773,8 +773,27 @@ export function providerLoadError(error: unknown): string {
   }
   return "代理来源读取超时或网络异常，请稍后重试。"
 }
+export function providerUpdateError(error: unknown, kind: "proxies" | "rules"): string {
+  const target = kind === "proxies" ? "代理来源" : "规则提供者"
+  if (error instanceof ControllerHTTPError) {
+    if (error.message.includes("认证失败")) return "控制器认证失败，请检查密钥。"
+    if (error.message.includes("404")) return `未找到该${target}，或当前内核不支持此接口。`
+    const match = error.message.match(/HTTP (\d{3})/)
+    if (match) {
+      const code = Number(match[1])
+      if (code === 502 || code === 503 || code === 504) return `内核返回 HTTP ${code}（上游订阅或规则拉取失败，请检查上游链接与网络）。`
+      return `内核返回 HTTP ${code}。`
+    }
+    return "请求未完成，请检查内核状态。"
+  }
+  const text = String((error as any)?.message ?? error ?? "")
+  if (/timeout|timed out|超时|abort/i.test(text)) return "更新超时，上游订阅或规则下载过慢或网络不可达。"
+  return "网络连接失败或上游拉取中断，请稍后重试。"
+}
 export async function loadProviders(c: Controller, kind: "proxies" | "rules") { return parseProviders(await fetchProvidersRaw(await cc(c), kind), kind) }
-export async function updateProvider(c: Controller, kind: "proxies" | "rules", name: string) { await http(await cc(c), "/providers/"+kind+"/"+enc(name), { method: "PUT" }) }
+export async function updateProvider(c: Controller, kind: "proxies" | "rules", name: string) {
+  await http(await cc(c), "/providers/" + kind + "/" + enc(name), { method: "PUT", timeout: Math.max(getPreferences().requestTimeout, 30) })
+}
 function requireNikki(c: Controller) { if (c.kind !== "openwrt" || c.plugin !== "nikki") throw new Error("仅支持 Nikki 的 LuCI RPC；当前来源不是 Nikki") }
 export async function nikkiInfo(c: Controller): Promise<{ app: string; core: string }> { requireNikki(c); const j = await ubus(c,"luci.nikki","version"); return { app: String(j.app || "未提供"), core: String(j.core || "未提供") } }
 export async function coreVersion(c: Controller) { return String((await http(await cc(c),"/version")).version || "未提供") }

@@ -840,7 +840,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.144'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.145'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -2326,6 +2326,58 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     render(pages.ProxiesPage, { active: dev, version: 1, selected: true }); await flush()
     tree = render(pages.ProxiesPage, { active: dev, version: 1, selected: true })
     assert.ok(!text(tree).includes('代理来源读取超时或网络异常'), 'successful reload clears previous provider error')
+    unmount(); responder = () => ({ status: 204 })
+  })
+  await test('v1.145提供者更新：超时放宽至少30秒、单个与批量更新返回脱敏具体原因、批量并发上限3', async () => {
+    const dev = { id: 'provider-update-v145', name: 'UpdateTest', kind: 'clash', url: 'http://provider-update.invalid' }
+    pref.savePreferences({ requestTimeout: 8 })
+    calls.length = 0; responder = () => ({ status: 204 })
+    await api.updateProvider(dev, 'proxies', 'zuhe')
+    assert.ok(calls[0].init.timeout >= 30, 'updateProvider timeout must be at least 30s')
+
+    // 503 upstream failure shows HTTP 503 reason without leaking secrets or URLs
+    const beforeAlerts = alerts.length
+    responder = () => ({ status: 503, body: { message: 'https://secret.example/sub?token=leak' } })
+    let tree = render(pages.ProviderCard, { c: dev, p: { name: 'zuhe', type: 'Proxy', vehicleType: 'HTTP', count: 103, updatedAt: '' }, kind: 'proxies', onChanged() {} }, true)
+    await nodes(tree, 'Button')[0].props.action()
+    assert.equal(alerts.length, beforeAlerts + 1)
+    const msg503 = alerts[alerts.length - 1].message
+    assert.ok(msg503.includes('HTTP 503') && !msg503.includes('secret.example') && !msg503.includes('leak'))
+    unmount()
+
+    // Timeout error reports timeout reason cleanly
+    responder = () => ({ throw: 'request timed out https://secret.example/?key=abc' })
+    tree = render(pages.ProviderCard, { c: dev, p: { name: 'zuhe', type: 'Proxy', vehicleType: 'HTTP', count: 103, updatedAt: '' }, kind: 'proxies', onChanged() {} }, true)
+    await nodes(tree, 'Button')[0].props.action()
+    const msgTimeout = alerts[alerts.length - 1].message
+    assert.ok(msgTimeout.includes('超时') && !msgTimeout.includes('secret.example') && !msgTimeout.includes('abc'))
+    unmount()
+
+    // Rules pull-to-refresh limits concurrency to 3 and names failed providers
+    let inFlight = 0, maxInFlight = 0
+    const ruleNames = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']
+    responder = url => {
+      if (url.endsWith('/rules')) return { body: { rules: [] } }
+      if (url.endsWith('/providers/rules')) {
+        return { body: { providers: Object.fromEntries(ruleNames.map(n => [n, { type: 'Rule', vehicleType: 'HTTP', ruleCount: 10, updatedAt: '2026-10-20T00:00:00Z' }])) } }
+      }
+      if (url.includes('/providers/rules/')) {
+        inFlight++; if (inFlight > maxInFlight) maxInFlight = inFlight
+        const fail = url.endsWith('/R4')
+        return {
+          wait: new Promise(r => setTimeout(() => { inFlight--; r() }, 15)),
+          status: fail ? 503 : 204
+        }
+      }
+      return { status: 204 }
+    }
+    render(pages.RulesPage, { active: dev, version: 0, selected: true }, true); await flush()
+    tree = render(pages.RulesPage, { active: dev, version: 0, selected: true })
+    const beforeBatch = alerts.length
+    await tree.props.refreshable()
+    assert.ok(maxInFlight <= 3 && maxInFlight >= 2, `batch concurrency should be capped at 3, got ${maxInFlight}`)
+    assert.equal(alerts.length, beforeBatch + 1)
+    assert.ok(alerts[alerts.length - 1].message.includes('R4') && alerts[alerts.length - 1].message.includes('HTTP 503'))
     unmount(); responder = () => ({ status: 204 })
   })
   console.log(`\n${count} tests passed. All fetch, Storage, Keychain, iCloud and UI bindings were mocked; no device/remote effects executed.`)
