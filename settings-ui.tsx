@@ -86,91 +86,110 @@ export function thresholdPair(green: number, red: number, handle: "green" | "red
   return handle === "green" ? { delayGreen: clamp(value, 0, r - 1), delayRed: r }
     : { delayGreen: g, delayRed: clamp(value, g + 1, 500) }
 }
+function parseStrictInt(raw: string): number | null {
+  const s = raw.trim()
+  if (!/^\d+$/.test(s)) return null
+  const n = Number(s)
+  return Number.isSafeInteger(n) ? n : null
+}
+export function TestTimeoutField() {
+  const p = usePreferences(["testTimeout"])
+  const [text, setText] = useState(() => String(p.testTimeout)), [error, setError] = useState("")
+  const [draft] = useState({ value: String(p.testTimeout), editing: false })
+  useEffect(() => { if (!draft.editing) { const s = String(p.testTimeout); draft.value = s; setText(s) } }, [p.testTimeout])
+  function save() {
+    const n = parseStrictInt(draft.value)
+    if (n === null || n < 1000 || n > 10000) { setError("请输入 1000–10000 之间的整数（ms）"); return }
+    const normalized = String(n)
+    if (n === getPreferences().testTimeout) { draft.value = normalized; setText(normalized); setError(""); return }
+    try { savePreferences({ testTimeout: n }); draft.value = normalized; setText(normalized); setError("") }
+    catch { setError("本地设置保存失败，请重试") }
+  }
+  return <VStack alignment="leading" spacing={6} padding={{ vertical: 2 }}>
+    <HStack spacing={8}>
+      <IconBadge icon="timer" color="systemIndigo" size={26} />
+      <VStack alignment="leading" spacing={1}>
+        <Text font={14.5} fontWeight="semibold" foregroundStyle="label">超时时间</Text>
+        <Text font={11} foregroundStyle="secondaryLabel" monospacedDigit>1000–10000 ms</Text>
+      </VStack>
+      <Spacer />
+      <HStack spacing={6} padding={{ horizontal: 10, vertical: 7 }} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemFill" stroke={CARD_STROKE} />}>
+        <TextField title="超时时间" value={text} onFocus={() => { draft.editing = true }} onChanged={(v: string) => { draft.value = v; setText(v); setError("") }} onBlur={() => { draft.editing = false; save() }} onSubmit={save} submitLabel="done" keyboardType="numberPad" multilineTextAlignment="trailing" autocorrectionDisabled textInputAutocapitalization="never" frame={{ width: 64 }} />
+        <Text font={12} fontWeight="medium" foregroundStyle="secondaryLabel">ms</Text>
+      </HStack>
+    </HStack>
+    {error ? <Text font={12} foregroundStyle="systemRed">{error}</Text> : null}
+  </VStack>
+}
 export function ThresholdRange() {
   const p = usePreferences(["delayGreen", "delayRed"])
-  const [draft, setDraft] = useState({ delayGreen: p.delayGreen, delayRed: p.delayRed })
-  // The recognizer belongs to the FIXED track, not a thumb whose local origin
-  // moves under the finger. Keep its callbacks stable across bridge renders.
-  const [drag] = useState(() => {
-    type Event = { startLocation: { x: number; y: number }; translation: { width: number; height: number } }
-    const state = { width: 1, handle: null as "green" | "red" | null, base: draft, pair: draft, lastPaint: -Infinity,
-      gesture: {} as { minDistance: number; onChanged: (e: Event) => void; onEnded: (e: Event) => void } }
-    const position = (n: number) => Math.max(0, Math.min(500, n)) / 500 * state.width
-    function move(e: Event, final = false) {
-      if (!state.handle) {
-        if (Math.abs(e.translation.height) > Math.abs(e.translation.width)) return
-        const current = getPreferences()
-        state.base = { delayGreen: current.delayGreen, delayRed: current.delayRed }
-        state.handle = Math.abs(e.startLocation.x - position(state.base.delayGreen)) <= Math.abs(e.startLocation.x - position(state.base.delayRed)) ? "green" : "red"
-      }
-      const key = state.handle === "green" ? "delayGreen" : "delayRed"
-      const start = Math.max(0, Math.min(500, state.base[key]))
-      const next = thresholdPair(state.base.delayGreen, state.base.delayRed, state.handle, start + e.translation.width / state.width * 500)
-      state.pair = next
-      // Coalesce high-rate native callbacks; no timers, disk writes, feedback or
-      // global preference notifications while the finger is moving.
-      const now = Date.now()
-      if (final || now - state.lastPaint >= 32) { state.lastPaint = now; setDraft(next) }
-    }
-    state.gesture = { minDistance: 8, onChanged: e => move(e), onEnded: e => {
-      move(e, true)
-      if (state.handle && (state.pair.delayGreen !== state.base.delayGreen || state.pair.delayRed !== state.base.delayRed)) {
-        try { savePreferences(state.pair) }
-        catch { state.pair = state.base; setDraft(state.base); void Dialog.alert({ message: "本地设置保存失败，请重试" }) }
-      }
-      state.handle = null; state.lastPaint = -Infinity
-    } }
-    return state
-  })
+  const [greenText, setGreenText] = useState(() => String(p.delayGreen))
+  const [redText, setRedText] = useState(() => String(p.delayRed))
+  const [error, setError] = useState("")
+  const [draft] = useState({ green: String(p.delayGreen), red: String(p.delayRed), editing: false })
   useEffect(() => {
-    if (!drag.handle) {
-      const next = { delayGreen: p.delayGreen, delayRed: p.delayRed }
-      drag.pair = next; setDraft(next)
+    if (!draft.editing) {
+      draft.green = String(p.delayGreen); draft.red = String(p.delayRed)
+      setGreenText(draft.green); setRedText(draft.red)
     }
   }, [p.delayGreen, p.delayRed])
+  function save() {
+    const g = parseStrictInt(draft.green), r = parseStrictInt(draft.red)
+    if (g === null || g < 0 || g > 9999) { setError("流畅上限请输入 0–9999 之间的整数"); return }
+    if (r === null || r < 1 || r > 10000) { setError("较慢下限请输入 1–10000 之间的整数"); return }
+    if (g >= r) { setError("流畅上限必须小于较慢下限"); return }
+    const cur = getPreferences()
+    const gStr = String(g), rStr = String(r)
+    if (g === cur.delayGreen && r === cur.delayRed) {
+      draft.green = gStr; draft.red = rStr; setGreenText(gStr); setRedText(rStr); setError(""); return
+    }
+    try {
+      savePreferences({ delayGreen: g, delayRed: r })
+      draft.green = gStr; draft.red = rStr; setGreenText(gStr); setRedText(rStr); setError("")
+    } catch {
+      draft.green = String(cur.delayGreen); draft.red = String(cur.delayRed)
+      setGreenText(draft.green); setRedText(draft.red)
+      setError("本地设置保存失败，请重试")
+    }
+  }
+  const pg = parseStrictInt(greenText), pr = parseStrictInt(redText)
+  const validPreview = pg !== null && pr !== null && pg >= 0 && pg <= 9999 && pr >= 1 && pr <= 10000 && pg < pr
+  const shownGreen = validPreview ? pg : p.delayGreen
+  const shownRed = validPreview ? pr : p.delayRed
   return <VStack alignment="leading" spacing={12} padding={{ vertical: 4 }} listRowSeparator="hidden">
     <HStack spacing={8}>
       <IconBadge icon="speedometer" color="systemOrange" size={26} />
       <Text font={14.5} fontWeight="semibold" foregroundStyle="label">延迟阈值范围</Text>
       <Spacer />
-      <Text font={12} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit padding={{ horizontal: 9, vertical: 3.5 }} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill" />}>{`${draft.delayGreen}–${draft.delayRed} ms`}</Text>
+      <Text font={12} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit padding={{ horizontal: 9, vertical: 3.5 }} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill" />}>{`${shownGreen}–${shownRed} ms`}</Text>
     </HStack>
-    <VStack spacing={0} frame={{ height: 28 }}>
-    <GeometryReader>{(proxy: { size: { width: number } }) => {
-      const width = Math.max(1, proxy.size.width)
-      drag.width = width
-      const x = (n: number) => Math.max(0, Math.min(500, n)) / 500 * width
-      const greenX = x(draft.delayGreen), redX = x(draft.delayRed)
-      const thumbX = (px: number) => Math.max(0, Math.min(Math.max(0, width - 26), px - 13))
-      return <ZStack alignment="topLeading" frame={{ width: proxy.size.width, height: 28, alignment: "topLeading" }} background="clear" onDragGesture={drag.gesture}>
-        <RoundedRectangle cornerRadius={3} fill="systemRed" frame={{ width, height: 6 }} offset={{ x: 0, y: 11 }} />
-        <RoundedRectangle cornerRadius={3} fill="systemOrange" frame={{ width: Math.max(0, redX), height: 6 }} offset={{ x: 0, y: 11 }} />
-        <RoundedRectangle cornerRadius={3} fill="systemGreen" frame={{ width: Math.max(0, greenX), height: 6 }} offset={{ x: 0, y: 11 }} />
-        {(["green", "red"] as const).map(handle => {
-          const isGreen = handle === "green"
-          return <Circle key={handle} fill="white" stroke={{ shapeStyle: isGreen ? "systemGreen" : "systemRed", strokeStyle: { lineWidth: 2.5 } }} frame={{ width: 26, height: 26 }} offset={{ x: thumbX(isGreen ? greenX : redX), y: 1 }} />
-        })}
-      </ZStack>
-    }}</GeometryReader>
-    </VStack>
-    <HStack>
-      <Text font={10.5} foregroundStyle="tertiaryLabel" monospacedDigit>0 ms</Text>
-      <Spacer />
-      <Text font={10.5} foregroundStyle="tertiaryLabel" monospacedDigit>250 ms</Text>
-      <Spacer />
-      <Text font={10.5} foregroundStyle="tertiaryLabel" monospacedDigit>500 ms</Text>
+    <HStack spacing={10}>
+      <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+        <HStack spacing={5}><Circle fill="systemGreen" frame={{ width: 6, height: 6 }} /><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">流畅上限</Text></HStack>
+        <HStack spacing={6} padding={{ horizontal: 10, vertical: 8 }} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemFill" stroke={tintSurface("systemGreen", 0.30, 0.42)} />}>
+          <TextField title="流畅上限" value={greenText} onFocus={() => { draft.editing = true }} onChanged={(v: string) => { draft.green = v; setGreenText(v); setError("") }} onBlur={() => { draft.editing = false; save() }} onSubmit={save} submitLabel="done" keyboardType="numberPad" multilineTextAlignment="trailing" autocorrectionDisabled textInputAutocapitalization="never" />
+          <Text font={12} fontWeight="medium" foregroundStyle="secondaryLabel">ms</Text>
+        </HStack>
+      </VStack>
+      <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+        <HStack spacing={5}><Circle fill="systemRed" frame={{ width: 6, height: 6 }} /><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">较慢下限</Text></HStack>
+        <HStack spacing={6} padding={{ horizontal: 10, vertical: 8 }} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemFill" stroke={tintSurface("systemRed", 0.30, 0.42)} />}>
+          <TextField title="较慢下限" value={redText} onFocus={() => { draft.editing = true }} onChanged={(v: string) => { draft.red = v; setRedText(v); setError("") }} onBlur={() => { draft.editing = false; save() }} onSubmit={save} submitLabel="done" keyboardType="numberPad" multilineTextAlignment="trailing" autocorrectionDisabled textInputAutocapitalization="never" />
+          <Text font={12} fontWeight="medium" foregroundStyle="secondaryLabel">ms</Text>
+        </HStack>
+      </VStack>
     </HStack>
+    {error ? <Text font={12} foregroundStyle="systemRed">{error}</Text> : null}
     <HStack spacing={8}>
       {([
-        ["流畅", `< ${draft.delayGreen} ms`, "systemGreen"],
-        ["一般", `${draft.delayGreen}–${draft.delayRed} ms`, "systemOrange"],
-        ["较慢", `> ${draft.delayRed} ms`, "systemRed"],
+        ["流畅", `< ${shownGreen} ms`, "systemGreen"],
+        ["一般", `${shownGreen}–${shownRed} ms`, "systemOrange"],
+        ["较慢", `> ${shownRed} ms`, "systemRed"],
       ] as const).map(([label, range, color]) => <VStack key={label} alignment="leading" spacing={3} padding={{ horizontal: 10, vertical: 7 }} frame={{ maxWidth: "infinity", alignment: "leading" }} background={<RoundedRectangle cornerRadius={10} fill={tintSurface(color, 0.10, 0.16)} />}>
         <HStack spacing={4}><Circle fill={color} frame={{ width: 6, height: 6 }} /><Text font={11} fontWeight="medium" foregroundStyle="secondaryLabel">{label}</Text></HStack>
         <Text font={11.5} fontWeight="semibold" foregroundStyle={color} monospacedDigit lineLimit={1} minimumScaleFactor={0.78}>{range}</Text>
       </VStack>)}
     </HStack>
-    {p.delayGreen < 0 || p.delayRed > 500 ? <Text font={12} foregroundStyle="secondaryLabel">当前保留原阈值；首次拖动将调整到0–500 ms范围。</Text> : null}
   </VStack>
 }
 

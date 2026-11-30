@@ -153,37 +153,45 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     tree = render(pages.ProxyTestSettings, {}, true); await flush()
     const requestTimeout = pref.getPreferences().requestTimeout
     assert.ok(!text(tree).includes('连接超时'))
+    assert.equal(nodes(tree, ui.TestTimeoutField).length, 1)
+    unmount()
+    let timeoutTree = render(ui.TestTimeoutField, {}, true); await flush()
     for (const timeout of [2000, 8000, 5000, 3000]) {
-      nodes(tree, ui.Range).find(n => n.props.title === '超时时间').props.onChanged(timeout)
-      tree = render(pages.ProxyTestSettings, {}); await flush()
-      assert.equal(nodes(tree, ui.Range).find(n => n.props.title === '超时时间').props.value, timeout)
+      const tf = nodes(timeoutTree, 'TextField')[0]
+      tf.props.onFocus(); tf.props.onChanged(String(timeout)); tf.props.onBlur()
+      timeoutTree = render(ui.TestTimeoutField, {}); await flush()
+      assert.equal(nodes(timeoutTree, 'TextField')[0].props.value, String(timeout))
       assert.equal(pref.getPreferences().testTimeout, timeout)
       assert.equal(pref.getPreferences().requestTimeout, requestTimeout, 'removing request-timeout UI must not alter its stored value')
     }
     const src = fs.readFileSync(path.join(root, 'settings-ui.tsx'), 'utf8'); assert.ok(!src.includes('traceIconPreference'))
     unmount(); pref.savePreferences({ customIcons: true, theme: 'system', requestTimeout: 8 })
   })
-  await test('阈值双滑块：固定滑轨与稳定回调、不能交叉、结束保存及失败回滚', async () => {
+  await test('延迟阈值数字输入：校验不能交叉、结束保存、支持大范围及失败回滚', async () => {
     pref.savePreferences({ delayGreen: 240, delayRed: 500 })
-    function track(tree) { return nodes(tree, 'GeometryReader')[0].props.children[0]({ size: { width: 500 } }) }
-    const event = (start, x, y = 0) => ({ startLocation: { x: start, y: 28 }, translation: { width: x, height: y } })
     let tree = render(ui.ThresholdRange, {}, true); await flush()
-    const initial = track(tree), gesture = initial.props.onDragGesture
-    assert.equal(nodes(initial, 'ZStack').filter(x => x.props.onDragGesture).length, 1)
-    assert.equal(nodes(initial, 'Circle').filter(x => x.props.onDragGesture).length, 0)
-    assert.deepEqual(nodes(initial, 'RoundedRectangle').map(r => r.props.fill), ['systemRed', 'systemOrange', 'systemGreen'])
-    gesture.onChanged(event(240, 100)); tree = render(ui.ThresholdRange, {}); await flush()
+    assert.equal(nodes(tree, 'GeometryReader').length, 0)
+    const field = (t, title) => nodes(t, 'TextField').find(n => n.props.title === title)
+    let gField = field(tree, '流畅上限'), rField = field(tree, '较慢下限')
+    assert.equal(gField.props.keyboardType, 'numberPad'); assert.equal(rField.props.keyboardType, 'numberPad')
+    gField.props.onFocus(); gField.props.onChanged('340')
+    tree = render(ui.ThresholdRange, {}); await flush()
     assert.ok(text(tree).includes('340–500 ms')); assert.equal(pref.getPreferences().delayGreen, 240)
-    assert.equal(track(tree).props.onDragGesture, gesture)
-    assert.equal(track(tree).props.offset, undefined)
-    gesture.onEnded(event(240, 100)); assert.equal(pref.getPreferences().delayGreen, 340)
+    field(tree, '流畅上限').props.onBlur(); assert.equal(pref.getPreferences().delayGreen, 340)
     tree = render(ui.ThresholdRange, {}); await flush()
-    gesture.onChanged(event(500, 500)); tree = render(ui.ThresholdRange, {}); await flush()
-    gesture.onEnded(event(500, 500)); assert.equal(pref.getPreferences().delayRed, 500)
+    // Reject crossing (green >= red)
+    field(tree, '流畅上限').props.onFocus(); field(tree, '流畅上限').props.onChanged('500'); field(tree, '流畅上限').props.onSubmit()
     tree = render(ui.ThresholdRange, {}); await flush()
-    gesture.onEnded(event(340, 0, 100)); assert.equal(pref.getPreferences().delayGreen, 340)
-    failStorage = true; gesture.onChanged(event(340, -400)); gesture.onEnded(event(340, -400)); failStorage = false
-    tree = render(ui.ThresholdRange, {}); await flush(); assert.ok(text(tree).includes('340–500 ms')); assert.equal(pref.getPreferences().delayGreen, 340)
+    assert.ok(text(tree).includes('流畅上限必须小于较慢下限')); assert.equal(pref.getPreferences().delayGreen, 340)
+    // Support custom higher threshold via numeric input
+    field(tree, '流畅上限').props.onChanged('300'); field(tree, '较慢下限').props.onChanged('800'); field(tree, '较慢下限').props.onBlur()
+    tree = render(ui.ThresholdRange, {}); await flush()
+    assert.equal(pref.getPreferences().delayGreen, 300); assert.equal(pref.getPreferences().delayRed, 800)
+    assert.ok(text(tree).includes('300–800 ms'))
+    // Rollback on storage failure
+    failStorage = true; field(tree, '流畅上限').props.onChanged('120'); field(tree, '流畅上限').props.onBlur(); failStorage = false
+    tree = render(ui.ThresholdRange, {}); await flush()
+    assert.ok(text(tree).includes('保存失败')); assert.ok(text(tree).includes('300–800 ms')); assert.equal(pref.getPreferences().delayGreen, 300)
     for (const which of ['green','red']) for (const v of [-10000,0,100,240,500,800,10000]) {
       const pair = ui.thresholdPair(240, 500, which, v)
       assert.ok(pair.delayGreen >= 0 && pair.delayGreen < pair.delayRed && pair.delayRed <= 500)
@@ -193,22 +201,19 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(nodes(global, ui.ThresholdRange).length, 1)
     assert.ok(!nodes(global, 'NavigationLink').some(x => text(x).includes('延迟阈值'))); unmount()
   })
-  await test('高频拖动合并绘制、不写存储，最后位置精确落盘', async () => {
-    pref.savePreferences({ delayGreen: 240, delayRed: 500 })
-    const original = scripting.useState; let paints = 0
-    scripting.useState = (...args) => { const [v, setter] = original(...args); return [v, n => { paints++; setter(n) }] }
-    try {
-      let tree = render(ui.ThresholdRange, {}, true); await flush(); paints = 0
-      const gesture = nodes(tree, 'GeometryReader')[0].props.children[0]({ size: { width: 500 } }).props.onDragGesture
-      for (let i = 1; i <= 100; i++) {
-        now += 1
-        gesture.onChanged({ startLocation: { x: 240, y: 28 }, translation: { width: i, height: 0 } })
-      }
-      assert.ok(paints <= 4, String(paints)); assert.equal(pref.getPreferences().delayGreen, 240)
-      gesture.onEnded({ startLocation: { x: 240, y: 28 }, translation: { width: 100, height: 0 } })
-      assert.equal(pref.getPreferences().delayGreen, 340)
-      tree = render(ui.ThresholdRange, {}); await flush(); assert.ok(text(tree).includes('340–500 ms'))
-    } finally { unmount(); scripting.useState = original; pref.savePreferences({ delayGreen: 240, delayRed: 500 }) }
+  await test('超时时间数字输入：非法值拒绝且提示、保存失败提示不覆盖原值', async () => {
+    const before = pref.getPreferences().testTimeout
+    let tree = render(ui.TestTimeoutField, {}, true); await flush()
+    let tf = nodes(tree, 'TextField')[0]
+    assert.equal(tf.props.keyboardType, 'numberPad')
+    tf.props.onFocus(); tf.props.onChanged('500'); tf.props.onBlur()
+    tree = render(ui.TestTimeoutField, {}); await flush()
+    assert.ok(text(tree).includes('1000–10000')); assert.equal(pref.getPreferences().testTimeout, before)
+    tf = nodes(tree, 'TextField')[0]
+    failStorage = true; tf.props.onChanged('4200'); tf.props.onSubmit(); failStorage = false
+    tree = render(ui.TestTimeoutField, {}); await flush()
+    assert.ok(text(tree).includes('保存失败')); assert.equal(pref.getPreferences().testTimeout, before)
+    unmount(); pref.savePreferences({ testTimeout: before })
   })
   await test('普通滑块自绘：无原生Slider刻度，拖动只更新局部草稿，结束才按原步长保存', async () => {
     const track = tree => nodes(tree, 'GeometryReader')[0].props.children[0]({ size: { width: 328 } })
@@ -222,48 +227,22 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       gesture.onEnded(ev); assert.equal(saved.join(','), String(want)); unmount()
     }
   })
-  await test('代理测速配置：删除连接超时UI，仅保留测速超时且无额外分割线', () => {
+  await test('代理测速配置：删除连接超时UI，测速超时与延迟阈值均改用数字输入', () => {
     const tree = render(pages.ProxyTestSettings, {}, true)
-    const ranges = nodes(tree, ui.Range)
-    assert.equal(ranges.length, 1)
-    assert.equal(ranges[0].props.title, '超时时间')
-    assert.deepEqual(ranges.map(n => !!n.props.divider), [false])
-    const rendered = ranges.map(n => render(ui.Range, n.props))
-    assert.equal(nodes(rendered[0], 'RoundedRectangle').filter(x => x.props.frame?.height === 0.5).length, 0)
-    assert.ok(rendered.every(t => t.props.listRowSeparator !== 'hidden'))
+    assert.equal(nodes(tree, ui.Range).length, 0)
+    assert.equal(nodes(tree, ui.TestTimeoutField).length, 1)
+    assert.equal(nodes(tree, ui.ThresholdRange).length, 1)
     unmount()
   })
-  await test('阈值轨道独立固定占位，绘制不越界；测速链接独立行并与超时分隔', () => {
-    let tree = render(ui.ThresholdRange, {}, true)
-    const slot = tree.props.children[1]
-    assert.equal(slot.type, 'VStack'); assert.equal(slot.props.frame.height, 28)
-    const geometry = nodes(slot, 'GeometryReader')[0]
-    const track = geometry.props.children[0]({ size: { width: 340, height: 28 } })
-    assert.equal(track.props.alignment, 'topLeading')
-    assert.equal(track.props.frame.alignment, 'topLeading')
-    assert.equal(tree.props.spacing, 12)
-    assert.equal(track.props.children[0].props.offset.x, 0)
-    assert.equal(track.props.children[0].props.frame.width, 340)
-    assert.deepEqual(JSON.parse(JSON.stringify(ui.thresholdPair(150, 249, 'green', -1))), { delayGreen: 0, delayRed: 249 })
-    assert.deepEqual(JSON.parse(JSON.stringify(ui.thresholdPair(150, 249, 'red', 900))), { delayGreen: 150, delayRed: 500 })
-    const before = pref.getPreferences(); pref.savePreferences({ delayGreen: 0, delayRed: 500 }); assert.equal(pref.getPreferences().delayGreen, 0); pref.savePreferences(before)
-    for (const shape of track.props.children) {
-      assert.ok(shape.props.offset.y >= 0)
-      assert.ok(shape.props.offset.y + shape.props.frame.height <= slot.props.frame.height)
-    }
-    const bar = track.props.children[0], handles = track.props.children.filter(c => c.type === 'Circle')
-    assert.equal(handles.length, 2)
-    assert.equal(bar.props.offset.y + bar.props.frame.height / 2, handles[0].props.offset.y + handles[0].props.frame.height / 2)
-    assert.ok(handles.every(h => h.props.offset.x >= 0 && h.props.offset.x + h.props.frame.width <= 340))
-    unmount()
-    tree = render(pages.ProxyTestSettings, {}, true)
+  await test('测速链接独立行并与超时输入分隔；阈值输入卡片结构保持', () => {
+    const tree = render(pages.ProxyTestSettings, {}, true)
     const divider = nodes(tree, 'Divider')[0]
     assert.ok(divider)
     const card = tree.props.children.find(n => n.props.children?.some(c => c.type === 'Divider'))
     assert.ok(card)
     assert.equal(nodes(card.props.children[0], ui.TestURLField).length, 1)
     assert.equal(card.props.children[1].type, 'Divider')
-    assert.equal(card.props.children[2].type, ui.Range)
+    assert.equal(card.props.children[2].type, ui.TestTimeoutField)
     unmount()
   })
   await test('代理页设置位于代理来源后，隐藏来源或无控制器仍可调整本地参数', () => {
@@ -843,7 +822,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.146'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.147'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -2383,7 +2362,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.ok(alerts[alerts.length - 1].message.includes('R4') && alerts[alerts.length - 1].message.includes('HTTP 503'))
     unmount(); responder = () => ({ status: 204 })
   })
-  await test('v1.146代理页测速设置与延迟阈值UI：常用测速预设切换、三段动态色轨与三档图例胶囊', async () => {
+  await test('v1.147代理页测速设置与延迟阈值UI：常用测速预设切换、超时与阈值均改为数字输入并保留三档图例胶囊', async () => {
     const before = pref.getPreferences()
     let urlTree = render(ui.TestURLField, {}, true); await flush()
     const presetButtons = nodes(urlTree, 'Button')
@@ -2396,11 +2375,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const thText = text(thTree)
     assert.ok(thText.includes('流畅') && thText.includes('一般') && thText.includes('较慢'))
     assert.ok(thText.includes(`< ${before.delayGreen} ms`) && thText.includes(`> ${before.delayRed} ms`))
-    const trackSlot = nodes(thTree, 'GeometryReader')[0].props.children[0]({ size: { width: 340, height: 28 } })
-    const bars = trackSlot.props.children.filter(c => c.type === 'RoundedRectangle')
-    assert.deepEqual(bars.map(b => b.props.fill), ['systemRed', 'systemOrange', 'systemGreen'])
-    const circles = trackSlot.props.children.filter(c => c.type === 'Circle')
-    assert.deepEqual(circles.map(c => c.props.stroke.shapeStyle), ['systemGreen', 'systemRed'])
+    assert.equal(nodes(thTree, 'TextField').length, 2)
+    assert.equal(nodes(thTree, 'GeometryReader').length, 0)
     unmount()
   })
   console.log(`\n${count} tests passed. All fetch, Storage, Keychain, iCloud and UI bindings were mocked; no device/remote effects executed.`)
