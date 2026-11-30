@@ -2,7 +2,7 @@ import { NikkiLogPage, nikkiLogTitles } from "./nikki-logs"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, tintSurface, usePageColorScheme } from "./home-ui"
 export { usePageColorScheme }
 import { useDetailPage } from "./router-details"
-import { NavigationLink, AppEvents, Device, useColorScheme, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, gradient, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
+import { NavigationLink, AppEvents, Device, useColorScheme, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
 import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch } from "./api"
 import { Preferences, AppLog, LogLevel, getPreferences, savePreferences, subscribePreferences, getLogs, clearLogs, exportLogs, logTime, getHeaderText, saveHeaders, clearImageCache } from "./preferences"
 
@@ -56,22 +56,26 @@ export function Range({ title, value, min, max, step = 1, suffix = "", divider =
   drag.value = value; drag.onChanged = onChanged
   useEffect(() => { if (!drag.active) setDraft(snap(value)) }, [value])
   const shown = snap(draft)
-  return <VStack alignment="leading" spacing={10} padding={{ vertical: 6 }}>
-    <Text>{`${title}：${shown}${suffix}`}</Text>
+  return <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
+    <HStack spacing={8}>
+      <Text font={14.5} fontWeight="medium" foregroundStyle="label">{title}</Text>
+      <Spacer />
+      <Text font={12.5} fontWeight="semibold" foregroundStyle="systemBlue" monospacedDigit padding={{ horizontal: 9, vertical: 3.5 }} background={<RoundedRectangle cornerRadius={8} fill={tintSurface("systemBlue", 0.12, 0.20)} />}>{`${shown}${suffix}`}</Text>
+    </HStack>
     {divider ? <RoundedRectangle cornerRadius={0} fill={{ light: "#C6C6C8", dark: "#38383A" }} frame={{ maxWidth: "infinity", height: 0.5 }} /> : null}
     <HStack spacing={10}>
-      <Text font={14} foregroundStyle="secondaryLabel">{String(min)}</Text>
+      <Text font={11.5} foregroundStyle="tertiaryLabel" monospacedDigit>{String(min)}</Text>
       <GeometryReader frame={{ height: 28 }}>{(proxy: { size: { width: number } }) => {
         const width = Math.max(1, proxy.size.width - 28)
         drag.width = width
         const x = 14 + (shown - min) / (max - min) * width
         return <ZStack alignment="leading" frame={{ width: proxy.size.width, height: 28 }} background="clear" onDragGesture={drag.gesture}>
-          <RoundedRectangle cornerRadius={2} fill="tertiarySystemFill" frame={{ width, height: 4 }} offset={{ x: 14, y: 0 }} />
-          <RoundedRectangle cornerRadius={2} fill="systemBlue" frame={{ width: Math.max(0, x - 14), height: 4 }} offset={{ x: 14, y: 0 }} />
-          <Circle fill="white" stroke={{ shapeStyle: "#DDDDDD", strokeStyle: { lineWidth: 0.5 } }} frame={{ width: 26, height: 26 }} offset={{ x: x - 13, y: 0 }} />
+          <RoundedRectangle cornerRadius={3} fill="tertiarySystemFill" frame={{ width, height: 6 }} offset={{ x: 14, y: 0 }} />
+          <RoundedRectangle cornerRadius={3} fill="systemBlue" frame={{ width: Math.max(0, x - 14), height: 6 }} offset={{ x: 14, y: 0 }} />
+          <Circle fill="white" stroke={{ shapeStyle: { light: "rgba(0,122,255,0.28)", dark: "rgba(10,132,255,0.45)" }, strokeStyle: { lineWidth: 1.5 } }} frame={{ width: 24, height: 24 }} offset={{ x: x - 12, y: 0 }} />
         </ZStack>
       }}</GeometryReader>
-      <Text font={14} foregroundStyle="secondaryLabel">{String(max)}</Text>
+      <Text font={11.5} foregroundStyle="tertiaryLabel" monospacedDigit>{String(max)}</Text>
     </HStack>
   </VStack>
 }
@@ -124,20 +128,48 @@ export function ThresholdRange() {
       drag.pair = next; setDraft(next)
     }
   }, [p.delayGreen, p.delayRed])
-  return <VStack alignment="leading" spacing={12} padding={{ vertical: 8 }} listRowSeparator="hidden">
-    <HStack><Text>延迟阈值范围</Text><Spacer /><Text foregroundStyle="secondaryLabel">{`${draft.delayGreen}–${draft.delayRed} ms`}</Text></HStack>
+  return <VStack alignment="leading" spacing={12} padding={{ vertical: 4 }} listRowSeparator="hidden">
+    <HStack spacing={8}>
+      <IconBadge icon="speedometer" color="systemOrange" size={26} />
+      <Text font={14.5} fontWeight="semibold" foregroundStyle="label">延迟阈值范围</Text>
+      <Spacer />
+      <Text font={12} fontWeight="semibold" foregroundStyle="secondaryLabel" monospacedDigit padding={{ horizontal: 9, vertical: 3.5 }} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill" />}>{`${draft.delayGreen}–${draft.delayRed} ms`}</Text>
+    </HStack>
     <VStack spacing={0} frame={{ height: 28 }}>
     <GeometryReader>{(proxy: { size: { width: number } }) => {
       const width = Math.max(1, proxy.size.width)
       drag.width = width
       const x = (n: number) => Math.max(0, Math.min(500, n)) / 500 * width
+      const greenX = x(draft.delayGreen), redX = x(draft.delayRed)
+      const thumbX = (px: number) => Math.max(0, Math.min(Math.max(0, width - 26), px - 13))
       return <ZStack alignment="topLeading" frame={{ width: proxy.size.width, height: 28, alignment: "topLeading" }} background="clear" onDragGesture={drag.gesture}>
-        <RoundedRectangle cornerRadius={2} fill={gradient("linear", { colors: ["systemGreen", "systemYellow", "systemOrange", "systemRed"], startPoint: "leading", endPoint: "trailing" })} frame={{ width, height: 4 }} offset={{ x: 0, y: 12 }} />
-        {(["green", "red"] as const).map(handle => <Circle key={handle} fill="white" stroke={{ shapeStyle: "#DDDDDD", strokeStyle: { lineWidth: 0.5 } }} frame={{ width: 26, height: 26 }} offset={{ x: x(handle === "green" ? draft.delayGreen : draft.delayRed) - 13, y: 1 }} />)}
+        <RoundedRectangle cornerRadius={3} fill="systemRed" frame={{ width, height: 6 }} offset={{ x: 0, y: 11 }} />
+        <RoundedRectangle cornerRadius={3} fill="systemOrange" frame={{ width: Math.max(0, redX), height: 6 }} offset={{ x: 0, y: 11 }} />
+        <RoundedRectangle cornerRadius={3} fill="systemGreen" frame={{ width: Math.max(0, greenX), height: 6 }} offset={{ x: 0, y: 11 }} />
+        {(["green", "red"] as const).map(handle => {
+          const isGreen = handle === "green"
+          return <Circle key={handle} fill="white" stroke={{ shapeStyle: isGreen ? "systemGreen" : "systemRed", strokeStyle: { lineWidth: 2.5 } }} frame={{ width: 26, height: 26 }} offset={{ x: thumbX(isGreen ? greenX : redX), y: 1 }} />
+        })}
       </ZStack>
     }}</GeometryReader>
     </VStack>
-    <Text font={12} foregroundStyle="tertiaryLabel">{`低于${draft.delayGreen}ms显示为绿色，${draft.delayGreen}ms到${draft.delayRed}ms之间显示为黄色，高于${draft.delayRed}ms或超时显示为红色。`}</Text>
+    <HStack>
+      <Text font={10.5} foregroundStyle="tertiaryLabel" monospacedDigit>0 ms</Text>
+      <Spacer />
+      <Text font={10.5} foregroundStyle="tertiaryLabel" monospacedDigit>250 ms</Text>
+      <Spacer />
+      <Text font={10.5} foregroundStyle="tertiaryLabel" monospacedDigit>500 ms</Text>
+    </HStack>
+    <HStack spacing={8}>
+      {([
+        ["流畅", `< ${draft.delayGreen} ms`, "systemGreen"],
+        ["一般", `${draft.delayGreen}–${draft.delayRed} ms`, "systemOrange"],
+        ["较慢", `> ${draft.delayRed} ms`, "systemRed"],
+      ] as const).map(([label, range, color]) => <VStack key={label} alignment="leading" spacing={3} padding={{ horizontal: 10, vertical: 7 }} frame={{ maxWidth: "infinity", alignment: "leading" }} background={<RoundedRectangle cornerRadius={10} fill={tintSurface(color, 0.10, 0.16)} />}>
+        <HStack spacing={4}><Circle fill={color} frame={{ width: 6, height: 6 }} /><Text font={11} fontWeight="medium" foregroundStyle="secondaryLabel">{label}</Text></HStack>
+        <Text font={11.5} fontWeight="semibold" foregroundStyle={color} monospacedDigit lineLimit={1} minimumScaleFactor={0.78}>{range}</Text>
+      </VStack>)}
+    </HStack>
     {p.delayGreen < 0 || p.delayRed > 500 ? <Text font={12} foregroundStyle="secondaryLabel">当前保留原阈值；首次拖动将调整到0–500 ms范围。</Text> : null}
   </VStack>
 }
@@ -365,20 +397,38 @@ export function KernelConfigPage({ c }: { c: Controller }) {
   </ScrollView>
 }
 
+const TEST_URL_PRESETS: ReadonlyArray<[string, string]> = [
+  ["Google 204", "https://www.gstatic.com/generate_204"],
+  ["Cloudflare", "https://cp.cloudflare.com/generate_204"],
+  ["Apple", "http://captive.apple.com/hotspot-detect.html"],
+]
 export function TestURLField() {
   const p = usePreferences(["testURL"])
   const [url, setURL] = useState(() => p.testURL), [error, setError] = useState("")
   const [draft] = useState({ value: p.testURL, editing: false })
   useEffect(() => { if (!draft.editing) { draft.value = p.testURL; setURL(p.testURL) } }, [p.testURL])
-  function save() {
-    const value = draft.value.trim()
-    if (value === getPreferences().testURL) { setError(""); return }
+  function save(candidate?: string) {
+    const value = (candidate ?? draft.value).trim()
+    if (value === getPreferences().testURL) { draft.value = value; setURL(value); setError(""); return }
     if (!/^https?:\/\/[^\s]+$/i.test(value) || /https?:\/\/[^/]*@/i.test(value)) { setError("请输入不含账号密码的 HTTP(S) 测速链接"); return }
     try { savePreferences({ testURL: value }); draft.value = value; setURL(value); setError("") }
     catch { setError("本地设置保存失败，请重试") }
   }
-  return <VStack alignment="leading" spacing={4}>
-    <TextField title="测速链接（策略组未指定时使用）" value={url} onFocus={() => { draft.editing = true }} onChanged={(value: string) => { draft.value = value; setURL(value); setError("") }} onBlur={() => { draft.editing = false; save() }} onSubmit={save} submitLabel="done" />
+  return <VStack alignment="leading" spacing={8}>
+    <HStack spacing={8}>
+      <IconBadge icon="network" color="systemBlue" size={26} />
+      <VStack alignment="leading" spacing={1}>
+        <Text font={14.5} fontWeight="semibold" foregroundStyle="label">测速链接</Text>
+        <Text font={11} foregroundStyle="secondaryLabel">策略组未指定时使用</Text>
+      </VStack>
+      <Spacer />
+      <Menu label={<HStack spacing={3} padding={{ horizontal: 8, vertical: 4 }} background={<RoundedRectangle cornerRadius={8} fill={tintSurface("systemBlue", 0.11, 0.20)} />}><Text font={11.5} fontWeight="medium" foregroundStyle="systemBlue">常用</Text><Image systemName="chevron.up.chevron.down" font={9.5} foregroundStyle="systemBlue" /></HStack>}>
+        {TEST_URL_PRESETS.map(([name, preset]) => <Button key={name} title={url.trim() === preset ? `${name}（当前）` : name} action={() => { draft.editing = false; save(preset) }} />)}
+      </Menu>
+    </HStack>
+    <HStack spacing={8} padding={{ horizontal: 11, vertical: 8 }} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemFill" stroke={CARD_STROKE} />}>
+      <TextField title="https://www.gstatic.com/generate_204" value={url} onFocus={() => { draft.editing = true }} onChanged={(value: string) => { draft.value = value; setURL(value); setError("") }} onBlur={() => { draft.editing = false; save() }} onSubmit={() => save()} submitLabel="done" autocorrectionDisabled textInputAutocapitalization="never" />
+    </HStack>
     {error ? <Text font={12} foregroundStyle="systemRed">{error}</Text> : null}
   </VStack>
 }

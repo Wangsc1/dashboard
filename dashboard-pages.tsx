@@ -290,7 +290,7 @@ export function ProxyTestSettings() {
   const p = usePreferences(["testTimeout"])
   return <>
     <SectionTitle>测速设置</SectionTitle>
-    <Card><VStack alignment="leading" spacing={0} padding={{vertical:6}} frame={{maxWidth:"infinity",alignment:"leading"}}><TestURLField /></VStack><Divider /><Range title="超时时间" min={1000} max={10000} step={100} value={p.testTimeout} suffix=" ms" onChanged={n => updatePreference({ testTimeout: n })} /></Card>
+    <Card><VStack alignment="leading" spacing={0} padding={{vertical:2}} frame={{maxWidth:"infinity",alignment:"leading"}}><TestURLField /></VStack><Divider /><Range title="超时时间" min={1000} max={10000} step={100} value={p.testTimeout} suffix=" ms" onChanged={n => updatePreference({ testTimeout: n })} /></Card>
     <SectionTitle>延迟阈值</SectionTitle>
     <Card><ThresholdRange /></Card>
   </>
