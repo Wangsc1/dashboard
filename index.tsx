@@ -4,8 +4,8 @@ import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Device, Form, GlassEffectContainer, HStack, Label, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
-  Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, withAnimation, useObservable, useEffect, useState, useMemo,
+  AppEvents, Button, Form, HStack, Label, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
   VERSION, Controller, Overview, Plugin, PLUGINS, listControllers, saveController, removeController, getActive, setActive, getSecret, getClashSecret,
@@ -756,30 +756,12 @@ function SoftwarePage({ active }: { active: Controller }) {
         <TextField title="输入关键字过滤" value={q} onChanged={(v: string) => { setQ(v); setLimit(100) }} autocorrectionDisabled textInputAutocapitalization="never" />
       </HStack>
     </Section>
-    <Section listRowBackground="clear">
-      {(() => {
-        const major = Number.parseInt(String((Device as any)?.systemVersion ?? "26"), 10)
-        const liquidGlass = !Number.isFinite(major) || major >= 26
-        const trackGlass = typeof UIGlass !== "undefined" ? { glass: UIGlass.regular().interactive(false), shape: "capsule" } : "capsule"
-        const activeGlass = typeof UIGlass !== "undefined" ? { glass: UIGlass.regular().interactive(true), shape: "capsule" } : "capsule"
-        const bar = <ZStack frame={{ maxWidth: "infinity", height: 40 }} listRowInsets={0} listRowBackground="clear">
-          <RoundedRectangle cornerRadius={20} fill="clear" frame={{ maxWidth: "infinity", height: 40 }}
-            glassEffect={liquidGlass ? trackGlass : undefined}
-            background={!liquidGlass ? { style: "ultraThinMaterial", shape: "capsule" } : undefined} />
-          <HStack spacing={4} padding={4} frame={{ maxWidth: "infinity", height: 40 }}>
-            {([["available","可用"],["installed","已安装"],["updates","更新"]] as const).map(([value,title]) => {
-              const on = tab === value
-              return <Button key={value} buttonStyle="plain" frame={{ maxWidth: "infinity" }} action={() => { const next = () => { setTab(value); setLimit(100) }; if (typeof withAnimation === "function") withAnimation(next); else next() }}>
-                <Text font={13.5} fontWeight={on ? "semibold" : "medium"} foregroundStyle={on ? "systemBlue" : "secondaryLabel"} frame={{ maxWidth: "infinity", height: 32 }} contentShape="capsule"
-                  glassEffect={liquidGlass && on ? activeGlass : undefined}
-                  glassEffectTransition={liquidGlass && on ? "materialize" : undefined}
-                  background={!liquidGlass && on ? { style: "regularMaterial", shape: "capsule" } : undefined}>{title}</Text>
-              </Button>
-            })}
-          </HStack>
-        </ZStack>
-        return liquidGlass ? <GlassEffectContainer listRowInsets={0} listRowBackground="clear">{bar}</GlassEffectContainer> : bar
-      })()}
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill="clear" />} listRowInsets={0}>
+      <Picker title="软件包分类" labelsHidden pickerStyle="segmented" value={tab} onChanged={(v: string) => { setTab(v as "available" | "installed" | "updates"); setLimit(100) }} listRowInsets={0} listRowBackground={<RoundedRectangle cornerRadius={0} fill="clear" />}>
+        <Text tag="available">可用</Text>
+        <Text tag="installed">已安装</Text>
+        <Text tag="updates">更新</Text>
+      </Picker>
     </Section>
     <Section listRowBackground={panelRowBackground()} footer={<Text>{tab !== "installed" && !available ? "正在读取软件源（首次约十几秒）…" : shown.total > shown.items.length ? `显示 ${shown.items.length} / ${shown.total}，输入关键字缩小范围` : !installedData ? "正在读取…" : `共 ${shown.total} 项`}</Text>}>
       {shown.items.map(p => { const q = tab === "available" && installedNames.has(p.name) ? { ...p, installed: true, upgradeTo: updatesByName.get(p.name)?.upgradeTo } : p; return <PkgRow key={p.name + p.version} p={q} actions={swipeFor(q)} /> })}

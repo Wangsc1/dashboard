@@ -31,8 +31,8 @@ const checks=String.raw`
    updates=[{name:'pkg-999',upgradeTo:undefined},{name:'pkg-999',upgradeTo:'WRONG-LAST'}]
    available=Array.from({length:100},(_,i)=>({name:i===99?'missing':'pkg-'+(900+i),version:'2',desc:'',installed:false}))
    let tree=render(app.SoftwarePage,props,true)
-   assert.equal(nodes(tree,'Picker').length,0);const glass=nodes(tree,'GlassEffectContainer')[0];assert.ok(glass);const z=nodes(glass,'ZStack')[0],track=nodes(z,'RoundedRectangle')[0],tabs=nodes(z,'HStack')[0];assert.ok(track.props.glassEffect);assert.equal(tabs.props.background,undefined);assert.ok(nodes(tree,'Section').some(s=>s.props.listRowBackground==='clear'&&['可用','已安装','更新'].every(label=>nodes(s,'Button').some(b=>text(b)===label))));assert.equal(nodes(tabs,'Button').length,3);assert.equal(tabs.props.padding,4);assert.equal(nodes(tabs,'Text').filter(t=>t.props.glassEffect).length,1);assert.ok(nodes(tabs,'Text').find(t=>text(t)==='已安装').props.glassEffect)
-   nodes(tree,'Button').find(b=>text(b)==='可用').props.action();reads=0
+   const pickers=nodes(tree,'Picker');assert.equal(pickers.length,1);const seg=pickers[0];assert.equal(seg.props.pickerStyle,'segmented');assert.equal(seg.props.labelsHidden,true);assert.equal(seg.props.listRowInsets,0);assert.equal(seg.props.listRowBackground.type,'RoundedRectangle');assert.equal(seg.props.listRowBackground.props.fill,'clear');assert.deepEqual(nodes(seg,'Text').map(t=>[t.props.tag,text(t)]),[['available','可用'],['installed','已安装'],['updates','更新']])
+   seg.props.onChanged('available');reads=0
    tree=render(app.SoftwarePage,props)
    assert.equal(reads,1000,'one installed traversal, not one scan per visible row')
    const rows=nodes(tree,app.PkgRow);assert.equal(rows.length,100)
@@ -42,8 +42,8 @@ const checks=String.raw`
    let row=nodes(tree,app.PkgRow)[0];assert.equal(row.props.p.upgradeTo,undefined);assert.deepEqual(Array.from(row.props.actions,a=>a.props.title),['卸载'])
    updates=[{name:'pkg-999',upgradeTo:'FIRST'},{name:'pkg-999',upgradeTo:'SECOND'}];tree=render(app.SoftwarePage,props)
    row=nodes(tree,app.PkgRow)[0];assert.equal(row.props.p.upgradeTo,'FIRST');assert.deepEqual(Array.from(row.props.actions,a=>a.props.title),['升级','卸载'])
-   nodes(tree,'Button').find(b=>text(b)==='已安装').props.action();tree=render(app.SoftwarePage,props);assert.equal(nodes(tree,app.PkgRow)[0].props.p,installed[0])
-   nodes(tree,'Button').find(b=>text(b)==='更新').props.action();tree=render(app.SoftwarePage,props);assert.equal(nodes(tree,app.PkgRow)[0].props.p,updates[0])
+   nodes(tree,'Picker')[0].props.onChanged('installed');tree=render(app.SoftwarePage,props);assert.equal(nodes(tree,app.PkgRow)[0].props.p,installed[0])
+   nodes(tree,'Picker')[0].props.onChanged('updates');tree=render(app.SoftwarePage,props);assert.equal(nodes(tree,app.PkgRow)[0].props.p,updates[0])
   }finally{unmount();details.useRouterDetail=read;api.upgradablePkgs=upgrade}
  })
  console.log(count+' software derivation groups passed (mock only).')
