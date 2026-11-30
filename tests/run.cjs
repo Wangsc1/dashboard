@@ -840,7 +840,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.141'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.142'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1460,7 +1460,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     denied=false;alive=true
     const read=responder;responder=(url,init)=>url.endsWith('/ubus')?read(url,init):{body:url.endsWith('/version')?{version:'core-live'}:{mode:'rule'}}
     render(pages.MorePage,{active:n,onChanged(){}},true);await flush();let tree=render(pages.MorePage,{active:n,onChanged(){}});await flush()
-    assert.ok(text(tree).includes('9天 7时 35分 46秒'));assert.ok(text(tree).includes('Nikki 服务（运行时间：0天 6时 48分 45秒）'))
+    assert.ok(text(tree).includes('运行时间：9天 7时 35分 46秒'));assert.ok(text(tree).includes('运行时间：0天 6时 48分 45秒'))
     for(const icon of ['cpu','shippingbox']){
       const tile=nodes(tree,'VStack').find(x=>nodes(x,'Image').some(y=>y.props.systemName===icon)&&text(x).includes('运行时间'))
       assert.ok(tile)

@@ -846,7 +846,7 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
       </HStack>
       <VStack spacing={8} frame={{maxWidth:"infinity"}}>
         <MoreMetricTile title="内核版本" icon="cpu" color="systemBlue" value={core} updateDot={hasCoreUpdate} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.coreSeconds)}`}/>
-        <MoreMetricTile title="插件版本" icon="shippingbox" color="systemOrange" value={app} subtitle={nikki&&running===false?"Nikki 服务 · 未运行":`${nikki?"Nikki 服务":active.plugin??"独立控制器"}（运行时间：${running===false?"未运行":duration(runtime?.serviceSeconds)}）`}/>
+        <MoreMetricTile title="插件版本" icon="shippingbox" color="systemOrange" value={app} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.serviceSeconds)}`}/>
       </VStack>
     </MorePanel>
     <MoreHeading>快捷管理</MoreHeading>

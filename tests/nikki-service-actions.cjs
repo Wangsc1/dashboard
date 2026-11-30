@@ -141,11 +141,11 @@ const original={runtime:api.loadNikkiRuntime,status:api.nikkiServiceStatus,verif
      return {body:{result:[0,{data:values[args.path]}]}}
     }
     render(pages.MorePage,{active,onChanged(){}},true);await flush()
-    let tree=render(pages.MorePage,{active,onChanged(){}});assert.ok(text(tree).includes('Nikki 服务 · 未运行'))
+    let tree=render(pages.MorePage,{active,onChanged(){}});assert.ok(text(tree).includes('Nikki 已停止'));assert.ok(text(tree).includes('运行时间：未运行'))
     await button(tree,'启动').props.action();tree=render(pages.MorePage,{active,onChanged(){}})
     assert.equal(writes,1);assert.equal(message(tree),'启动服务完成')
-    if(denied){assert.ok(text(tree).includes('Nikki 服务（运行时间：未提供）'))}
-    else{assert.ok(text(tree).includes('运行时间：'+api.fmtUptime(14,true)));assert.ok(text(tree).includes('Nikki 服务（运行时间：'+api.fmtUptime(138,true)+'）'))}
+    if(denied){assert.ok(text(tree).includes('运行时间：未提供'))}
+    else{assert.ok(text(tree).includes('运行时间：'+api.fmtUptime(14,true)));assert.ok(text(tree).includes('运行时间：'+api.fmtUptime(138,true)))}
     unmount()
    }
   }finally{api.loadNikkiRuntime=reads.runtime;api.loadRuntimeVersions=reads.versions;api.loadConfig=reads.config;unmount()}
@@ -227,7 +227,7 @@ const original={runtime:api.loadNikkiRuntime,status:api.nikkiServiceStatus,verif
     assert.equal(nodes(final.props.overlay.content,'Image')[0].props.systemName,verified?'checkmark.circle.fill':'exclamationmark.circle.fill')
     if(verified)assert.equal(message(final),title+'服务完成')
     else{assert.ok(message(final).includes('尚未确认'));if(!responseOK){assert.ok(alerts.at(-1).message.includes('网络、传输或本地异常'));assert.ok(!alerts.at(-1).message.includes('PRIVATE'))}}
-    if(action==='stop')assert.ok(text(final).includes('Nikki 服务 · 未运行'))
+    if(action==='stop'){assert.ok(text(final).includes('Nikki 已停止'));assert.ok(text(final).includes('运行时间：未运行'))}
     if(action==='reload')assert.equal(rcReads,0)
     unmount()
    }
