@@ -12,7 +12,7 @@ const checks=String.raw`
   onUpdate?.({coreSeconds:null,serviceSeconds:3610,measuredAt:now,running:true})
   return new Promise(r=>{release=r})
  }
- const coreText=t=>text(nodes(t,'HStack').find(n=>text(n).includes('内核版本')&&text(n).includes('运行时间')))
+ const coreText=t=>text(nodes(t,'VStack').find(n=>text(n).includes('内核版本')&&text(n).includes('运行时间')))
  try{
   pages.prefetchMoreVersions(c);await flush();phase='refresh'
   let tree=render(pages.MorePage,{active:c,selected:true,onChanged(){}},true);await flush()

@@ -1,5 +1,6 @@
 import { NikkiLogPage, nikkiLogTitles } from "./nikki-logs"
-import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, tintSurface } from "./home-ui"
+import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, tintSurface, usePageColorScheme } from "./home-ui"
+export { usePageColorScheme }
 import { useDetailPage } from "./router-details"
 import { NavigationLink, AppEvents, Device, useColorScheme, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, gradient, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
 import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch } from "./api"
@@ -25,27 +26,6 @@ export function usePreferences(keys?: (keyof Preferences)[], enabled = true) {
     return () => { unsubscribe() }
   }, [signature, enabled])
   return p
-}
-// Native navigation destinations can retain their own hosting environment after
-// backgrounding. Bind their appearance locally, not only on the root shell.
-export function usePageColorScheme(page?: ReturnType<typeof useDetailPage>): "light" | "dark" {
-  const { theme } = usePreferences(["theme"])
-  const system = useColorScheme()
-  const [resume, setResume] = useState(() => ({ scheme: system }))
-  useEffect(() => {
-    const active = (phase: string) => {
-      if (phase === "active") setResume({ scheme: Device.colorScheme === "dark" ? "dark" : "light" })
-    }
-    const visible = (shown: boolean) => {
-      AppEvents.scenePhase.removeListener(active)
-      if (shown) { active("active"); AppEvents.scenePhase.addListener(active) }
-    }
-    page?.listeners.add(visible)
-    if (!page || page.visible) AppEvents.scenePhase.addListener(active)
-    return () => { page?.listeners.delete(visible); AppEvents.scenePhase.removeListener(active) }
-  }, [page])
-  useEffect(() => { setResume({ scheme: system }) }, [system])
-  return theme === "system" ? resume.scheme : theme
 }
 function update(patch: Partial<Preferences>) { try { savePreferences(patch) } catch { void Dialog.alert({ message: "本地设置保存失败，请重试" }) } }
 export { update as updatePreference, Choice }
@@ -233,6 +213,9 @@ export function KernelConfigPage({ c }: { c: Controller }) {
           const previous = key === "tun" ? session.cfg?.tun?.enable : key === "tun.stack" ? (session.cfg as any)?.tun?.stack : (session.cfg as any)?.[key]
           const next = key === "tun" ? edit.value.enable : edit.value
           if (next !== previous) patch[key] = edit.value
+        }
+        if ("tun.stack" in patch && !("tun" in patch) && typeof session.cfg?.tun?.enable === "boolean") {
+          patch.tun = { enable: session.cfg.tun.enable }
         }
         try {
           // The TUN rows confirm inline and never surface the page-level

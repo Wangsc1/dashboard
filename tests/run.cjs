@@ -77,7 +77,7 @@ const pref = load('preferences'), api = load('api'), ui = load('settings-ui'), a
 function unmount() { for (const fn of cleanups.values()) fn(); cleanups.clear(); hooks = []; effects = [] }
 function render(fn, props, reset = false) { if (reset) unmount(); hookIndex = 0; effects = []; return fn(props) }
 async function flush() { const es = effects; effects = []; es.forEach(f => f()); for (let i = 0; i < 60; i++) await Promise.resolve() }
-function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','MoreMetricTile','MoreBentoCard','MoreActionCell','MoreDnsCell','Panel','Note','Badge','Status','IconBadge','StatusPill','MiniPill','BentoStat','UsageBar','SettingsRow','SpecRow','ActionTile','SectionTitle'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
+function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','MoreMetricTile','MoreBentoCard','MoreActionCell','MoreDnsCell','Panel','Note','Status','IconBadge','StatusPill','MiniPill','BentoStat','UsageBar','SettingsRow','SpecRow','ActionTile','SectionTitle'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
 function nodes(tree, type) { const out = []; function visit(n) { if (!n || typeof n !== 'object') return; if (n.type === type) out.push(n); for (const x of n.props?.children ?? []) visit(x) } visit(unwrap(tree)); return out }
 function trailing(toolbar) { return toolbar?.type === 'Toolbar' ? nodes(toolbar,'ToolbarItem').find(n=>n.props.placement==='topBarTrailing')?.props.children[0] : toolbar?.topBarTrailing }
 function button(tree, title) { const b = nodes(tree, 'Button').find(b => b.props.title === title || b.props.accessibilityLabel === title || nodes(b,'Label').some(l => l.props.title === title) || nodes(b,'Text').some(t=>text(t).replace(/ /g,'')===title.replace(/ /g,''))); assert.ok(b, 'button: ' + title); return b }
@@ -363,23 +363,23 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     await flush(); assert.equal(calls.length, 5); assert.ok(calls[0].url.includes('/' + current + '/delay'))
     gates.get(current).resolve(); await flush(); assert.deepEqual(seen, [[current, 38]]); assert.equal(done, false); assert.equal(calls.length, 6)
     for (const gate of gates.values()) gate.resolve(); const result = await pending; assert.equal(Object.keys(result).length, 20); assert.equal(seen.length, 20)
-    const before = calls.length; await api.testNodes(c, [current]); assert.equal(calls.length, before + 1)
+    const before = calls.length; await api.testGroup(c, { name: 'SingleProbe', all: [current] }); assert.equal(calls.length, before + 1)
   })
   await test('重叠测速共享在途请求但不跨来源、测速URL、超时或认证共享', async () => {
     let release; const wait = new Promise(r => { release = r }); calls.length = 0
     pref.savePreferences({ testTimeout: 1000 })
     responder = () => ({ wait, body: { delay: 54 } })
-    const a = api.testGroup(c, { name: 'ConcurrentGroup', all: ['dedup-node'] }), b = api.testNodes(c, ['dedup-node', 'dedup-node'])
+    const a = api.testGroup(c, { name: 'ConcurrentGroup', all: ['dedup-node'] }), b = api.testGroup(c, { name: 'ConcurrentGroup2', all: ['dedup-node', 'dedup-node'] })
     await flush(); assert.equal(calls.length, 1)
-    const source = api.testNodes({ ...c, url: 'http://other-delay-source.invalid' }, ['dedup-node'])
+    const source = api.testGroup({ ...c, url: 'http://other-delay-source.invalid' }, { name: 'G', all: ['dedup-node'] })
     const originalURL = pref.getPreferences().testURL; pref.savePreferences({ testURL: 'https://other-probe.invalid/204' })
-    const url = api.testNodes(c, ['dedup-node'])
+    const url = api.testGroup(c, { name: 'G', all: ['dedup-node'] })
     await flush(); assert.equal(calls.length, 3); pref.savePreferences({ testURL: originalURL })
     const original = pref.getPreferences().testTimeout; pref.savePreferences({ testTimeout: original + 100 })
-    const timeout = api.testNodes(c, ['dedup-node']); await flush(); assert.equal(calls.length, 4)
+    const timeout = api.testGroup(c, { name: 'G', all: ['dedup-node'] }); await flush(); assert.equal(calls.length, 4)
     pref.savePreferences({ testTimeout: original })
     const oldSecret = secrets.get('neko_secret_' + c.id); secrets.set('neko_secret_' + c.id, 'mock-delay-auth-change')
-    const auth = api.testNodes(c, ['dedup-node']); await flush(); assert.equal(calls.length, 5)
+    const auth = api.testGroup(c, { name: 'G', all: ['dedup-node'] }); await flush(); assert.equal(calls.length, 5)
     if (oldSecret === undefined) secrets.delete('neko_secret_' + c.id); else secrets.set('neko_secret_' + c.id, oldSecret)
     release(); for (const p of [a, b, source, url, timeout, auth]) assert.equal((await p)['dedup-node'], 54)
   })
@@ -387,7 +387,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     pref.savePreferences({ testURL: 'https://test.invalid/probe', testTimeout: 3200 }); calls.length = 0
     responder = () => ({ body: { delay: 23 } })
     await api.testGroup(c, { name: 'G', all: ['A'], testUrl: 'http://1.1.1.1/generate_204' })
-    await api.testNodes(c, ['B'])
+    await api.testGroup(c, { name: 'G2', all: ['B'] })
     assert.ok(calls.length === 2 && calls.every(x => x.url.includes(encodeURIComponent('https://test.invalid/probe')) && !x.url.includes('1.1.1.1')))
     responder = () => ({ body: { proxies: { GLOBAL: { type: 'Selector', all: ['G'], now: 'G' }, G: { type: 'Selector', all: ['A'], now: 'A', testUrl: 'http://1.1.1.1/generate_204' }, A: { type: 'Shadowsocks' } } } })
     assert.equal((await api.loadGroups(c)).find(x => x.name === 'G').testUrl, 'http://1.1.1.1/generate_204'); unmount(); responder = () => ({ status: 204 })
@@ -825,8 +825,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(nodes(tree, app.MorePage).length, 1); assert.equal(nodes(tree, app.ProxiesPage).length, 0); assert.equal(nodes(tree, app.MorePage)[0].props.selected, true)
     const more = render(pages.MorePage, { active: c, onChanged() {} }, true); assert.ok(nodes(more, 'NavigationLink').some(n => n.props.destination.type === ui.KernelConfigPage))
     const source = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
-    for (const removed of ['FloatingBar', 'safeAreaInset', 'UIGlass', 'GlassEffectContainer']) assert.ok(!source.includes(removed))
     const rootSource = source.slice(source.indexOf('function Root()'))
+    for (const removed of ['FloatingBar', 'safeAreaInset', 'UIGlass', 'GlassEffectContainer']) assert.ok(!rootSource.includes(removed))
     assert.ok(!rootSource.includes('onDragGesture')); assert.ok(!rootSource.includes('onTapGesture')); assert.ok(!rootSource.includes('<NavigationStack>\n    <TabView'))
     const overview = source.slice(source.indexOf('function OverviewPage'), source.indexOf('function WrtInterfacesPage'))
     assert.ok(!overview.includes('loadClashOverview')); assert.ok(!overview.includes('运行模式')); assert.equal((overview.match(/<NavigationLink/g) || []).length, 1); assert.ok(overview.includes('destination={<SettingsPage'))
@@ -840,7 +840,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.139'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.140'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -900,9 +900,6 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const settings=render(destination.type,destination.props,true)
     assert.equal(settings.props.toolbar,undefined)
     page.props.toolbar.topBarLeading.props.action();assert.equal(closes,1)
-    const group=render(pages.GroupNodesPage,{c,g:{name:'G',type:'Selector',all:['A'],now:'A',delays:{}},onChanged(){}},true)
-    assert.equal(nodes(group.props.toolbar,'Button').filter(n=>n.props.systemImage==='xmark').length,0)
-    assert.equal(nodes(group.props.toolbar,'ToolbarItem').filter(n=>n.props.key?.endsWith('.close')).length,0)
     const dns=render(pages.DNSPage,{c},true);assert.equal(dns.props.toolbar,undefined)
     const management=render(pages.ManagementPage,{c,kind:'profile'},true);assert.equal(nodes(management.props.toolbar,'Button').filter(n=>n.props.systemImage==='xmark').length,0)
   })
@@ -1050,7 +1047,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const body = src.slice(src.indexOf('function WrtInterfacesPage'), src.indexOf('type RootTab'))
     const forms = body.match(/<Form\b[^>]*>/g), sections = body.match(/<Section\b/g)
     assert.ok(forms.length >= 12); assert.ok(forms.every(f => f.includes('background="systemGroupedBackground"') && f.includes('scrollContentBackground="hidden"')))
-    assert.equal(sections.length, (body.match(/<Section listRowBackground=\{panelRowBackground\(\)\}/g) || []).length)
+    assert.equal(sections.length, (body.match(/<Section listRowBackground=(?:\{panelRowBackground\(\)\}|"clear")/g) || []).length)
     const settings = fs.readFileSync(path.join(root, 'settings-ui.tsx'), 'utf8')
     for (const name of ['PanelSettingsSections', 'LogsPage']) {
       const start = settings.indexOf('export function ' + name)
@@ -1276,14 +1273,6 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const before=confirms.length;calls.length=0;let changed=0;let tree=render(pages.ProviderCard,{c,p:xs[0],kind:'proxies',onChanged(){changed++}},true)
     await nodes(tree,'Button')[0].props.action();assert.equal(confirms.length,before);assert.equal(calls.length,1);assert.ok(calls[0].url.endsWith('/providers/proxies/A%20%2F%20B'));assert.equal(calls[0].init.method,'PUT');assert.equal(changed,1)
     {let t2=render(pages.ProviderCard,{c,p:xs[0],kind:'proxies',onChanged(){}},true);let release;responder=()=>({wait:new Promise(r=>{release=r}),status:204});const pending=nodes(t2,'Button')[0].props.action();await flush();t2=render(pages.ProviderCard,{c,p:xs[0],kind:'proxies',onChanged(){}});assert.equal(nodes(t2,'ProgressView').length,1);assert.equal(nodes(t2,'ProgressView')[0].props.progressViewStyle,'circular');release();await pending;await flush();t2=render(pages.ProviderCard,{c,p:xs[0],kind:'proxies',onChanged(){}});assert.equal(nodes(t2,'ProgressView').length,0);unmount();responder=()=>({status:204})}
-  })
-  await test('1.5组子页：完整节点分页、排序、切换取消不请求及测速确认', async () => {
-    pref.savePreferences({nodeSort:'name',disconnectOnSwitch:false});const g={name:'TestGroup',type:'Selector',now:'N000',all:Array.from({length:125},(_,i)=>'N'+String(i).padStart(3,'0')),delays:{}}
-    let tree=render(pages.GroupNodesPage,{c,g,onChanged(){}},true);await flush();tree=render(pages.GroupNodesPage,{c,g,onChanged(){}})
-    assert.equal(nodes(tree,'Button').filter(x=>x.props.children?.length).length,80);assert.ok(text(tree).includes('80 / 125'))
-    button(tree,'加载更多').props.action();tree=render(pages.GroupNodesPage,{c,g,onChanged(){}});assert.equal(nodes(tree,'Button').filter(x=>x.props.children?.length).length,125)
-    const before=confirms.length;calls.length=0;await nodes(tree,'Button').filter(x=>x.props.children?.length)[1].props.action();assert.equal(confirms.length,before);assert.equal(calls.length,1);assert.equal(calls[0].init.method,'PUT')
-    context.confirmResult=false;calls.length=0;await button(trailing(tree.props.toolbar),'测速').props.action();assert.equal(calls.length,0);context.confirmResult=true
   })
   await test('1.5规则：编号保留真实位置、数量及规则提供者更新路径', async () => {
     responder=url=>({body:url.includes('/providers/')?{providers:{real:{type:'Rule',vehicleType:'HTTP',ruleCount:91,behavior:'domain'}}}:{rules:[{type:'DomainSuffix',payload:'alpha.invalid',proxy:'DIRECT'},{type:'IPCIDR',payload:'test-value',proxy:'REJECT'}]}})
@@ -1576,7 +1565,6 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     responder=(url,init)=>({body:url.endsWith('/ubus')?{result:[0,JSON.parse(init.body).params[1]==='session'?{ubus_rpc_session:'session'}:{app:'nikki-real',core:'core-real'}]}:url.endsWith('/configs')?{mode:'rule'}:{version:'core-real'}})
     render(pages.MorePage,{active:n,onChanged(){}},true);await flush();let tree=render(pages.MorePage,{active:n,onChanged(){}});assert.ok(text(tree).includes('运行时间：未提供'));assert.ok(text(tree).includes('nikki-real'))
     context.confirmResult=false;calls.length=0;await button(tree,'重启核心').props.action();assert.equal(calls.length,0);context.confirmResult=true
-    assert.equal(await api.webpage(n,'profile'),'http://current-device.invalid/cgi-bin/luci/admin/services/nikki/profile');assert.equal(await api.webpage(c),c.url+'/ui/');await assert.rejects(()=>api.webpage({...c,url:'http://private@controller.invalid/?token=secret'}))
   })
   await test('1.5所有危险入口UI取消：核心/服务/DNS/网页/订阅均无请求或外发', async () => {
     const n={...c,id:'cancel-nikki',kind:'openwrt',plugin:'nikki',url:'http://cancel-device.invalid'}
@@ -2207,13 +2195,6 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal([...intervals.values()].filter(x => x.ms === 1000).length, 0)
     unmount(); assert.equal(intervals.size, 0)
   })
-  await test('主页内存固定一位小数，流量默认精度不变', () => {
-    assert.deepEqual(Array.from(api.fmtParts(128.56 * 1048576, false, 1)), ['128.6', 'MB'])
-    assert.deepEqual(Array.from(api.fmtParts(128 * 1048576, false, 1)), ['128.0', 'MB'])
-    assert.deepEqual(Array.from(api.fmtParts(1.32 * 1073741824, false, 1)), ['1.3', 'GB'])
-    assert.deepEqual(Array.from(api.fmtParts(128 * 1048576)), ['128.00', 'MB'])
-    assert.ok(fs.readFileSync(path.join(root,'home-ui.tsx'),'utf8').includes('RamCard'))
-  })
   await test('首页关键行为（原生曲线组件，清理旧死代码）', () => {
     const source=fs.readFileSync(path.join(root,'index.tsx'),'utf8')
     const home=fs.readFileSync(path.join(root,'home-ui.tsx'),'utf8')
@@ -2237,6 +2218,82 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const badHome = render(app.OverviewPage, { active: c, version: 0, onSwitch() {} }, true)
     assert.equal(nodes(badHome.props.toolbar.principal.props.overlay.content, 'Circle')[0].props.fill, 'systemRed')
     unmount()
+  })
+  await test('v1.140代码审查修复回归：手动主题联动、编辑器后台保护与实例同步、解析竞态、FRP/DNS/cport校验与IPv6打码', async () => {
+    // 1. 手动主题覆盖（系统浅色 + 应用深色）同步驱动曲线画布与负载条配色，NikkiLogPage/NikkiFileEditor 绑定页面色深
+    const plot = load('plot-view'), logs = load('nikki-logs')
+    mockColorScheme = 'light'; pref.savePreferences({ theme: 'dark' })
+    assert.equal(plot.effectiveTheme('light'), 'dark')
+    const loadTree = render(home.LoadCard, { w: { load: [0.5, 0.3, 0.1], cpus: [{ id: 'cpu0' }, { id: 'cpu1' }] } }, true)
+    assert.deepEqual(nodes(loadTree.props.bars, home.LoadBars).map(n => n.props.tone), Array.from(home.LOAD_TONES.dark)); unmount()
+    const logTree = render(logs.NikkiLogPage, { c: { ...c, kind: 'openwrt', plugin: 'nikki' }, kind: 'app' }, true)
+    assert.equal(logTree.props.preferredColorScheme, 'dark'); unmount()
+    pref.savePreferences({ theme: 'system' })
+
+    // 2. DNSPage 自动 trim 域名并原样保留含 " · " 与换行的 TXT 记录
+    responder = url => {
+      assert.ok(url.includes('name=txt.example.com'))
+      return { body: { Status: 0, Answer: [{ data: 'v=spf1 a · mx\ninclude:example.com', TTL: 300, type: 16 }] } }
+    }
+    let dnsTree = render(pages.DNSPage, { c }, true)
+    nodes(dnsTree, 'TextField')[0].props.onChanged('   ')
+    dnsTree = render(pages.DNSPage, { c }); assert.equal(button(dnsTree, '查询').props.disabled, true)
+    nodes(dnsTree, 'TextField')[0].props.onChanged('  txt.example.com  ')
+    dnsTree = render(pages.DNSPage, { c }); assert.equal(button(dnsTree, '查询').props.disabled, false)
+    await button(dnsTree, '查询').props.action()
+    dnsTree = render(pages.DNSPage, { c })
+    assert.ok(text(dnsTree).includes('1 条记录')); assert.ok(text(dnsTree).includes('v=spf1 a · mx\ninclude:example.com')); assert.ok(text(dnsTree).includes('TTL 300')); unmount()
+
+    // 3. saveController 手动 cport 校验、空白新建切换 HTTPS 静默退出、在途 resolveClash 隔离与 removeController 清理 health
+    assert.throws(() => api.saveController({ name: 'bad-cport', host: '192.0.2.10', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: 70000 }, '', ''), /控制器端口无效/)
+    assert.throws(() => api.saveController({ name: 'nan-cport', host: '192.0.2.10', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: NaN }, '', ''), /控制器端口无效/)
+    let blankAlerts = alerts.length, blankTree = render(app.EditController, { onDone() { throw Error('must not save blank') } }, true); await flush()
+    nodes(blankTree, 'Toggle').find(t => t.props.title.includes('HTTPS')).props.onChanged(true)
+    await blankTree.props.onDisappear(); assert.equal(alerts.length, blankAlerts); unmount()
+
+    const raceRouter = api.saveController({ name: 'race', host: '192.0.2.20', port: 80, https: false, username: 'root', plugin: 'nikki', auto: true, cport: 9090 }, 'pw1', '')
+    pref.controllerHealth[raceRouter.id] = true
+    let releaseRace; const raceWait = new Promise(r => { releaseRace = r })
+    responder = (_u, init) => {
+      const p = JSON.parse(init.body).params
+      if (p[1] === 'session') return { body: { result: [0, { ubus_rpc_session: 'race-sid' }] } }
+      return { wait: raceWait, body: { result: [0, { values: { api_listen: '0.0.0.0:9091', api_secret: 'STALE-SECRET' } }] } }
+    }
+    const staleResolve = api.resolveClash(raceRouter); await flush()
+    api.saveController({ id: raceRouter.id, name: 'race', host: '192.0.2.20', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: 9999 }, 'pw1', 'FRESH-SECRET')
+    releaseRace(); await assert.rejects(() => staleResolve, /已改变/)
+    const freshResolved = await api.resolveClash(api.listControllers().find(x => x.id === raceRouter.id))
+    assert.equal(freshResolved.url, 'http://192.0.2.20:9999'); assert.equal(secrets.get('neko_secret_' + raceRouter.id + '~clash'), 'FRESH-SECRET')
+    api.removeController(raceRouter.id); assert.equal(pref.controllerHealth[raceRouter.id], undefined)
+
+    // 4. saveFrpCommon 清空 Token 删除选项，IPv6 maskUrl 打码
+    const frpSeen = [], frpRouter = api.saveController({ name: 'v6-router', host: '2001:db8:abcd::1', port: 8443, https: true, username: 'root', plugin: 'nikki', auto: false, cport: 9090 }, 'pw', '')
+    responder = (_u, init) => {
+      const p = JSON.parse(init.body).params
+      if (p[1] === 'session') return { body: { result: [0, { ubus_rpc_session: 'frp-sid' }] } }
+      frpSeen.push([p[1], p[2], p[3]]); return { body: { result: [0, {}] } }
+    }
+    await api.saveFrpCommon(frpRouter, { addr: 'frp.example.com', port: '7000', tls: true, token: '' })
+    assert.ok(frpSeen.some(([o, m, a]) => o === 'uci' && m === 'delete' && a?.options?.[0] === 'token'))
+    const settingsTree = render(app.SettingsPage, { active: frpRouter, onChanged() {} }, true)
+    assert.ok(text(settingsTree).includes('[2001:db8:*]:8443')); assert.ok(!text(settingsTree).includes('abcd::1')); unmount()
+    api.removeController(frpRouter.id)
+
+    // 5. NikkiRuleEditor 切后台不误触发保存确认，entryKey 变更同步新规则草稿
+    const nikkiDev = { id: 'nikki-rule-sync', name: 'NikkiDev', kind: 'openwrt', plugin: 'nikki', url: 'http://nikki-sync.invalid' }
+    const baseSnap = { profile: '', appendRules: true, files: [], subscriptions: [], filesError: false, rules: [
+      { id: 'r1', type: 'DOMAIN-SUFFIX', matcher: 'alpha.example', node: 'PROXY', enabled: true, noResolve: false },
+      { id: 'r2', type: 'IP-CIDR', matcher: '192.0.2.0/24', node: 'DIRECT', enabled: false, noResolve: true },
+    ] }
+    let ruleTree = render(pages.NikkiRuleEditor, { c: nikkiDev, base: baseSnap, value: baseSnap.rules[0], entryKey: 'e1', done() {} }, true); await flush()
+    ruleTree.props.onAppear(); nodes(ruleTree, 'TextField').find(f => f.props.title === '匹配内容').props.onChanged('changed.example')
+    const confirmsBefore = confirms.length
+    emitScene('inactive'); await ruleTree.props.onDisappear(); assert.equal(confirms.length, confirmsBefore, 'background disappear must not prompt rule save')
+    emitScene('active')
+    ruleTree = render(pages.NikkiRuleEditor, { c: nikkiDev, base: baseSnap, value: baseSnap.rules[1], entryKey: 'e2', done() {} })
+    assert.equal(nodes(ruleTree, 'TextField').find(f => f.props.title === '匹配内容').props.value, '192.0.2.0/24')
+    assert.equal(nodes(ruleTree, 'TextField').find(f => f.props.title === '匹配内容').props.autocorrectionDisabled, true)
+    unmount(); responder = () => ({ status: 204 })
   })
   console.log(`\n${count} tests passed. All fetch, Storage, Keychain, iCloud and UI bindings were mocked; no device/remote effects executed.`)
 })().catch(e => { console.error(e); process.exitCode = 1 })

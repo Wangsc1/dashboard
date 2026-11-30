@@ -1,13 +1,11 @@
 import { NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
 import { AppEvents, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
-import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, loadProviders, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, lastControllerMode, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, overviewSource } from "./api"
+import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, loadProviders, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, overviewSource } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, Range, TestURLField } from "./settings-ui"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, tintSurface } from "./home-ui"
 import { NODE_SORT_OPTIONS, savePreferences, getPreferences, cachedIcon, readCachedIcon } from "./preferences"
 import { selectable, sortedNodes, historyFor, SceneVisibility, ConnectionRefreshDiagnostic, filterConnections, clientLabels, saveClientLabel, sourceKey, confirmed } from "./dashboard-model"
-
-const FG = { light: "#41434B", dark: "#CFD0D7" }
 
 function formatAgo(timestampMs: number, now = Date.now()) {
   const m = Math.max(0, Math.floor((now - timestampMs) / 60000))
@@ -37,19 +35,6 @@ export function GroupIcon({g}:{g:Group}) {
   useEffect(()=>{ let alive=true;if(url&&!readCachedIcon(url)) cachedIcon(url).then(()=>{if(alive)setIconRevision(n=>n+1)}).catch(()=>{});return()=>{alive=false} },[url])
   if (!p.customIcons) return null
   return image ? <Image image={image} resizable scaleToFit frame={{width:28,height:28}}/> : <Image systemName={symbol || "point.3.connected.trianglepath.dotted"} font={14} fontWeight="semibold" foregroundStyle="systemBlue" frame={{width:28,height:28}} background={<RoundedRectangle cornerRadius={8} fill={tintSurface("systemBlue")}/>}/>
-}
-export function GroupNodesPage({c,g,onChanged}:{c:Controller;g:Group;onChanged:()=>void}) {
-  const prefs=usePreferences(["nodeSort","proxyStyle","delayGreen","delayRed"]), [current,setCurrent]=useState(g.now),[delays,setDelays]=useState(g.delays),[q,setQ]=useState(""),[limit,setLimit]=useState(80),[busy,setBusy]=useState(false),[guard]=useState({alive:true})
-  useEffect(()=>()=>{guard.alive=false},[])
-  const sorted=useMemo(()=>sortedNodes(g,delays),[g.all,delays,prefs.nodeSort])
-  const nodes=useMemo(()=>{const needle=q.toLowerCase();return sorted.filter(x=>x.toLowerCase().includes(needle))},[sorted,q])
-  async function pick(n:string) { if(n===current||busy)return;setBusy(true);await attempt(async()=>{ await selectProxy(c,g.name,n);if(guard.alive){setCurrent(n);onChanged()} });if(guard.alive)setBusy(false) }
-  async function test(){if(busy)return;setBusy(true);await attempt(async()=>{await confirmed(`${c.name} · ${g.name}`,"将通过组中节点访问偏好中设置的测速URL，产生外部网络请求。",async()=>{const ds=await testGroup(c,g,(k,v)=>{if(guard.alive)setDelays(d=>({...d,[k]:v}))});if(guard.alive)setDelays(d=>({...d,...ds}))})});if(guard.alive)setBusy(false)}
-  return Shell({title:g.name,toolbar:{topBarTrailing:<Button title={busy?"处理中…":"测速"} disabled={busy} systemImage="bolt.fill" action={test}/ >},children:<>
-    <Card><Hint>{`${g.type} · 完整节点列表 ${g.all.length} · 当前 ${current}`}</Hint><TextField title="搜索节点" value={q} onChanged={(v:string)=>{setQ(v);setLimit(80)}}/></Card>
-    {nodes.slice(0,limit).map(n=><Button key={n} disabled={busy || !selectable(g)} action={()=>pick(n)}><Card><HStack><Text font={prefs.proxyStyle==="compact"?12:14} foregroundStyle={n===current?"systemBlue":FG}>{n}</Text><Spacer/>{delays[n]!==undefined?<Text font={12} foregroundStyle={delayColor(delays[n]) as any}>{delays[n]>0?`${delays[n]} ms`:"超时"}</Text>:<Hint>未测速</Hint>}</HStack></Card></Button>)}
-    {!selectable(g)?<Hint>此组类型不实现Mihomo SelectAble，不支持手动指定节点。</Hint>:null}<Pages limit={limit} total={nodes.length} more={()=>setLimit(limit+80)}/>
-  </>})
 }
 async function updateAllProviders(c:Controller,kind:"proxies"|"rules",ps:Provider[],done:()=>void){
   const list=ps.filter(x=>["http","file"].includes(x.vehicleType.toLowerCase()))
@@ -614,13 +599,13 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
 }
 export function DNSPage({c}:{c:Controller}) {
   const pageScheme = usePageColorScheme()
-  const [name,setName]=useState(""),[type,setType]=useState("A"),[result,setResult]=useState(""),[busy,setBusy]=useState(false),[guard]=useState({alive:true});useEffect(()=>()=>{guard.alive=false},[])
-  const lines=result?result.split("\n").filter(Boolean):[],head=lines[0]??"",answers=lines.slice(1)
+  const [name,setName]=useState(""),[type,setType]=useState("A"),[result,setResult]=useState<{status:number;answers:{data:string;ttl:number}[]}|null>(null),[busy,setBusy]=useState(false),[guard]=useState({alive:true});useEffect(()=>()=>{guard.alive=false},[])
+  const trimmed=name.trim()
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="域名查询" navigationBarTitleDisplayMode="inline">
     <Section listRowBackground={panelRowBackground()} header={<Text>查询参数</Text>}>
       <HStack spacing={10}><IconBadge icon="globe" color="systemTeal" size={26}/><TextField title="域名" value={name} onChanged={setName} prompt="输入要查询的域名" autocorrectionDisabled textInputAutocapitalization="never"/></HStack>
       <HStack spacing={10}><IconBadge icon="tag" color="systemBlue" size={26}/><Picker title="类型" pickerStyle="menu" value={type} onChanged={setType}>{["A","AAAA","CNAME","TXT","MX","HTTPS"].map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker></HStack>
-      <Button accessibilityLabel="查询" buttonStyle="plain" disabled={busy||!name} action={async()=>{setBusy(true);await attempt(async()=>{await confirmed(c.name,`通过当前内核DNS查询 ${name} (${type})，可能向其配置的DNS服务器发送域名。`,async()=>{const r=await queryDNS(c,name,type);if(guard.alive)setResult(`状态 ${r.status}\n`+r.answers.map((x:any)=>`${x.data} · TTL ${x.ttl}`).join("\n"))})});if(guard.alive)setBusy(false)}}>
+      <Button accessibilityLabel="查询" buttonStyle="plain" disabled={busy||!trimmed} action={async()=>{setBusy(true);await attempt(async()=>{await confirmed(c.name,`通过当前内核DNS查询 ${trimmed} (${type})，可能向其配置的DNS服务器发送域名。`,async()=>{const r=await queryDNS(c,trimmed,type);if(guard.alive)setResult(r)})});if(guard.alive)setBusy(false)}}>
         <HStack spacing={6} padding={{vertical:10}} frame={{maxWidth:"infinity",alignment:"center"}} background={<RoundedRectangle cornerRadius={12} fill={tintSurface("systemTeal",0.13,0.24)} stroke={CARD_STROKE}/>}>
           <Image systemName="magnifyingglass" font={14} fontWeight="semibold" foregroundStyle="systemTeal"/>
           <Text font={15} fontWeight="semibold" foregroundStyle="systemTeal">{busy?"查询中…":"查询"}</Text>
@@ -630,18 +615,15 @@ export function DNSPage({c}:{c:Controller}) {
     <Section listRowBackground={panelRowBackground()} header={<Text>解析结果</Text>}>
       {!result?<Text font={13.5} foregroundStyle="secondaryLabel">尚未查询</Text>:<VStack alignment="leading" spacing={10} padding={{vertical:4}}>
         <HStack spacing={8}>
-          <StatusPill text={head} color={head==="状态 0"?"systemGreen":"systemOrange"}/>
-          <MiniPill text={`${answers.length} 条记录`} color="systemBlue"/>
+          <StatusPill text={`状态 ${result.status}`} color={result.status===0?"systemGreen":"systemOrange"}/>
+          <MiniPill text={`${result.answers.length} 条记录`} color="systemBlue"/>
           <Spacer/>
         </HStack>
-        {answers.length?answers.map((line,i)=>{
-          const parts=line.split(" · ")
-          return <HStack key={`${i}-${line}`} spacing={8} padding={{horizontal:11,vertical:9}} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
-            <Text font={13.5} fontWeight="medium" foregroundStyle="label">{parts[0]}</Text>
-            <Spacer/>
-            {parts[1]?<MiniPill text={parts[1]} color="systemTeal"/>:null}
-          </HStack>
-        }):<Text font={12.5} foregroundStyle="secondaryLabel">无解析记录返回</Text>}
+        {result.answers.length?result.answers.map((ans,i)=><HStack key={`${i}-${ans.data}-${ans.ttl}`} spacing={8} padding={{horizontal:11,vertical:9}} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
+          <Text font={13.5} fontWeight="medium" foregroundStyle="label">{ans.data}</Text>
+          <Spacer/>
+          <MiniPill text={`TTL ${ans.ttl}`} color="systemTeal"/>
+        </HStack>):<Text font={12.5} foregroundStyle="secondaryLabel">无解析记录返回</Text>}
       </VStack>}
     </Section>
   </Form>
@@ -658,10 +640,14 @@ function MorePanel({children,contentInset=0,spacing=0}:any) {
 function MoreHeading({children}:any) { return <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{leading:6,top:10,bottom:0}} frame={{maxWidth:"infinity",alignment:"leading"}}>{children}</Text> }
 function MoreSeparator() { return <Divider padding={{leading:55}}/> }
 function MoreMetricTile({title,icon,color,value,subtitle,updateDot=false}:{title:string;icon:string;color:string;value:string;subtitle:string;updateDot?:boolean}) {
-  return <VStack alignment="leading" spacing={6} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
-    <HStack spacing={5}><Image systemName={icon} font={11.5} fontWeight="semibold" foregroundStyle={color as any}/><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>{title}</Text><Spacer/></HStack>
-    <Text font={15} fontWeight="semibold" foregroundStyle="label" fixedSize={{horizontal:true,vertical:false}} lineLimit={1} minimumScaleFactor={0.78} overlay={updateDot?{alignment:"topTrailing",content:<Circle fill="systemGreen" frame={{width:6,height:6}} offset={{x:6,y:-2}}/>}:undefined}>{value}</Text>
-    <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.72}>{subtitle}</Text>
+  return <VStack alignment="leading" spacing={6} modifiers={modifiers().padding({horizontal:13,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
+    <HStack spacing={6}>
+      <Image systemName={icon} font={12} fontWeight="semibold" foregroundStyle={color as any}/>
+      <Text font={12.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>{title}</Text>
+      <Spacer/>
+      <Text font={15} fontWeight="semibold" foregroundStyle="label" fixedSize={{horizontal:true,vertical:false}} lineLimit={1} overlay={updateDot?{alignment:"topTrailing",content:<Circle fill="systemGreen" frame={{width:6,height:6}} offset={{x:6,y:-2}}/>}:undefined}>{value}</Text>
+    </HStack>
+    <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{subtitle}</Text>
   </VStack>
 }
 function MoreBentoCard({title,subtitle,icon,color}:{title:string;subtitle:string;icon:string;color:string}) {
@@ -703,7 +689,7 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
   const {scene,revision}=usePageScene()
   const moreKey=active?`${sourceKey(active)}|${overviewSource(active)}`:""
   const cachedVersions=active?moreSnapshots.get(moreKey)??moreSnapshots.get(sourceKey(active)):undefined
-  const [core,setCore]=useState(cachedVersions?.core??"未提供"),[app,setApp]=useState(cachedVersions?.app??"未提供"),[mode,setMode]=useState("未提供"),[err,setErr]=useState(""),[visible,setVisible]=useState(selected),[busy,setBusy]=useState(false),[running,setRunning]=useState<boolean|null>(cachedVersions?.running??null),[guard]=useState({alive:true,source:"",busy:false,view:"",epoch:0,versionEpoch:0,active:false}),[runtime,setRuntime]=useState<NikkiRuntime|null>(cachedVersions?.runtime??null),[,setClock]=useState(0),[notice,setNotice]=useState(""),[noticeKind,setNoticeKind]=useState("success")
+  const [core,setCore]=useState(cachedVersions?.core??"未提供"),[app,setApp]=useState(cachedVersions?.app??"未提供"),[err,setErr]=useState(""),[visible,setVisible]=useState(selected),[busy,setBusy]=useState(false),[running,setRunning]=useState<boolean|null>(cachedVersions?.running??null),[guard]=useState({alive:true,source:"",busy:false,view:"",epoch:0,versionEpoch:0,active:false}),[runtime,setRuntime]=useState<NikkiRuntime|null>(cachedVersions?.runtime??null),[,setClock]=useState(0),[notice,setNotice]=useState(""),[noticeKind,setNoticeKind]=useState("success")
   const [coreUpdate,setCoreUpdate]=useState<{source:string;version:string;available:boolean}|null>(null)
   guard.source=moreKey
   const view=JSON.stringify([guard.source,selected,visible])
@@ -720,9 +706,9 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
     const key=moreKey,baseKey=sourceKey(active),cached=moreSnapshots.get(key)??moreSnapshots.get(baseKey)??{},versionEpoch=guard.versionEpoch
     if(moreSnapshots.size>30)moreSnapshots.clear()
     const remember=(patch:typeof cached)=>{if(current()){const next={...moreSnapshots.get(key),...patch};moreSnapshots.set(key,next);moreSnapshots.set(baseKey,next)}}
-    setCore(cached.core??"读取中…");setApp(cached.app??"读取中…");setMode(lastControllerMode(active)??"读取中…");setRunning(cached.running??null);setRuntime(cached.runtime??null);setErr("")
+    setCore(cached.core??"读取中…");setApp(cached.app??"读取中…");setRunning(cached.running??null);setRuntime(cached.runtime??null);setErr("")
     loadRuntimeVersions(active,x=>{if(current()&&versionEpoch===guard.versionEpoch){if(x.core!=="未提供"){setCore(x.core);remember({core:x.core})}if(x.app!=="未提供"){setApp(x.app);remember({app:x.app})}}}).then(x=>{if(current()&&versionEpoch===guard.versionEpoch){void checkCoreUpdate(x.core).then(available=>{if(current()&&guard.alive&&guard.source===key&&versionEpoch===guard.versionEpoch)setCoreUpdate(available===null?null:{source:key,version:x.core,available})});if(x.failed){if(!moreSnapshots.get(key)?.core)setCore("读取失败");if(!moreSnapshots.get(key)?.app)setApp("读取失败");setErr("部分版本信息读取失败；已保留同来源上次结果。")}}}).catch(()=>{if(current())setErr(safeError())})
-    loadConfig(active).then(x=>{if(current())setMode(x.mode??"未提供")}).catch(()=>{if(current()&&!lastControllerMode(active))setMode("读取失败")})
+    void loadConfig(active).catch(()=>{})
     if(active.kind==="openwrt"&&active.plugin==="nikki"){
       const update=(x:NikkiRuntime)=>{if(current()){setRuntime(x);setRunning(x.running??null);remember({runtime:x,running:x.running})}}
       const readRuntime=async()=>{if(!current()||inFlight)return;inFlight=true;try{update(await loadNikkiRuntime(active))}catch{if(current())setErr("运行时间读取失败，请检查连接与读取权限。")}finally{inFlight=false}}
@@ -734,6 +720,11 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
   useEffect(()=>{setNotice("")},[moreKey,visible])
   useEffect(()=>{if(!notice||noticeKind==="progress")return;const timer=setTimeout(()=>setNotice(""),4500);return()=>clearTimeout(timer)},[notice,noticeKind])
   const duration=(value:number|null|undefined)=>value==null?"未提供":fmtUptime(value+Math.max(0,Math.floor((Date.now()-(runtime?.measuredAt??Date.now()))/1000)),true)
+  const syncMoreSnapshot=(sKey:string,bKey:string,patch:{core?:string;app?:string;runtime?:NikkiRuntime|null;running?:boolean|null})=>{
+    const prev=moreSnapshots.get(sKey)??moreSnapshots.get(bKey)??{}
+    const next={...prev,...("runtime" in patch?{runtime:patch.runtime??undefined}:{}),...("running" in patch?{running:patch.running}:{}),...(patch.core?{core:patch.core}:{}),...(patch.app?{app:patch.app}:{})}
+    moreSnapshots.set(sKey,next);moreSnapshots.set(bKey,next)
+  }
   async function act(action:CoreAction,label:string,impact:string){
     if(!active||guard.busy)return
     const source=moreKey,baseKey=sourceKey(active),epoch=guard.epoch,current=()=>guard.alive&&guard.source===source&&(action!=="upgrade"||(guard.active&&guard.epoch===epoch))
@@ -780,7 +771,11 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
       if(action==="restart"){
         const checked=await verifyCoreRestart(active,before,current,acknowledged)
         if(!current())return
-        if(checked.runtime)setRuntime(checked.runtime)
+        if(checked.runtime){
+          setRuntime(checked.runtime)
+          if(checked.runtime.running!==undefined)setRunning(checked.runtime.running)
+          syncMoreSnapshot(source,baseKey,{runtime:checked.runtime,...(checked.runtime.running!==undefined?{running:checked.runtime.running}:{})})
+        }
         setNoticeKind(checked.verified?"success":"warning")
         setNotice(checked.verified?"核心重启成功":"尚未确认核心重启完成，请检查运行状态")
         return
@@ -792,7 +787,7 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
   }
   async function service(action:"start"|"stop"|"restart"|"reload",title:string){
     if(!active||guard.busy)return
-    const controller={...active},source=`${sourceKey(controller)}|${overviewSource(controller)}`,epoch=guard.epoch,sceneEpoch=scene.epoch
+    const controller={...active},baseKey=sourceKey(controller),source=`${baseKey}|${overviewSource(controller)}`,epoch=guard.epoch,sceneEpoch=scene.epoch
     const current=()=>guard.alive&&guard.source===source&&guard.active&&guard.epoch===epoch&&scene.active&&scene.epoch===sceneEpoch
     if(!current())return
     guard.busy=true;setBusy(true);setNotice("")
@@ -818,6 +813,7 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
       if(checked.running!==null)setRunning(checked.running)
       if(checked.runtime)setRuntime(checked.runtime)
       if(checked.running===false)setRuntime(null)
+      if(checked.running!==null||checked.runtime)syncMoreSnapshot(source,baseKey,{...(checked.running!==null?{running:checked.running}:{}),...(checked.running===false?{runtime:null}:checked.runtime?{runtime:checked.runtime}:{})})
       setNoticeKind(checked.verified?"success":"warning")
       setNotice(checked.verified?`${title}服务完成` : action==="reload"?"重载服务请求已发送，尚未确认应用完成":`尚未确认${title}服务完成，请检查运行状态`)
       if(requestError&&!checked.verified)await Dialog.alert({title:"操作未完成",message:nikkiServiceErrorText(requestError)})
@@ -848,10 +844,10 @@ export function MorePage({active,version=0,onChanged,onClose,selected=true}:{act
           <Text font={11} fontWeight="medium" foregroundStyle={statusColor}>{statusText}</Text>
         </HStack>
       </HStack>
-      <HStack spacing={10} frame={{maxWidth:"infinity"}}>
+      <VStack spacing={8} frame={{maxWidth:"infinity"}}>
         <MoreMetricTile title="内核版本" icon="cpu" color="systemBlue" value={core} updateDot={hasCoreUpdate} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.coreSeconds)}`}/>
         <MoreMetricTile title="插件版本" icon="shippingbox" color="systemOrange" value={app} subtitle={nikki&&running===false?"Nikki 服务 · 未运行":`${nikki?"Nikki 服务":active.plugin??"独立控制器"}（运行时间：${running===false?"未运行":duration(runtime?.serviceSeconds)}）`}/>
-      </HStack>
+      </VStack>
     </MorePanel>
     <MoreHeading>快捷管理</MoreHeading>
     <VStack spacing={10} frame={{maxWidth:"infinity"}}>
@@ -898,18 +894,23 @@ const COMMIT_WARNING = "提交 UCI 后，OpenWrt 可能自动触发 Nikki 重载
 const errorText = (e:unknown) => e instanceof NikkiManagementError ? e.message : "请求未完成，请检查连接、认证与 Nikki/LuCI 权限。草稿仍保留；详情不会写入日志。"
 function Note({children,error=false}:{children?:any;error?:boolean}) { return <Text font={12} foregroundStyle={error?"systemRed":"secondaryLabel"}>{children}</Text> }
 function Panel({children}:{children?:any}) { return <VStack alignment="leading" spacing={14} padding={18} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{children}</VStack> }
-function Badge({children}:{children?:any}) { return <Text font={12} fontWeight="medium" padding={{horizontal:8,vertical:4}} background={<RoundedRectangle cornerRadius={7} fill="tertiarySystemGroupedBackground"/>}>{children}</Text> }
 function Status({work}:{work:ReturnType<typeof useWork>}) { return <>{work.error?<Note error>{work.error}</Note>:null}{work.notice?<Note>{work.notice}</Note>:null}</> }
 // Busy is also synchronous, so double taps cannot race before the next native render.
 function useWork(c:Controller) {
-  const [owner]=useState(()=>({...c})),[guard]=useState({alive:true,visible:true,busy:false,leaving:false,task:null as Promise<void>|null,source:source(c)}),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("")
+  const [owner]=useState(()=>({...c})),[guard]=useState(()=>({alive:true,visible:true,busy:false,leaving:false,task:null as Promise<void>|null,source:source(c),sceneVis:new SceneVisibility()})),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("")
   guard.source=source(c)
   const current=()=>((guard.alive&&guard.visible)||guard.leaving)&&guard.source===source(owner)
-  useEffect(()=>{guard.alive=true;return()=>{guard.alive=false;guard.visible=false}},[])
+  useEffect(()=>{
+    guard.alive=true
+    const changed=(phase:"active"|"inactive"|"background")=>{guard.sceneVis.scene(phase==="active",Date.now())}
+    AppEvents.scenePhase.addListener(changed)
+    return()=>{guard.alive=false;guard.visible=false;AppEvents.scenePhase.removeListener(changed)}
+  },[])
   async function run(fn:()=>Promise<void>) {if(guard.busy||!current())return;guard.busy=true;setBusy(true);setError("");setNotice("");try{await fn()}catch(e){if(current()){setError(errorText(e));if(guard.leaving)await Dialog.alert({title:"保存未完成",message:errorText(e)})}}finally{guard.busy=false;if(current())setBusy(false)}}
   // Leaving is an intentional operation, not a background refresh. Keep its source
   // guard valid through native disappearance/unmount, and never start it twice.
   function leave(save:()=>Promise<void>) {
+    if(!guard.sceneVis.disappear(Date.now()))return Promise.resolve()
     if(guard.task)return guard.task
     if(guard.source!==source(owner))return Promise.resolve()
     guard.leaving=true
@@ -921,7 +922,7 @@ function useWork(c:Controller) {
   async function confirm(effect:string,fn:()=>Promise<void>) {if(await Dialog.confirm({title:"确认操作",message:`目标：${owner.name}\n${effect}`,confirmLabel:"继续",cancelLabel:"取消"})&&current())await fn()}
   async function simpleConfirm(title:string,message:string,confirmLabel:string,fn:()=>Promise<void>) {if(await Dialog.confirm({title,message,confirmLabel,cancelLabel:"取消"})&&current())await fn()}
   const commitConfirm=(effect:string,fn:()=>Promise<void>)=>confirm(effect+"\n"+COMMIT_WARNING,fn)
-  return {owner,guard,busy,error,notice,setNotice,resetStatus:()=>{if(!guard.leaving)guard.task=null;setError("");setNotice("")},current,run,leave,afterLeave,confirm,simpleConfirm,commitConfirm,changed:source(c)!==source(owner),onAppear:()=>{if(!guard.leaving)guard.task=null;guard.visible=true;setBusy(guard.busy)},onDisappear:()=>{guard.visible=false}}
+  return {owner,guard,busy,error,notice,setNotice,resetStatus:()=>{if(!guard.leaving)guard.task=null;setError("");setNotice("")},current,run,leave,afterLeave,confirm,simpleConfirm,commitConfirm,changed:source(c)!==source(owner),onAppear:()=>{guard.sceneVis.appear();if(!guard.leaving)guard.task=null;guard.visible=true;setBusy(guard.busy)},onDisappear:()=>{guard.visible=false}}
 }
 type EditValue = {kind:"subscription"; value:NikkiSubscription|null}|{kind:"rule";value:NikkiRule|null}|{kind:"sort"}|{kind:"file";value:NikkiFile}
 type EditTarget = EditValue & {entry:number; base:NikkiManagement}
@@ -948,7 +949,7 @@ export function NikkiManagementPage({c,kind}:{c:Controller;kind:"profile"|"subsc
   // can be prebuilt/reused; identity must represent an opening, not only a component type.
   function openEdit(value:EditValue) {if(!data||!fresh||work.busy)return;const snapshot="value" in value&&value.value?{...value,value:{...value.value}}:value;setEdit({...snapshot,entry:++navigation.entry,base:data} as EditTarget)}
   const entryKey=edit?source(c)+":"+edit.entry:"closed"
-  const content=edit ? edit.kind==="subscription"?<NikkiSubscriptionEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} value={edit.value} done={saved=>done(saved,edit.entry)}/>:edit.kind==="rule"?<NikkiRuleEditor key={entryKey} c={c} base={edit.base} value={edit.value} done={saved=>done(saved,edit.entry)}/>:edit.kind==="sort"?<NikkiRuleSort key={entryKey} c={c} base={edit.base} done={saved=>done(saved,edit.entry)}/>:<NikkiFileEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} file={edit.value} done={saved=>{if(saved)refreshAfterWrite()}}/> : <Text/>
+  const content=edit ? edit.kind==="subscription"?<NikkiSubscriptionEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} value={edit.value} done={saved=>done(saved,edit.entry)}/>:edit.kind==="rule"?<NikkiRuleEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} value={edit.value} done={saved=>done(saved,edit.entry)}/>:edit.kind==="sort"?<NikkiRuleSort key={entryKey} entryKey={entryKey} c={c} base={edit.base} done={saved=>done(saved,edit.entry)}/>:<NikkiFileEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} file={edit.value} done={saved=>{if(saved)refreshAfterWrite()}}/> : <Text/>
   async function removeSubscription(s:NikkiSubscription) {if(!fresh)return;await work.run(()=>work.simpleConfirm("删除订阅",`确认要删除订阅「${s.name}」吗？`,"确认删除",async()=>{await deleteNikkiSubscription(work.owner,data!,s.id);if(work.current())refreshAfterWrite()}))}
   async function update(s:NikkiSubscription) {if(!fresh)return;await work.run(async()=>{setUpdatingSubscription(s.id);try{await updateNikkiSubscription(work.owner,s.id,data!);if(work.current())refreshAfterWrite()}finally{setUpdatingSubscription(null)}})}
   async function enable(f:NikkiFile) {if(!fresh||data?.profile===f.key)return;await work.run(()=>work.commitConfirm(`启用「${f.name}」？将提交为 Nikki 选用配置，由系统触发重载；配置选择成功不代表内核已成功加载。`,async()=>{
@@ -1090,29 +1091,38 @@ export function NikkiSubscriptionEditor({c,base,value,done,entryKey="direct"}:{c
   async function save(){const token=session.identity,initial=session.value,snapshot=session.base,draft={...session.draft};if(draft.name===(initial?.name??"")&&draft.url===(initial?.url??"")&&draft.ua===(initial?.userAgent??"clash")&&draft.prefer===(initial?.prefer??"remote"))return;await work.run(async()=>{if(session.identity!==token||!work.current())return;await saveNikkiSubscription(work.owner,snapshot,initial?.id??null,{name:draft.name,url:draft.url,userAgent:draft.ua,prefer:draft.prefer});if(work.current()&&session.identity===token)session.done(true)})}
   const pageScheme = usePageColorScheme()
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="订阅设置" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={()=>work.leave(save)}>
-    <Section listRowBackground={panelRowBackground()} header={<Text>基本信息</Text>}><TextField title="名称" value={name} onChanged={setName}/><TextField title="URL" value={url} onChanged={setUrl}/></Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>基本信息</Text>}><TextField title="名称" value={name} onChanged={setName}/><TextField title="URL" value={url} onChanged={setUrl} autocorrectionDisabled textInputAutocapitalization="never"/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>User Agent</Text>}><Picker title="User Agent" pickerStyle="segmented" value={ua} onChanged={setUA}><Text tag="clash">Clash</Text><Text tag="clash.meta">Clash Meta</Text><Text tag="mihomo">Mihomo</Text></Picker>{!["clash","clash.meta","mihomo"].includes(ua)?<Note error>当前是自定义值，请明确选择后再保存</Note>:null}</Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>配置优先级</Text>}><Picker title="配置优先级" pickerStyle="segmented" value={prefer} onChanged={setPrefer}><Text tag="remote">远程优先</Text><Text tag="local">本地优先</Text></Picker></Section>
     {work.error||work.notice||work.changed?<Section listRowBackground={panelRowBackground()}><Status work={work}/>{work.changed?<Note error>来源已改变，请返回后重新进入</Note>:null}</Section>:null}
   </Form>
 }
-export function NikkiRuleEditor({c,base,value,done}:{c:Controller;base:NikkiManagement;value:NikkiRule|null;done:(saved?:boolean)=>void}) {
+export function NikkiRuleEditor({c,base,value,done,entryKey="direct"}:{c:Controller;base:NikkiManagement;value:NikkiRule|null;done:(saved?:boolean)=>void;entryKey?:string}) {
   const pageScheme = usePageColorScheme()
-  const work=useWork(c),[type,setType]=useState(value?.type??"DOMAIN-SUFFIX"),[matcher,setMatcher]=useState(value?.matcher??""),[node,setNode]=useState(value?.node??"GLOBAL"),[enabled,setEnabled]=useState(value?.enabled??true),[noResolve,setNoResolve]=useState(value?.noResolve??false)
-  const [draft]=useState({type,matcher,node,enabled,noResolve})
-  function change<K extends keyof typeof draft>(key:K,set:(v:typeof draft[K])=>void){return (v:typeof draft[K])=>{draft[key]=v;set(v)}}
-  async function save(){const next={...draft};if(next.type===(value?.type??"DOMAIN-SUFFIX")&&next.matcher===(value?.matcher??"")&&next.node===(value?.node??"GLOBAL")&&next.enabled===(value?.enabled??true)&&next.noResolve===(value?.noResolve??false))return;await work.run(()=>work.commitConfirm("保存此附加规则？",async()=>{await saveNikkiRule(work.owner,base,value?.id??null,next);if(work.current())done(true)}))}
+  const work=useWork(c),[,paint]=useState(0),[session]=useState({identity:"",draft:{type:"DOMAIN-SUFFIX",matcher:"",node:"GLOBAL",enabled:true,noResolve:false},base,value,done})
+  const identity=source(c)+":"+entryKey+":"+(value?.id??"new")
+  if(session.identity!==identity){session.identity=identity;session.draft={type:value?.type??"DOMAIN-SUFFIX",matcher:value?.matcher??"",node:value?.node??"GLOBAL",enabled:value?.enabled??true,noResolve:value?.noResolve??false}}
+  session.base=base;session.value=value;session.done=done
+  useEffect(()=>work.resetStatus(),[identity])
+  function change<K extends keyof typeof session.draft>(key:K){return (v:typeof session.draft[K])=>{session.draft={...session.draft,[key]:v};paint(n=>n+1)}}
+  const {type,matcher,node,enabled,noResolve}=session.draft
+  async function save(){const token=session.identity,initial=session.value,snapshot=session.base,next={...session.draft};if(next.type===(initial?.type??"DOMAIN-SUFFIX")&&next.matcher===(initial?.matcher??"")&&next.node===(initial?.node??"GLOBAL")&&next.enabled===(initial?.enabled??true)&&next.noResolve===(initial?.noResolve??false))return;await work.run(()=>work.commitConfirm("保存此附加规则？",async()=>{if(session.identity!==token||!work.current())return;await saveNikkiRule(work.owner,snapshot,initial?.id??null,next);if(work.current()&&session.identity===token)session.done(true)}))}
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={value?"编辑规则":"添加规则"} navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={()=>work.leave(save)}>
-    <Section listRowBackground={panelRowBackground()}><Toggle title="启用" value={enabled} onChanged={change("enabled",setEnabled)}/><Picker title="规则类型" pickerStyle="menu" value={type} onChanged={change("type",setType)}>{Array.from(new Set([...NIKKI_RULE_TYPES,type])).map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker><TextField title="类型（支持自定义）" value={type} onChanged={change("type",setType)}/>{type!=="MATCH"?<TextField title="匹配内容" value={matcher} onChanged={change("matcher",setMatcher)}/>:null}<TextField title="策略/节点" value={node} onChanged={change("node",setNode)}/>{/IP-CIDR6?|IP-ASN|GEOIP/.test(type)?<Toggle title="不解析域名（no-resolve）" value={noResolve} onChanged={change("noResolve",setNoResolve)}/>:null}</Section>
+    <Section listRowBackground={panelRowBackground()}><Toggle title="启用" value={enabled} onChanged={change("enabled")}/><Picker title="规则类型" pickerStyle="menu" value={type} onChanged={change("type")}>{Array.from(new Set([...NIKKI_RULE_TYPES,type])).map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker><TextField title="类型（支持自定义）" value={type} onChanged={change("type")} autocorrectionDisabled textInputAutocapitalization="never"/>{type!=="MATCH"?<TextField title="匹配内容" value={matcher} onChanged={change("matcher")} autocorrectionDisabled textInputAutocapitalization="never"/>:null}<TextField title="策略/节点" value={node} onChanged={change("node")} autocorrectionDisabled textInputAutocapitalization="never"/>{/IP-CIDR6?|IP-ASN|GEOIP/.test(type)?<Toggle title="不解析域名（no-resolve）" value={noResolve} onChanged={change("noResolve")}/>:null}</Section>
     <Section listRowBackground={panelRowBackground()}><Note>提交 Nikki 附加规则可能自动触发服务重载。MATCH 不需要匹配内容；复杂类型的最终合法性由 Mihomo 校验。</Note><Status work={work}/>{work.changed?<Note error>来源已改变，请返回后重新进入</Note>:null}</Section>
   </Form>
 }
-export function NikkiRuleSort({c,base,done}:{c:Controller;base:NikkiManagement;done:(saved?:boolean)=>void}) {
+export function NikkiRuleSort({c,base,done,entryKey="direct"}:{c:Controller;base:NikkiManagement;done:(saved?:boolean)=>void;entryKey?:string}) {
   const pageScheme = usePageColorScheme()
-  const work=useWork(c),[ids,setIDs]=useState(()=>base.rules.map(r=>r.id)),[draft]=useState(()=>({ids:base.rules.map(r=>r.id)}))
-  function move(i:number,d:number) {const next=[...draft.ids];[next[i],next[i+d]]=[next[i+d],next[i]];draft.ids=next;setIDs(next)}
-  async function save(){const next=[...draft.ids];if(!next.some((id,i)=>id!==base.rules[i].id))return;await work.run(()=>work.commitConfirm("提交此规则顺序？",async()=>{await reorderNikkiRules(work.owner,base,next);if(work.current())done(true)}))}
-  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={()=>work.leave(save)}><VStack spacing={12} padding={16}><Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id)!;return <Panel key={id}><HStack spacing={10}><Text font={12} fontWeight="bold" foregroundStyle="systemBlue" frame={{width:26,height:26}} background={<Circle fill={tintSurface("systemBlue",0.12,0.22)}/>}>{String(i+1)}</Text><Chip title={r.type} color={ruleColor(r.type)}/><Text font={14} fontWeight="medium" lineLimit={1}>{r.matcher||r.node}</Text><Spacer/></HStack><HStack spacing={10}><Button accessibilityLabel="上移" buttonStyle="plain" disabled={work.busy||i===0} action={()=>move(i,-1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.up" font={12} foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}>上移</Text></HStack></Button><Spacer/><Button accessibilityLabel="下移" buttonStyle="plain" disabled={work.busy||i===ids.length-1} action={()=>move(i,1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.down" font={12} foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}>下移</Text></HStack></Button></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
+  const work=useWork(c),[,paint]=useState(0),[session]=useState({identity:"",ids:[] as string[],base,done})
+  const identity=source(c)+":"+entryKey+":sort:"+base.rules.map(r=>r.id).join(",")
+  if(session.identity!==identity){session.identity=identity;session.ids=base.rules.map(r=>r.id)}
+  session.base=base;session.done=done
+  useEffect(()=>work.resetStatus(),[identity])
+  const ids=session.ids.filter(id=>base.rules.some(r=>r.id===id))
+  function move(i:number,d:number) {const next=[...ids];[next[i],next[i+d]]=[next[i+d],next[i]];session.ids=next;paint(n=>n+1)}
+  async function save(){const token=session.identity,snapshot=session.base,next=session.ids.filter(id=>snapshot.rules.some(r=>r.id===id));if(next.length!==snapshot.rules.length||!next.some((id,i)=>id!==snapshot.rules[i]?.id))return;await work.run(()=>work.commitConfirm("提交此规则顺序？",async()=>{if(session.identity!==token||!work.current())return;await reorderNikkiRules(work.owner,snapshot,next);if(work.current()&&session.identity===token)session.done(true)}))}
+  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={()=>work.leave(save)}><VStack spacing={12} padding={16}><Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id);if(!r)return null;return <Panel key={id}><HStack spacing={10}><Text font={12} fontWeight="bold" foregroundStyle="systemBlue" frame={{width:26,height:26}} background={<Circle fill={tintSurface("systemBlue",0.12,0.22)}/>}>{String(i+1)}</Text><Chip title={r.type} color={ruleColor(r.type)}/><Text font={14} fontWeight="medium" lineLimit={1}>{r.matcher||r.node}</Text><Spacer/></HStack><HStack spacing={10}><Button accessibilityLabel="上移" buttonStyle="plain" disabled={work.busy||i===0} action={()=>move(i,-1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.up" font={12} foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}>上移</Text></HStack></Button><Spacer/><Button accessibilityLabel="下移" buttonStyle="plain" disabled={work.busy||i===ids.length-1} action={()=>move(i,1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.down" font={12} foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}>下移</Text></HStack></Button></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
 }
 // File editing uses the existing native push stack; hiding the tab bar here
 // preserves the full editor area without a downward modal dismissal.
@@ -1299,9 +1309,10 @@ export function NikkiFileEditor({c,base,file,done,entryKey="direct",onExit}:{c:C
     await applyEdit(s,content,updated,updated,`已替换 ${ranges.length} 处（未保存）`)
   })}
   const session=host.session,editPending=!!session?.edit,enabled=!!session&&valid(session)&&!loadError
+  const pageScheme=usePageColorScheme()
   // Keep save available before the debounced dirty callback; unchanged saves are no-ops.
   const toolbar={topBarTrailing:<Button accessibilityLabel="保存" buttonStyle="plain" disabled={!enabled||work.busy||localBusy||editPending} action={save}><Image systemName="checkmark.circle"/></Button>}
-  return <VStack alignment="leading" spacing={0} tabBarVisibility="hidden" background="systemBackground" frame={{maxWidth:"infinity",maxHeight:"infinity"}} navigationTitle={file.filename} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{host.exitNotified=false;work.onAppear();if(appeared&&(!host.session||host.session.closed))setTick(n=>n+1);setAppeared(true)}} onDisappear={leave}>
+  return <VStack preferredColorScheme={pageScheme} alignment="leading" spacing={0} tabBarVisibility="hidden" background="systemBackground" frame={{maxWidth:"infinity",maxHeight:"infinity"}} navigationTitle={file.filename} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{host.exitNotified=false;work.onAppear();if(appeared&&(!host.session||host.session.closed))setTick(n=>n+1);setAppeared(true)}} onDisappear={leave}>
     {/* Keep all changing controls/status inside one intrinsic-height header.
         The remaining-space body is a permanent sibling, so opening Find cannot
         shift the native Editor host even when null children are filtered. */}

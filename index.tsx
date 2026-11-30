@@ -4,8 +4,8 @@ import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Form, HStack, Label, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
-  Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
+  AppEvents, Button, Device, Form, GlassEffectContainer, HStack, Label, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, withAnimation, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
   VERSION, Controller, Overview, Plugin, PLUGINS, listControllers, saveController, removeController, getActive, setActive, getSecret, getClashSecret,
@@ -588,20 +588,25 @@ function FrpPage({ active }: { active: Controller }) {
       </NavigationLink>
     </Section> : null}
     {info ? <Section listRowBackground={panelRowBackground()} header={<Text>穿透规则</Text>}>
-      {info.proxies.map(x => <NavigationLink key={x.id} destination={<FrpProxyPage active={active} initial={x} onDone={reload} />}
-          trailingSwipeActions={{ allowsFullSwipe: false, actions: [<Button title="删除" tint="systemRed" action={() => { void guarded(setBusy, async () => { await confirmed(`${active.name} · ${x.name}`, "删除该穿透规则并重启 frpc。", () => detailWrite(active,"frp",() => deleteFrpProxy(active, x.id))); reload() }) }} />] }}>
-        <HStack spacing={12} padding={{ vertical: 3 }}>
-          <IconBadge icon={x.type.toLowerCase() === "udp" ? "waveform.path" : "arrow.forward.circle"} color={x.type.toLowerCase() === "udp" ? "systemPurple" : "systemBlue"} size={30} />
+      {info.proxies.map(x => {
+        const proto = x.type.toLowerCase(), editable = proto === "tcp" || proto === "udp"
+        const swipe = { allowsFullSwipe: false, actions: [<Button title="删除" tint="systemRed" action={() => { void guarded(setBusy, async () => { await confirmed(`${active.name} · ${x.name}`, "删除该穿透规则并重启 frpc。", () => detailWrite(active,"frp",() => deleteFrpProxy(active, x.id))); reload() }) }} />] }
+        const row = <HStack spacing={12} padding={{ vertical: 3 }}>
+          <IconBadge icon={proto === "udp" ? "waveform.path" : editable ? "arrow.forward.circle" : "globe"} color={proto === "udp" ? "systemPurple" : editable ? "systemBlue" : "systemTeal"} size={30} />
           <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
             <HStack spacing={6}>
               <Text font={15} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{x.name}</Text>
               <Spacer />
-              <MiniPill text={x.type.toUpperCase()} color={x.type.toLowerCase() === "udp" ? "systemPurple" : "systemBlue"} />
+              {!editable ? <MiniPill text="仅只读" /> : null}
+              <MiniPill text={x.type.toUpperCase()} color={proto === "udp" ? "systemPurple" : editable ? "systemBlue" : "systemTeal"} />
             </HStack>
             <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{`${x.local} → ${x.remote}`}</Text>
           </VStack>
         </HStack>
-      </NavigationLink>)}
+        return editable
+          ? <NavigationLink key={x.id} destination={<FrpProxyPage active={active} initial={x} onDone={reload} />} trailingSwipeActions={swipe}>{row}</NavigationLink>
+          : <VStack key={x.id} alignment="leading" frame={{ maxWidth: "infinity", alignment: "leading" }} trailingSwipeActions={swipe}>{row}</VStack>
+      })}
       <NavigationLink destination={<FrpProxyPage active={active} onDone={reload} />}>
         <HStack spacing={12} padding={{ vertical: 2 }}>
           <IconBadge icon="plus" color="systemBlue" size={28} />
@@ -612,7 +617,7 @@ function FrpPage({ active }: { active: Controller }) {
   </Form>
 }
 
-const maskUrl = (u: string) => u.replace(/(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}(?=[:/]|$)/, "$1*.*")
+const maskUrl = (u: string) => u.replace(/(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}(?=[:/]|$)/, "$1*.*").replace(/\[([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]*\]/, "[$1:*]").replace(/^([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]+$/, "$1:*")
 function FrpCommonPage({ active, info, onDone }: { active: Controller; info: FrpInfo; onDone: () => void }) {
   const dismiss = Navigation.useDismiss()
   const [addr, setAddr] = useState(info.common.addr), [port, setPort] = useState(info.common.port), [tls, setTls] = useState(info.common.tls), [token, setToken] = useState(info.common.token), [busy, setBusy] = useState(false)
@@ -722,9 +727,22 @@ function SoftwarePage({ active }: { active: Controller }) {
       </VStack>
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>快捷操作</Text>}>
-      <HStack spacing={10} padding={{ vertical: 4 }}>
-        <ActionTile title="更新列表" icon="arrow.triangle.2.circlepath" color="systemBlue" disabled={busy} action={() => run("软件源", "刷新软件源索引，需联网，不安装任何软件。", () => detailWrite(active,"software",() => pkgUpdateLists(active)))} />
-        {updates.length ? <ActionTile title={`升级全部 (${updates.length})`} icon="arrow.up.circle.fill" color="systemRed" disabled={busy} action={() => run(`${updates.length} 个软件包`, "升级全部可更新的软件包；可能重启服务，系统核心包升级有风险。", () => detailWrite(active,"software",() => pkgUpgrade(active, updates.map(p => p.name))))} /> : null}
+      <HStack spacing={10}>
+        <IconBadge icon="arrow.triangle.2.circlepath" color="systemBlue" size={24} />
+        <Text font={14.5} foregroundStyle="label">软件源索引</Text>
+        <Spacer />
+        {updates.length ? <Button accessibilityLabel="升级全部" buttonStyle="plain" disabled={busy} action={() => run(`${updates.length} 个软件包`, "升级全部可更新的软件包；可能重启服务，系统核心包升级有风险。", () => detailWrite(active,"software",() => pkgUpgrade(active, updates.map(p => p.name))))}>
+          <HStack spacing={4} padding={{ horizontal: 10, vertical: 6 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemRed", 0.12, 0.22)} />}>
+            <Image systemName="arrow.up.circle.fill" font={12} fontWeight="semibold" foregroundStyle="systemRed" />
+            <Text font={12.5} fontWeight="medium" foregroundStyle="systemRed">{`升级全部 (${updates.length})`}</Text>
+          </HStack>
+        </Button> : null}
+        <Button accessibilityLabel="更新列表" buttonStyle="plain" disabled={busy} action={() => run("软件源", "刷新软件源索引，需联网，不安装任何软件。", () => detailWrite(active,"software",() => pkgUpdateLists(active)))}>
+          <HStack spacing={4} padding={{ horizontal: 10, vertical: 6 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemBlue", 0.12, 0.22)} />}>
+            <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" foregroundStyle="systemBlue" />
+            <Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue">更新列表</Text>
+          </HStack>
+        </Button>
       </HStack>
       <HStack spacing={10}>
         <IconBadge icon="arrow.down.doc" color="systemIndigo" size={24} />
@@ -737,7 +755,31 @@ function SoftwarePage({ active }: { active: Controller }) {
         <Image systemName="magnifyingglass" font={14} foregroundStyle="secondaryLabel" />
         <TextField title="输入关键字过滤" value={q} onChanged={(v: string) => { setQ(v); setLimit(100) }} autocorrectionDisabled textInputAutocapitalization="never" />
       </HStack>
-      <HStack spacing={4} padding={4} background={<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground"/>}>{([["available","可用"],["installed","已安装"],["updates","更新"]] as const).map(([value,title])=><Button key={value} buttonStyle="plain" action={()=>{setTab(value);setLimit(100)}}><Text font={13} fontWeight={tab===value?"semibold":"regular"} foregroundStyle={tab===value?"label":"secondaryLabel"} frame={{maxWidth:"infinity"}} background={<RoundedRectangle cornerRadius={10} frame={{height:32}} fill={tab===value?"secondarySystemGroupedBackground":"clear"}/>}>{title}</Text></Button>)}</HStack>
+    </Section>
+    <Section listRowBackground="clear">
+      {(() => {
+        const major = Number.parseInt(String((Device as any)?.systemVersion ?? "26"), 10)
+        const liquidGlass = !Number.isFinite(major) || major >= 26
+        const trackGlass = typeof UIGlass !== "undefined" ? { glass: UIGlass.regular().interactive(false), shape: "capsule" } : "capsule"
+        const activeGlass = typeof UIGlass !== "undefined" ? { glass: UIGlass.regular().interactive(true), shape: "capsule" } : "capsule"
+        const bar = <ZStack frame={{ maxWidth: "infinity", height: 40 }} listRowInsets={0} listRowBackground="clear">
+          <RoundedRectangle cornerRadius={20} fill="clear" frame={{ maxWidth: "infinity", height: 40 }}
+            glassEffect={liquidGlass ? trackGlass : undefined}
+            background={!liquidGlass ? { style: "ultraThinMaterial", shape: "capsule" } : undefined} />
+          <HStack spacing={4} padding={4} frame={{ maxWidth: "infinity", height: 40 }}>
+            {([["available","可用"],["installed","已安装"],["updates","更新"]] as const).map(([value,title]) => {
+              const on = tab === value
+              return <Button key={value} buttonStyle="plain" frame={{ maxWidth: "infinity" }} action={() => { const next = () => { setTab(value); setLimit(100) }; if (typeof withAnimation === "function") withAnimation(next); else next() }}>
+                <Text font={13.5} fontWeight={on ? "semibold" : "medium"} foregroundStyle={on ? "systemBlue" : "secondaryLabel"} frame={{ maxWidth: "infinity", height: 32 }} contentShape="capsule"
+                  glassEffect={liquidGlass && on ? activeGlass : undefined}
+                  glassEffectTransition={liquidGlass && on ? "materialize" : undefined}
+                  background={!liquidGlass && on ? { style: "regularMaterial", shape: "capsule" } : undefined}>{title}</Text>
+              </Button>
+            })}
+          </HStack>
+        </ZStack>
+        return liquidGlass ? <GlassEffectContainer listRowInsets={0} listRowBackground="clear">{bar}</GlassEffectContainer> : bar
+      })()}
     </Section>
     <Section listRowBackground={panelRowBackground()} footer={<Text>{tab !== "installed" && !available ? "正在读取软件源（首次约十几秒）…" : shown.total > shown.items.length ? `显示 ${shown.items.length} / ${shown.total}，输入关键字缩小范围` : !installedData ? "正在读取…" : `共 ${shown.total} 项`}</Text>}>
       {shown.items.map(p => { const q = tab === "available" && installedNames.has(p.name) ? { ...p, installed: true, upgradeTo: updatesByName.get(p.name)?.upgradeTo } : p; return <PkgRow key={p.name + p.version} p={q} actions={swipeFor(q)} /> })}
@@ -812,11 +854,12 @@ function EditController({ initial, onDone }: { initial?: Controller; onDone: () 
     const d = entry.draft, currentSnap = snapDraft(d)
     if (entry.savedId && currentSnap === entry.savedSnap) return
     // Cancelling an untouched blank "Add OpenWrt" form should exit quietly.
-    if (!entry.savedId && !d.host.trim() && !d.name.trim() && !d.password && !d.csecret && d.port === "80" && !d.https && d.username === "root") return
+    if (!entry.savedId && !d.host.trim() && !d.name.trim() && !d.password && !d.csecret && (d.username === "root" || !d.username.trim())) return
     entry.busy=true; setErr("")
     try {
       const existed = !!entry.savedId
-      const c = saveController({ id: entry.savedId, name:d.name, host:d.host, port:Number(d.port), https:d.https, username:d.username, plugin:d.plugin, auto:d.auto, cport:Number(d.cport)||9090 }, d.password, d.csecret)
+      const parsedCport = d.auto ? (Number(d.cport) || 9090) : (/^\d+$/.test(d.cport.trim()) ? Number(d.cport.trim()) : NaN)
+      const c = saveController({ id: entry.savedId, name:d.name, host:d.host, port:/^\d+$/.test(d.port.trim()) ? Number(d.port.trim()) : NaN, https:d.https, username:d.username, plugin:d.plugin, auto:d.auto, cport:parsedCport }, d.password, d.csecret)
       entry.savedId = c.id; entry.savedSnap = currentSnap
       if(existed){onDone();if(!fromDisappear)dismiss();return}
       try { await loadOverview(c) } catch (e) { await Dialog.alert({ title: "已保存，但连接测试失败", message: msg(e) }); onDone(); if(!fromDisappear)dismiss(); return }
@@ -835,12 +878,12 @@ function EditController({ initial, onDone }: { initial?: Controller; onDone: () 
     onAppear={showEdit} onDisappear={hideEdit}>
     <Section listRowBackground={panelRowBackground()} header={<Text>基本信息</Text>}>
       <TextField title="名称" value={name} onChanged={change("name",setName)} prompt="例如：家庭路由" />
-      <TextField title="地址" value={host} onChanged={change("host",setHost)} prompt="IP 地址" />
-      <TextField title="端口" value={port} onChanged={change("port",setPort)} prompt="80" />
+      <TextField title="地址" value={host} onChanged={change("host",setHost)} prompt="IP 地址" autocorrectionDisabled textInputAutocapitalization="never" />
+      <TextField title="端口" value={port} onChanged={change("port",setPort)} prompt="80" keyboardType="numberPad" autocorrectionDisabled textInputAutocapitalization="never" />
       <Toggle title="启用 SSL (HTTPS)" value={https} onChanged={toggleHttps} />
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>认证</Text>}>
-      <TextField title="用户名" value={username} onChanged={change("username",setUsername)} prompt="root" />
+      <TextField title="用户名" value={username} onChanged={change("username",setUsername)} prompt="root" autocorrectionDisabled textInputAutocapitalization="never" />
       <SecureField title="密码" value={password} onChanged={change("password",setPassword)} prompt="LuCI 登录密码" />
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>插件配置</Text>}>
@@ -849,7 +892,7 @@ function EditController({ initial, onDone }: { initial?: Controller; onDone: () 
       </Picker>
       <Toggle title="自动获取配置" value={auto} onChanged={change("auto",setAuto)} />
       {!auto ? <>
-        <TextField title="控制器端口" value={cport} onChanged={change("cport",setCport)} prompt="9090" />
+        <TextField title="控制器端口" value={cport} onChanged={change("cport",setCport)} prompt="9090" keyboardType="numberPad" autocorrectionDisabled textInputAutocapitalization="never" />
         <SecureField title="控制器密钥" value={csecret} onChanged={change("csecret",setCsecret)} prompt="Secret（无则留空）" />
       </> : null}
     </Section>

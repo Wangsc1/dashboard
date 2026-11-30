@@ -1,7 +1,28 @@
-import { Circle, Divider, HStack, VStack, Text, Image, RoundedRectangle, Spacer, ZStack, Device, modifiers, GeometryReader, useColorScheme } from "scripting"
+import { AppEvents, Circle, Divider, HStack, VStack, Text, Image, RoundedRectangle, Spacer, ZStack, Device, modifiers, GeometryReader, useColorScheme, useEffect, useState } from "scripting"
 import { Overview, WrtInfo, fmtBytes, fmtSpeed, fmtUptime } from "./api"
 import { CpuUsage, OverviewHistory } from "./openwrt-metrics"
 import { InlineCanvasPlot } from "./plot-view"
+import { getPreferences, subscribePreferences } from "./preferences"
+export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(shown: boolean) => void> }): "light" | "dark" {
+  const [theme, setTheme] = useState(() => getPreferences().theme)
+  const system = useColorScheme()
+  const [resume, setResume] = useState(() => ({ scheme: system }))
+  useEffect(() => subscribePreferences(() => { const next = getPreferences().theme; setTheme(prev => prev === next ? prev : next) }), [])
+  useEffect(() => {
+    const active = (phase: string) => {
+      if (phase === "active") setResume({ scheme: Device.colorScheme === "dark" ? "dark" : "light" })
+    }
+    const visible = (shown: boolean) => {
+      AppEvents.scenePhase.removeListener(active)
+      if (shown) { active("active"); AppEvents.scenePhase.addListener(active) }
+    }
+    page?.listeners.add(visible)
+    if (!page || page.visible) AppEvents.scenePhase.addListener(active)
+    return () => { page?.listeners.delete(visible); AppEvents.scenePhase.removeListener(active) }
+  }, [page])
+  useEffect(() => { setResume({ scheme: system }) }, [system])
+  return theme === "system" ? resume.scheme : theme
+}
 export const HOME_BG = "systemGroupedBackground"
 export const CARD_BG = "secondarySystemGroupedBackground"
 export const CARD_RADIUS = 18
@@ -186,8 +207,11 @@ export function RamCard({w,running=true}:{w?:WrtInfo;running?:boolean}) {
     footer={<HStack spacing={8} alignment="top"><MetricFooterValue value={used===undefined?'--':fmtBytes(used)} caption="已用" valueEdge="leading"/><MetricFooterValue value={total===undefined?'--':fmtBytes(total)} caption="总计" valueEdge="trailing"/></HStack>}/>
 }
 export function LoadCard({w}:{w?:WrtInfo}) {
+  const [,repaint]=useState(0)
+  useEffect(()=>subscribePreferences(()=>repaint(n=>n+1)),[])
+  const pref=getPreferences().theme,scheme=pref==="system"?useColorScheme():pref
   const cores=w?.cpus?.filter(c=>c.id!=='cpu').length
-  const values=[0,1,2].map(i=>w?.load[i]),tones=LOAD_TONES[useColorScheme()]
+  const values=[0,1,2].map(i=>w?.load[i]),tones=LOAD_TONES[scheme]
   return <CompactMetricCard heading="负载" icon="speedometer" iconColor="#d97706"
     trailing={cores?<Text font={11} foregroundStyle="tertiaryLabel">{`${cores}核`}</Text>:null}
     bars={<HStack spacing={8}>{values.map((value,i)=><LoadBars key={String(i)} fraction={cores&&value!==undefined?value/cores:undefined} tone={tones[i]}/>)}</HStack>}

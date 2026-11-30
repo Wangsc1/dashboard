@@ -1,9 +1,14 @@
-import { AppEvents, TimelineCanvas, VStack, useRef, useState, useEffect, useColorScheme } from 'scripting'
+import { AppEvents, Device, TimelineCanvas, VStack, useRef, useState, useEffect, useColorScheme } from 'scripting'
 import { createNativePlot, updateNativePlot, advanceNativePlot, restoreNativePlot, drawNativePlot } from './native-plot'
+import { getPreferences, subscribePreferences } from './preferences'
 export interface CanvasPlotProps {samples:number[];tone:string;plotHeight?:number;area?:boolean;running?:boolean;percent?:boolean;plotWidth?:number;elevated?:boolean}
 export function InlineCanvasPlot(props:CanvasPlotProps) {
   const height=props.plotHeight??96
   return <VStack spacing={0} frame={props.plotWidth?{width:props.plotWidth,height}:{height}}><MountedCanvasPlot {...props}/></VStack>
+}
+export function effectiveTheme(system:string|undefined):"light"|"dark" {
+  const pref=getPreferences().theme
+  return pref==="light"||pref==="dark"?pref:(system==="dark"?"dark":"light")
 }
 export function plotBackground(theme:string|undefined,elevated=false){return theme==='dark'?(elevated?'#2c2c2e':'#1c1c1e'):'#ffffff'}
 // One process-local completion queue, NOT a frame driver. Native TimelineView owns frames.
@@ -21,11 +26,13 @@ const PLOT_SCHEDULE={minimumInterval:1/30}
 const kickListeners=new Set<()=>void>()
 export function requestPlotKick(_reason:'selected'|'appear'){for(const fn of [...kickListeners])fn()}
 export function MountedCanvasPlot({samples,tone,plotHeight=96,plotWidth,area=false,running=true,percent=false,elevated=false}:CanvasPlotProps){
-  const theme=useColorScheme()
+  const systemTheme=useColorScheme()
+  const scheme=effectiveTheme(systemTheme)
   const ref=useRef<ReturnType<typeof makeHost>|null>(null)
-  function makeHost(){return {model:createNativePlot(),alive:true,foreground:true,running,lastSamples:null as number[]|null,sampleAt:0,revision:0,ticking:true,background:plotBackground(theme,elevated)}}
+  function makeHost(){return {model:createNativePlot(),alive:true,foreground:true,running,elevated,systemTheme,scheme,lastSamples:null as number[]|null,sampleAt:0,revision:0,ticking:true,background:plotBackground(scheme,elevated)}}
   if(!ref.current)ref.current=makeHost()
   const host=ref.current
+  host.systemTheme=systemTheme;host.elevated=elevated
   const [paused,setPaused]=useState(false)
   const park=()=>{cancelCompletion(host);const ticking=host.ticking;host.ticking=false;if(host.alive&&ticking)setPaused(true)}
   const wake=()=>{cancelCompletion(host);host.revision++;if(host.alive&&host.foreground&&!host.ticking){host.ticking=true;setPaused(false)}}
@@ -33,20 +40,28 @@ export function MountedCanvasPlot({samples,tone,plotHeight=96,plotWidth,area=fal
     host.alive=true
     const changed=(phase:'active'|'inactive'|'background')=>{
       if(!host.alive||(phase==='active'&&host.foreground))return
-      host.foreground=phase==='active';restoreNativePlot(host.model);host.model.active=host.running&&host.foreground
+      host.foreground=phase==='active'
+      if(host.foreground){host.systemTheme=Device?.colorScheme==='dark'?'dark':'light';host.scheme=effectiveTheme(host.systemTheme);host.background=plotBackground(host.scheme,host.elevated)}
+      restoreNativePlot(host.model);host.model.active=host.running&&host.foreground
       if(host.foreground&&host.running){wake()}else{park()}
+    }
+    const onPref=()=>{
+      const next=effectiveTheme(host.systemTheme)
+      if(!host.alive||next===host.scheme)return
+      host.scheme=next;host.background=plotBackground(next,host.elevated);wake()
     }
     const kick=()=>{if(!host.alive||!host.foreground||!host.running||host.ticking)return;wake()}
     AppEvents.scenePhase.addListener(changed);kickListeners.add(kick)
-    return()=>{host.alive=false;host.ticking=false;cancelCompletion(host);AppEvents.scenePhase.removeListener(changed);kickListeners.delete(kick)}
+    const unsubscribe=subscribePreferences(onPref)
+    return()=>{host.alive=false;host.ticking=false;cancelCompletion(host);unsubscribe();AppEvents.scenePhase.removeListener(changed);kickListeners.delete(kick)}
   },[host])
   useEffect(()=>{
     if(host.lastSamples!==samples){host.lastSamples=samples;host.sampleAt=Date.now()}
-    host.running=running;host.background=plotBackground(theme,elevated)
+    host.running=running;host.scheme=scheme;host.background=plotBackground(scheme,elevated)
     updateNativePlot(host.model,{samples,tone,area,percent,running:running&&host.foreground,sampleAt:host.sampleAt},Date.now())
     // Includes paused data/style changes: one native draw, then park after its final commands.
     wake()
-  },[samples,tone,area,percent,running,theme,elevated,host])
+  },[samples,tone,area,percent,running,scheme,elevated,host])
   // A layout change is not a sample: redraw retained geometry without a synthetic x-shift.
   useEffect(()=>{wake()},[plotHeight,plotWidth,host])
   return <TimelineCanvas schedule={PLOT_SCHEDULE} paused={paused} opaque={false}

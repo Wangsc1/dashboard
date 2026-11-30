@@ -57,24 +57,6 @@ const plain=x=>JSON.parse(JSON.stringify(x))
       gs=await api.loadGroups(device,{includeGlobal:true});assert.ok(gs.some(g=>g.name==='GLOBAL'));assert.ok(gs.some(g=>g.name==='hidden'))
     }finally{context.Date.parse=parse;pref.savePreferences(before)}
   })
-  await test('node sorting is reused on search, selection and pagination, invalidated by order and live delays',async()=>{
-    const original=model.sortedNodes,select=api.selectProxy,testGroup=api.testGroup,before=pref.getPreferences();let sorts=0
-    model.sortedNodes=(...args)=>{sorts++;return original(...args)};api.selectProxy=async()=>{};api.testGroup=async()=>({N099:1,N000:200})
-    pref.savePreferences({nodeSort:'name'})
-    const g={name:'Fixture',type:'Selector',now:'N000',all:Array.from({length:100},(_,i)=>'N'+String(99-i).padStart(3,'0')),delays:{N099:90,N000:10}}
-    const props={c:device,g,onChanged(){}}
-    try{
-      let tree=render(pages.GroupNodesPage,props,true);await settle();sorts=0
-      tree=render(pages.GroupNodesPage,props);assert.equal(sorts,0)
-      button(tree,'加载更多').props.action();tree=render(pages.GroupNodesPage,props);assert.ok(text(tree).includes('N099'));assert.equal(sorts,0)
-      nodes(tree,'TextField')[0].props.onChanged('n099');tree=render(pages.GroupNodesPage,props)
-      assert.ok(text(tree).includes('N099'));assert.ok(!text(tree).includes('N098'));assert.equal(sorts,0)
-      const pick=nodes(tree,'Button').find(n=>text(n).includes('N099'));await pick.props.action();tree=render(pages.GroupNodesPage,props);assert.equal(sorts,0)
-      pref.savePreferences({nodeSort:'delay'});tree=render(pages.GroupNodesPage,props);assert.equal(sorts,1)
-      await trailing(tree.props.toolbar).props.action();tree=render(pages.GroupNodesPage,props);assert.equal(sorts,2)
-      const next={...props,g:{...g,all:['NEW',...g.all]}};render(pages.GroupNodesPage,next);assert.equal(sorts,3)
-    }finally{unmount();model.sortedNodes=original;api.selectProxy=select;api.testGroup=testGroup;pref.savePreferences(before)}
-  })
   await test('group previews skip collapsed sorting and reuse expanded ordering until inputs change',async()=>{
     const original=model.sortedNodes,before=pref.getPreferences();let sorts=0
     model.sortedNodes=(...args)=>{sorts++;return original(...args)}

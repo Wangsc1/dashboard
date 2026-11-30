@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.139"
+export const VERSION = "1.140"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -34,7 +34,8 @@ const K_ACTIVE = "neko_active_v1"
 
 export function listControllers(): Controller[] { return (Storage.get<Controller[]>(K_LIST) ?? []).filter(c => c.kind === "clash" || c.kind === "openwrt") }
 function saveList(l: Controller[]) { Storage.set(K_LIST, l) }
-const clashCache: Record<string, { at: number; c: Controller | null }> = {}
+const clashCache: Record<string, { key: string; at: number; c: Controller | null }> = {}
+const controllerEpoch: Record<string, number> = {}
 export function getSecret(id: string): string { return Keychain.get("neko_secret_" + id) ?? "" }
 function cleanHost(raw: string): string {
   let s = raw.trim().replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "")
@@ -51,6 +52,7 @@ export function saveController(c: ControllerInput, password: string, clashSecret
   const host = cleanHost(c.host)
   if (!host) throw new Error("请填写路由器地址")
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error("端口无效")
+  if (c.auto === false && (!Number.isInteger(c.cport) || c.cport < 1 || c.cport > 65535)) throw new Error("控制器端口无效（1–65535）")
   const id = c.id ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
   const defPort = c.https ? 443 : 80
   const url = `${c.https ? "https" : "http"}://${formatUrlHost(host)}${c.port === defPort ? "" : ":" + c.port}`
@@ -62,6 +64,7 @@ export function saveController(c: ControllerInput, password: string, clashSecret
   saveList(l)
   Keychain.set("neko_secret_" + id, password)
   Keychain.set("neko_csecret_" + id, clashSecret.trim())
+  controllerEpoch[id] = (controllerEpoch[id] ?? 0) + 1
   delete clashCache[id]; delete sessions[id]
   if (!getActive()) setActive(id)
   recordEvent("controller", true)
@@ -72,7 +75,8 @@ export function removeController(id: string) {
   saveList(listControllers().filter(c => c.id !== id))
   for (const k of ["neko_secret_" + id, "neko_csecret_" + id, "neko_secret_" + id + "~clash"]) Keychain.remove(k)
   Storage.remove("neko_prev_" + id)
-  delete clashCache[id]; delete sessions[id]
+  controllerEpoch[id] = (controllerEpoch[id] ?? 0) + 1
+  delete clashCache[id]; delete sessions[id]; delete controllerHealth[id]
   if (Storage.get<string>(K_ACTIVE) === id) Storage.remove(K_ACTIVE)
 }
 export function getClashSecret(id: string): string { return Keychain.get("neko_csecret_" + id) ?? "" }
@@ -177,13 +181,13 @@ async function wrtLogin(c: Controller): Promise<string> {
   try { return await p } finally { if (loginPending[key] === p) delete loginPending[key] }
 }
 async function wrtLoginOnce(c: Controller): Promise<string> {
-  const user = c.username || "root", source=[c.url,c.username].join("|"), auth=overviewSource(c)
+  const user = c.username || "root", source=[c.url,c.username].join("|"), auth=overviewSource(c), epoch=controllerEpoch[c.id]??0
   try {
     const r = await ubusRaw(c, NULL_SID, "session", "login", { username: user, password: getSecret(c.id), timeout: 3600 })
     const sid = r.ubus_rpc_session
     if (!sid) throw rpcFailure("登录失败","session")
     recordEvent("login", true)
-    sessions[c.id] = { sid, at: Date.now(), source, auth }
+    if ((controllerEpoch[c.id] ?? 0) === epoch && overviewSource(c) === auth) sessions[c.id] = { sid, at: Date.now(), source, auth }
     return sid
   } catch (e: any) {
     recordEvent("login", false)
@@ -364,16 +368,21 @@ const UCI: Record<Plugin, { config: string; section: string; port: (v: any) => n
   nikki: { config: "nikki", section: "mixin", port: v => parseInt(String(v.api_listen ?? "").split(":").pop() ?? "", 10), secret: "api_secret" },
   mihomo: { config: "mihomo", section: "mixin", port: v => parseInt(String(v.api_listen ?? "").split(":").pop() ?? "", 10), secret: "api_secret" },
 }
+function clashResolveKey(c: Controller): string {
+  return `${c.id}|${overviewSource(c)}|${c.plugin ?? "openclash"}|${c.auto !== false}|${c.cport ?? 9090}|${getClashSecret(c.id)}`
+}
 const resolvePending: Record<string, Promise<Controller> | undefined> = {}
 export async function resolveClash(c: Controller): Promise<Controller> {
-  if (resolvePending[c.id]) return resolvePending[c.id]!
-  const p = resolveClashOnce(c).catch(e => { recordEvent(c.auto !== false ? "discovery" : "manual", false); throw e })
-  resolvePending[c.id] = p
-  try { return await p } finally { if (resolvePending[c.id] === p) delete resolvePending[c.id] }
+  const rKey = clashResolveKey(c)
+  if (resolvePending[rKey]) return resolvePending[rKey]!
+  const p = resolveClashOnce(c, rKey).catch(e => { recordEvent(c.auto !== false ? "discovery" : "manual", false); throw e })
+  resolvePending[rKey] = p
+  try { return await p } finally { if (resolvePending[rKey] === p) delete resolvePending[rKey] }
 }
-async function resolveClashOnce(c: Controller): Promise<Controller> {
+async function resolveClashOnce(c: Controller, rKey: string): Promise<Controller> {
+  const epoch = controllerEpoch[c.id] ?? 0
   const hit = clashCache[c.id]
-  if (hit && Date.now() - hit.at < 60000 && hit.c) return hit.c
+  if (hit && hit.key === rKey && Date.now() - hit.at < 60000 && hit.c) return hit.c
   const host = cleanHost(c.host ?? c.url)
   let port = c.cport ?? 9090, secret = getClashSecret(c.id)
   if (c.auto !== false) {
@@ -387,11 +396,12 @@ async function resolveClashOnce(c: Controller): Promise<Controller> {
     if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error("没有从插件配置里读到控制器端口")
     port = p; secret = String(v[u.secret] ?? "")
   }
+  if ((controllerEpoch[c.id] ?? 0) !== epoch || clashResolveKey(c) !== rKey) throw new Error("控制器配置已改变，请重试")
   const id = c.id + "~clash"
   Keychain.set("neko_secret_" + id, secret)
   const cc: Controller = { id, name: c.name, kind: "clash", url: `http://${formatUrlHost(host)}:${port}` }
   recordEvent(c.auto !== false ? "discovery" : "manual", true)
-  clashCache[c.id] = { at: Date.now(), c: cc }
+  clashCache[c.id] = { key: rKey, at: Date.now(), c: cc }
   return cc
 }
 async function cc(c: Controller): Promise<Controller> { return c.kind === "clash" ? c : resolveClash(c) }
@@ -585,10 +595,6 @@ export async function testProxyNode(c0: Controller, name: string, target: ProxyT
   if (typeof j?.delay !== "number" || !Number.isFinite(j.delay) || j.delay <= 0) throw new ControllerHTTPError("延迟测试失败：内核未返回有效延迟")
   return j.delay
 }
-export async function testNodes(c0: Controller, names: string[]): Promise<Record<string, number>> {
-  const c = await cc(c0), prefs = getPreferences()
-  return probeNodes(c, names, prefs.testURL, Math.min(2000, prefs.testTimeout))
-}
 export async function testGroup(c0: Controller, g: Group, onProgress?: (name: string, delay: number) => void, canStart?: () => boolean): Promise<Record<string, number>> {
   const c = await cc(c0)
   const prefs = getPreferences(), testURL = prefs.testURL, timeout = Math.min(2000, prefs.testTimeout)
@@ -708,7 +714,8 @@ export function validateConfigPatch(patch: Partial<ClashConfig>): Partial<ClashC
 export async function patchConfig(c: Controller, patch: Partial<ClashConfig>) {
   const { "tun.stack": stack, ...flat } = patch as any
   const flatBody = validateConfigPatch("tun.stack" in (patch as any) ? { ...flat, "tun.stack": stack } : patch)
-  const body = "tun.stack" in flatBody ? { ...flatBody, "tun.stack": undefined, tun: { enable: (flat as any).tun?.enable ?? !!cachedKernelConfig(c)?.tun?.enable, stack: flatBody["tun.stack"] } } as any : flatBody
+  const knownEnable = (flat as any).tun?.enable ?? cachedKernelConfig(c)?.tun?.enable
+  const body = "tun.stack" in flatBody ? { ...flatBody, "tun.stack": undefined, tun: { ...(typeof knownEnable === "boolean" ? { enable: knownEnable } : {}), stack: flatBody["tun.stack"] } } as any : flatBody
   try { await http(await cc(c), "/configs", { method: "PATCH", body }); recordEvent("config", true);observeMode(c,body.mode);{ const known = cachedKernelConfig(c); if (known) rememberKernelConfig(c, { ...known, ...body, ...(body.tun ? { tun: { ...known.tun, enable: body.tun.enable, ...(body.tun as any).stack !== undefined ? { stack: (body.tun as any).stack } : {} } } : {}) }) } }
   catch (e) { recordEvent("config", false); throw e }
 }
@@ -735,13 +742,6 @@ export function fmtUptime(sec: number, detailed = false): string {
   return d ? `${d}天${h}时` : h ? `${h}时${m}分` : `${m}分`
 }
 
-export function fmtParts(n: number, perSec = false, decimals?: number): [string, string] {
-  const v = Math.max(0, n || 0)
-  const u = ["B", "KB", "MB", "GB", "TB"]
-  let i = perSec ? 1 : 0, x = perSec ? v / 1024 : v
-  while (x >= 1024 && i < u.length - 1) { x /= 1024; i++ }
-  return [x.toFixed(decimals ?? (i === 0 ? 0 : perSec && i === 1 ? 1 : 2)), u[i] + (perSec ? "/s" : "")]
-}
 export const fmtSpeed = (n: number) => fmtBytes(n) + "/s"
 export function delayColor(ms: number | undefined): string {
   if (ms === undefined) return "secondaryLabel"
@@ -1227,13 +1227,6 @@ export async function updateNikkiSubscription(c:Controller,id:string,base?:Nikki
     if(j.success!==true)return nikkiFail("Nikki报告订阅更新失败，请核对下载文件；不会自动重试")
   })
 }
-export async function webpage(c: Controller, page: "home"|"profile"|"mixin"|"log"|"editor" = "home") {
-  if (page !== "home") requireNikki(c)
-
-  const base = c.kind === "openwrt" ? c.url : (await cc(c)).url
-  if (!/^https?:\/\/[^/?#@]+\/?$/.test(base)) throw new Error("当前地址含路径或认证参数，不允许交给浏览器")
-  return base.replace(/\/$/,"") + (c.kind === "openwrt" ? "/cgi-bin/luci/"+(page === "home" ? "" : "admin/services/nikki/"+page) : "/ui/")
-}
 export async function nikkiServiceStatus(c: Controller): Promise<boolean | null> { requireNikki(c); const j = await ubus(c,"rc","list",{name:"nikki"}); return typeof j.nikki?.running === "boolean" ? j.nikki.running : null }
 
 const dockerBody = (j: any) => { if (!j || typeof j.code !== "number" || j.code >= 400) throw new Error("Docker 请求失败（" + String(j?.code ?? "无响应") + "）"); return j.body }
@@ -1271,9 +1264,12 @@ async function uciCommit(c: Controller, config: string, steps: (() => Promise<an
 }
 export async function saveFrpCommon(c: Controller, v: { addr: string; port: string; tls: boolean; token?: string }) {
   if (!okHost(v.addr)) throw new Error("服务器地址无效"); if (!okPort(v.port)) throw new Error("服务器端口无效（1-65535）")
+  if (v.token !== undefined && !/^[\x21-\x7e]{0,128}$/.test(v.token)) throw new Error("Token 含非法字符")
   const values: Record<string, string> = { server_addr: v.addr, server_port: v.port, tls_enable: v.tls ? "true" : "false" }
-  if (v.token !== undefined && /^[\x21-\x7e]{0,128}$/.test(v.token)) { if (v.token) values.token = v.token } else if (v.token !== undefined) throw new Error("Token 含非法字符")
-  await uciCommit(c, "frpc", [() => ubus(c, "uci", "set", { config: "frpc", section: "common", values })])
+  if (v.token) values.token = v.token
+  const steps: (() => Promise<any>)[] = [() => ubus(c, "uci", "set", { config: "frpc", section: "common", values })]
+  if (v.token === "") steps.push(() => ubus(c, "uci", "delete", { config: "frpc", section: "common", options: ["token"] }).catch(() => {}))
+  await uciCommit(c, "frpc", steps)
   await frpAction(c, "restart")
 }
 export async function saveFrpProxy(c: Controller, p: { id?: string; name: string; type: string; local_ip: string; local_port: string; remote_port: string }) {
