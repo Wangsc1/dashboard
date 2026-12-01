@@ -19,7 +19,7 @@ const queue: Array<{run:()=>Promise<void>;cancel:()=>void;valid:()=>boolean}> = 
 function entry(c:Controller,key:string):Entry {
   const source=api.overviewSource(c)
   let resources=snapshots.get(source)
-  if(!resources){resources=new Map();snapshots.set(source,resources)}
+  if(!resources){if(snapshots.size>=8)snapshots.delete(snapshots.keys().next().value!);resources=new Map();snapshots.set(source,resources)}
   let e=resources.get(key)
   if(!e){e={epoch:0};resources.set(key,e)}
   return e
@@ -133,7 +133,7 @@ export function useRouterDetail<T>(c:Controller,key:DetailKey,read:()=>Promise<T
         busy=true
         const began=phaseEpoch,version=resource.epoch
         try{const value=await readDetail(c,key,read,valid);if(alive&&api.overviewSource(c)===source)setState({source,key,value,error:''})}
-        catch(error){if(alive&&api.overviewSource(c)===source)setState(s=>({...s,error:String((error as any)?.message??error)}))}
+        catch(error){if(alive&&api.overviewSource(c)===source)setState(s=>({...s,error:api.sanitizeErrorText(error)}))}
         finally{busy=false;if(alive&&foreground&&(began!==phaseEpoch||version!==resource.epoch))void refresh()}
       }
       const changed=(phase:'active'|'inactive'|'background')=>{if(phase==='active')void refresh()}

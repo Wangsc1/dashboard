@@ -1,7 +1,7 @@
 import { NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
 import { AppEvents, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
-import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, overviewSource } from "./api"
+import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, overviewSource, controllerAuthTag } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, TestTimeoutField, TestURLField } from "./settings-ui"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, tintSurface } from "./home-ui"
 import { NODE_SORT_OPTIONS, savePreferences, getPreferences, cachedIcon, readCachedIcon } from "./preferences"
@@ -62,12 +62,13 @@ export function ProviderCard({c,p,kind,onChanged}:{c:Controller;p:Provider;kind:
   const refreshable=["http","file"].includes(p.vehicleType.toLowerCase()), label=p.vehicleType.toLowerCase()==="http"?"远程订阅":p.vehicleType
   return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><Text font={16} fontWeight="semibold">{p.name}</Text><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{kind==="rules"&&p.behavior?`${label} · ${p.behavior}`:label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} ${kind==="proxies"?"节点":"条规则"}`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={async()=>{if(busy)return;setBusy(true);try{await updateProvider(c,kind,p.name);if(guard.alive)onChanged()}catch(e){await Dialog.alert({title:"更新未完成",message:providerUpdateError(e,kind)})}finally{if(guard.alive)setBusy(false)}}}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
 }
+function setBounded<K,V>(map:Map<K,V>,key:K,value:V,max:number){if(!map.has(key)&&map.size>=max)map.delete(map.keys().next().value!);map.set(key,value)}
 const testedDelays=new Map<string,Record<string,number>>(),testedNodes=new Map<string,number>(),probing=new Map<string,object>()
 // Subscribers repaint same-source cards only; no persistent monitoring or refetch.
 const nodeDelayListeners=new Map<string,Set<(name:string,delay:number)=>void>>()
 function publishNodeDelay(c:Controller,name:string,delay:number) {
   const source=sourceKey(c)
-  testedNodes.set(`${source}|${name}`,delay)
+  setBounded(testedNodes,`${source}|${name}`,delay,512)
   for(const [key,values] of testedDelays) if(key.startsWith(source+"|")&&Object.prototype.hasOwnProperty.call(values,name)) testedDelays.set(key,{...values,[name]:delay})
   for(const notify of nodeDelayListeners.get(source)??[])notify(name,delay)
 }
@@ -85,7 +86,7 @@ export function ProxyNodeDetailPage({c,name,target}:{c:Controller;name:string;ta
   const pageScheme = usePageColorScheme()
   const [data,setData]=useState<ProxyNodeDetail|null>(null),[error,setError]=useState(""),[revision,setRevision]=useState(0)
   const [snapshot,setSnapshot]=useState<ProxyNodeConnections|null>(null),[connectionError,setConnectionError]=useState("")
-  const source=JSON.stringify([c,name,target]),[owner]=useState({epoch:0,alive:true,source})
+  const source=JSON.stringify([c,controllerAuthTag(c),name,target]),[owner]=useState({epoch:0,alive:true,source})
   if(owner.source!==source){owner.source=source;owner.epoch++}
   useEffect(()=>{owner.alive=true;const epoch=++owner.epoch;setData(null);setError("");setSnapshot(null);setConnectionError("")
     const current=()=>owner.alive&&owner.epoch===epoch
@@ -155,7 +156,7 @@ export function ProxyNodeDetailPage({c,name,target}:{c:Controller;name:string;ta
 }
 // The page (not a lazy card/context-menu preview) owns navigation and actions.
 export function useProxyNodeActions(c:Controller|null,enabled:boolean) {
-  const source=JSON.stringify(c),[detail,setDetail]=useState<{source:string;name:string;target?:ProxyTestTarget}|null>(null)
+  const source=c?JSON.stringify(c)+controllerAuthTag(c):"",[detail,setDetail]=useState<{source:string;name:string;target?:ProxyTestTarget}|null>(null)
   const [busy,setBusy]=useState(""),[notice,setNotice]=useState("")
   const [owner]=useState({source,epoch:0,alive:true,visible:true,pending:false,enabled})
   if(owner.source!==source||owner.enabled!==enabled){owner.source=source;owner.enabled=enabled;owner.epoch++;owner.pending=false}
@@ -196,7 +197,7 @@ export function GroupSection({c,g,onChanged,expanded=false,nodeActions,autoTest=
     if(!missing.length)return
     const token={};for(const n of missing)probing.set(`${storeKey}|${n}`,token)
     const release=()=>{for(const n of missing)if(probing.get(`${storeKey}|${n}`)===token)probing.delete(`${storeKey}|${n}`)}
-    const keep=(d:Record<string,number>)=>{const ok:Record<string,number>={};for(const[k,v]of Object.entries(d))if(v>0){ok[k]=v;testedNodes.set(`${sourceKey(c)}|${k}`,v)}if(Object.keys(ok).length)testedDelays.set(storeKey,{...(testedDelays.get(storeKey)??{}),...ok});return ok}
+    const keep=(d:Record<string,number>)=>{const ok:Record<string,number>={};for(const[k,v]of Object.entries(d))if(v>0){ok[k]=v;setBounded(testedNodes,`${sourceKey(c)}|${k}`,v,512)}if(Object.keys(ok).length)setBounded(testedDelays,storeKey,{...(testedDelays.get(storeKey)??{}),...ok},64);return ok}
     ;(async()=>{
       const ok=keep(await testGroup(c,{...g,all:missing},(k,v)=>{if(v>0){keep({[k]:v});if(guard.alive)setDelays(merged())}else if(guard.alive)setFailed(f=>new Set([...f,k]))},current).catch(()=>({} as Record<string,number>)))
       const still=missing.filter(n=>ok[n]===undefined)
@@ -209,7 +210,7 @@ export function GroupSection({c,g,onChanged,expanded=false,nodeActions,autoTest=
   useEffect(()=>{
     const source=sourceKey(c),notify=(n:string,v:number)=>{
       if(!guard.alive||!g.all.includes(n))return
-      testedDelays.set(storeKey,{...(testedDelays.get(storeKey)??{}),[n]:v})
+      setBounded(testedDelays,storeKey,{...(testedDelays.get(storeKey)??{}),[n]:v},64)
       setDelays(d=>({...d,[n]:v}))
     }
     let listeners=nodeDelayListeners.get(source);if(!listeners){listeners=new Set();nodeDelayListeners.set(source,listeners)}listeners.add(notify)
@@ -227,12 +228,12 @@ const PROXY_MODE_NONE="__none__"
 // Memory-only last confirmed core mode per source; never persisted or shared across sources.
 const proxyModeCache=new Map<string,string>()
 function cachedProxyMode(c:Controller){
- const key=sourceKey(c),known=proxyModeCache.get(key);if(known)return known
- try{const x=Storage.get<any>("dashboard_mode_snapshot_v1");if(x?.source===JSON.stringify(c)&&PROXY_MODE_OPTIONS.some(([v])=>v===x.mode)){proxyModeCache.set(key,x.mode);return x.mode}}catch{}
+ const key=sourceKey(c),snapSource=JSON.stringify(c)+controllerAuthTag(c),known=proxyModeCache.get(key);if(known)return known
+ try{const x=Storage.get<any>("dashboard_mode_snapshot_v1");if(x?.source===snapSource&&PROXY_MODE_OPTIONS.some(([v])=>v===x.mode)){proxyModeCache.set(key,x.mode);return x.mode}}catch{}
  return null
 }
-function rememberProxyMode(c:Controller,mode:string){proxyModeCache.set(sourceKey(c),mode);try{Storage.set("dashboard_mode_snapshot_v1",{source:JSON.stringify(c),mode})}catch{}}
-function forgetProxyMode(c:Controller){proxyModeCache.delete(sourceKey(c));try{const x=Storage.get<any>("dashboard_mode_snapshot_v1");if(x?.source===JSON.stringify(c))Storage.set("dashboard_mode_snapshot_v1",null)}catch{}}
+function rememberProxyMode(c:Controller,mode:string){const key=sourceKey(c),snapSource=JSON.stringify(c)+controllerAuthTag(c);setBounded(proxyModeCache,key,mode,16);try{Storage.set("dashboard_mode_snapshot_v1",{source:snapSource,mode})}catch{}}
+function forgetProxyMode(c:Controller){const key=sourceKey(c),snapSource=JSON.stringify(c)+controllerAuthTag(c);proxyModeCache.delete(key);try{const x=Storage.get<any>("dashboard_mode_snapshot_v1");if(x?.source===snapSource)Storage.set("dashboard_mode_snapshot_v1",null)}catch{}}
 const modePrefetch=new Set<string>()
 function prefetchProxyMode(c:Controller){const key=sourceKey(c);cachedProxyMode(c);if(modePrefetch.has(key))return;modePrefetch.add(key);void loadConfig(c).then(cfg=>{if(PROXY_MODE_OPTIONS.some(([v])=>v===cfg.mode))rememberProxyMode(c,cfg.mode!)}).catch(()=>{}).finally(()=>modePrefetch.delete(key))}
 
@@ -240,7 +241,7 @@ export const proxyModeCacheForTest=(c:Controller)=>proxyModeCache.get(sourceKey(
 export function ProxyModeControl({c,enabled,version,resume=0,onMode}:{c:Controller;enabled:boolean;version:number;resume?:number;onMode?:(mode:string|null)=>void}) {
   type Session = {source:string;cacheKey:string;controller:Controller;alive:boolean;visible:boolean;mode:string|null;pending:string|null;loading:boolean;busy:boolean;error:string;read:number}
   const [holder]=useState<{current:Session|null}>({current:null}),[,redraw]=useState(0)
-  const source=JSON.stringify(c)
+  const source=JSON.stringify(c)+controllerAuthTag(c)
   if(holder.current?.source!==source){const cacheKey=sourceKey(c),known=cachedProxyMode(c);holder.current={source,cacheKey,controller:{...c},alive:true,visible:enabled,mode:known,pending:null,loading:enabled&&!known,busy:false,error:"",read:0}}
   const session=holder.current!
   if(session.visible!==enabled){session.visible=enabled;session.read++;if(!session.busy){session.mode=proxyModeCache.get(session.cacheKey)??null;session.loading=enabled&&!session.mode}}
@@ -303,7 +304,7 @@ function snapshotStore(storageKey:string){
   }
 }
 const proxySnap=snapshotStore("dashboard_proxy_snapshot_v1"),proxyCache=new Map<string,{groups:Group[];providers:Provider[]}>()
-function setProxyCache(key:string,value:{groups:Group[];providers:Provider[]}){proxyCache.set(key,value);proxySnap.save(key,value)}
+function setProxyCache(key:string,value:{groups:Group[];providers:Provider[]}){setBounded(proxyCache,key,value,16);proxySnap.save(key,value)}
 function hydrateProxyCache(key:string){
   const known=proxyCache.get(key);if(known||!key)return known
   const raw=proxySnap.load(key);if(raw&&Array.isArray(raw.groups)){const value={groups:raw.groups as Group[],providers:Array.isArray(raw.providers)?raw.providers as Provider[]:[]};proxyCache.set(key,value);return value}
@@ -336,7 +337,7 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   const remote=providers.filter(x=>x.vehicleType.toLowerCase()==="http")
   const shownGroups=groupSource===cacheKey?groups.filter(g=>g.name!=="GLOBAL"||p.showGlobal||globalMode):[]
   const menu=<Menu label={<Image systemName="ellipsis.circle"/>}><Picker title="节点排序" pickerStyle="menu" value={p.nodeSort} onChanged={(v:string)=>savePreferences({nodeSort:v as any})}>{NODE_SORT_OPTIONS.map(([key, label]) => <Text key={key} tag={key}>{label}</Text>)}</Picker><Toggle title="展示全部代理组" value={expanded} onChanged={setExpanded}/><Toggle title="显示代理来源" value={showProviders} onChanged={setShowProviders}/><Toggle title="显示隐藏组" value={p.showHidden} onChanged={(v:boolean)=>savePreferences({showHidden:v})}/><Toggle key="customIcons" title="显示图标" value={p.customIcons} onChanged={(v:boolean)=>updatePreference({customIcons:v})}/><Toggle key="disconnectOnSwitch" title="自动断开旧连接" value={p.disconnectOnSwitch} onChanged={(v:boolean)=>updatePreference({disconnectOnSwitch:v})}/></Menu>
-  return Shell({title:active?.name??"代理",toolbar:rootToolbar("proxies",onClose,menu),navigationDestination:nodeActions.destination,onAppear:()=>{nodeActions.appear();scene.vis.appear();setVisible(true)},onDisappear:()=>{nodeActions.disappear();if(scene.vis.disappear(Date.now()))setVisible(false)},children:<>{!active?<Empty/>:<><ProxyModeControl key={JSON.stringify(active)} c={active} enabled={selected&&visible&&scene.active} version={version} resume={revision} onMode={mode=>setConfirmedMode({key:cacheKey,mode})}/><SectionTitle>策略组</SectionTitle>{err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>未读取到策略组</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
+  return Shell({title:active?.name??"代理",toolbar:rootToolbar("proxies",onClose,menu),navigationDestination:nodeActions.destination,onAppear:()=>{nodeActions.appear();scene.vis.appear();setVisible(true)},onDisappear:()=>{nodeActions.disappear();if(scene.vis.disappear(Date.now()))setVisible(false)},children:<>{!active?<Empty/>:<><ProxyModeControl key={JSON.stringify(active)+controllerAuthTag(active)} c={active} enabled={selected&&visible&&scene.active} version={version} resume={revision} onMode={mode=>setConfirmedMode({key:cacheKey,mode})}/><SectionTitle>策略组</SectionTitle>{err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>未读取到策略组</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
 }
 function ruleColor(type:string) { return /AND|OR|NOT|MATCH/.test(type)?"systemRed":/PROCESS/i.test(type)?"systemPurple":/IP|GEOIP/i.test(type)?"systemGreen":"systemBlue" }
 const rulesSnap=snapshotStore("dashboard_rules_snapshot_v1"),rulesCache=new Map<string,{rules:Rule[];providers:Provider[]}>()
@@ -345,7 +346,7 @@ function hydrateRules(key:string){
   const raw=rulesSnap.load(key);if(raw&&Array.isArray(raw.rules)){const value={rules:raw.rules as Rule[],providers:Array.isArray(raw.providers)?raw.providers as Provider[]:[]};rulesCache.set(key,value);return value}
   return undefined
 }
-function setRulesCache(key:string,value:{rules:Rule[];providers:Provider[]}){rulesCache.set(key,value);rulesSnap.save(key,value)}
+function setRulesCache(key:string,value:{rules:Rule[];providers:Provider[]}){setBounded(rulesCache,key,value,16);rulesSnap.save(key,value)}
 const rulesPrefetch=new Set<string>(),rulesPrefetched=new Set<string>()
 export function prefetchRules(active:Controller|null){
   if(!active)return;const key=sourceKey(active);hydrateRules(key);if(rulesPrefetched.has(key)||rulesPrefetch.has(key))return;rulesPrefetch.add(key)
@@ -364,7 +365,7 @@ function hydrateConns(key:string):Conn[]|undefined{
   return undefined
 }
 function setConnCache(key:string,xs:Conn[]){
-  const conns=frozenConns(xs),now=Date.now();connCache.set(key,{at:now,conns})
+  const conns=frozenConns(xs),now=Date.now();setBounded(connCache,key,{at:now,conns},16)
   if(now-connPersistedAt>10000){connPersistedAt=now;connSnap.save(key,{conns})}
 }
 const connPrefetch=new Set<string>(),connPrefetched=new Set<string>()
@@ -375,6 +376,9 @@ export function prefetchConnections(active:Controller|null){
 export function RulesPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
   const prefs=usePreferences(["interruptOnRuleDisable"])
   const rulesKey=active?sourceKey(active):"",rulesCached=hydrateRules(rulesKey),[rules,setRules]=useState<Rule[]>(rulesCached?.rules??[]),[providers,setProviders]=useState<Provider[]>(rulesCached?.providers??[]),[tab,setTab]=useState("rules"),[qRules,setQRules]=useState(""),[qProv,setQProv]=useState(""),[search,setSearch]=useState(false),[limit,setLimit]=useState(80),[pendingRules,setPendingRules]=useState<number[]>([]),[tick,setTick]=useState(0),[err,setErr]=useState(""),[visible,setVisible]=useState(selected)
+  const {scene,revision}=usePageScene()
+  scene.restore=()=>{if(selected)setVisible(true)}
+  useEffect(()=>setVisible(selected),[selected])
   useEffect(()=>{const c=hydrateRules(rulesKey);setRules(c?.rules??[]);setProviders(c?.providers??[])},[rulesKey])
   // Pull-to-refresh and effect reads share one reader. Results are published only while their
   // owner (source/version/mount generation) is current; a stale read can never overwrite newer data.
@@ -389,7 +393,7 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
   }
   useEffect(()=>{pullBox.mounted=true;return()=>{pullBox.mounted=false;pullBox.gen++;pullBox.pull=undefined}},[])
   useEffect(()=>{pullBox.gen++;pullBox.pull=undefined},[active&&sourceKey(active),version])
-  useEffect(()=>{if(!active||!visible)return;let alive=true;void reloadRules(()=>alive);return()=>{alive=false}},[active&&sourceKey(active),version,tick,visible])
+  useEffect(()=>{if(!active||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch;void reloadRules(()=>alive&&scene.active&&scene.epoch===epoch);return()=>{alive=false}},[active&&sourceKey(active),version,tick,selected,visible,revision])
   // Pull = former "全部更新" (no confirmation, same updateAllProviders semantics and failure alert) followed by
   // the former "刷新规则" re-read. The promise ends only when both have really finished or failed.
   const pullRules=():Promise<void>=>{
@@ -437,7 +441,7 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     return matches
   },[rules,qRules])
   const shownProviders=useMemo(()=>{const needle=qProv.toLowerCase();return needle?providers.filter(p=>[p.name,p.type,p.vehicleType].join(" ").toLowerCase().includes(needle)):providers},[providers,qProv])
-  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>setVisible(true),onDisappear:()=>setVisible(false),toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>savePreferences({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:<><VStack spacing={6} padding={6} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
+  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now()))setVisible(false)},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>savePreferences({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:<><VStack spacing={6} padding={6} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
       <HStack spacing={6}>
         {(["rules","providers"] as const).map(k=><Button key={k} buttonStyle="plain" action={()=>{setTab(k);setLimit(80)}}><HStack spacing={6} padding={{horizontal:9,vertical:6}} background={<RoundedRectangle cornerRadius={12} fill={tab===k?"tertiarySystemGroupedBackground":"clear"}/>}><Text font={13} fontWeight={tab===k?"semibold":"regular"} foregroundStyle={tab===k?"label":"secondaryLabel"}>{k==="rules"?"规则":"提供者"}</Text><Text font={11} foregroundStyle={tab===k?"label":"secondaryLabel"} padding={{horizontal:6,vertical:1}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill"/>}>{String(k==="rules"?rules.length:providers.length)}</Text></HStack></Button>)}
         <Spacer/>
@@ -687,9 +691,9 @@ function MoreDnsCell({title,icon}:{title:string;icon:string}) {
 const moreSnapshots=new Map<string,{core?:string;app?:string;runtime?:NikkiRuntime;running?:boolean|null}>()
 const morePrefetch=new Set<string>()
 export function prefetchMoreVersions(active:Controller|null){
- if(!active)return;const key=sourceKey(active);if(morePrefetch.has(key))return;morePrefetch.add(key)
- try{const saved=Storage.get<any>("dashboard_versions_snapshot_v1");if(saved?.source===JSON.stringify(active))moreSnapshots.set(key,{...moreSnapshots.get(key),core:saved.core,app:saved.app})}catch{}
- const remember=(x:{core?:string;app?:string})=>{const patch:typeof x={};if(x.core&&x.core!=="未提供")patch.core=x.core;if(x.app&&x.app!=="未提供")patch.app=x.app;const value={...moreSnapshots.get(key),...patch};moreSnapshots.set(key,value);try{Storage.set("dashboard_versions_snapshot_v1",{source:JSON.stringify(active),core:value.core,app:value.app})}catch{}}
+ if(!active)return;const key=sourceKey(active),snapSource=JSON.stringify(active)+controllerAuthTag(active);if(morePrefetch.has(key))return;morePrefetch.add(key)
+ try{const saved=Storage.get<any>("dashboard_versions_snapshot_v1");if(saved?.source===snapSource)moreSnapshots.set(key,{...moreSnapshots.get(key),core:saved.core,app:saved.app})}catch{}
+ const remember=(x:{core?:string;app?:string})=>{const patch:typeof x={};if(x.core&&x.core!=="未提供")patch.core=x.core;if(x.app&&x.app!=="未提供")patch.app=x.app;const value={...moreSnapshots.get(key),...patch};moreSnapshots.set(key,value);try{Storage.set("dashboard_versions_snapshot_v1",{source:snapSource,core:value.core,app:value.app})}catch{}}
  const rememberRuntime=(runtime:NikkiRuntime)=>{moreSnapshots.set(key,{...moreSnapshots.get(key),runtime,running:runtime.running})}
  prefetchNikkiManagement(active)
  void Promise.all([
@@ -697,7 +701,7 @@ export function prefetchMoreVersions(active:Controller|null){
    active.kind==="openwrt"&&active.plugin==="nikki"?loadNikkiRuntime(active).then(rememberRuntime).catch(()=>{}):Promise.resolve()
  ]).finally(()=>morePrefetch.delete(key))
 }
-export function MorePage({active,version=0,onChanged,onClose,selected=true}:{active:Controller|null;version?:number;onChanged:()=>void;onClose?:()=>void;selected?:boolean}) {
+export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected=true}:{active:Controller|null;version?:number;onChanged:()=>void;onClose?:()=>void;selected?:boolean}) {
   const p=usePreferences(["theme","defaultPage"])
   const {scene,revision}=usePageScene()
   const moreKey=active?`${sourceKey(active)}|${overviewSource(active)}`:""
@@ -1159,7 +1163,7 @@ const nikkiFileDrafts=new Map<string,{original:string;text:string}>()
 type NikkiEditResult="confirmed"|"conflict"|"timeout"|"closed"
 type NikkiPendingEdit={check:()=>void;finish:(result:NikkiEditResult)=>void}
 type NikkiEditorSession={edit:NikkiPendingEdit|null;controller:EditorController;original:string;key:string;entry:string;closed:boolean;cancel:()=>void;closedSignal:Promise<void>}
-export function NikkiFileEditor({c,base,file,done,entryKey="direct",onExit}:{c:Controller;base:NikkiManagement;file:NikkiFile;done:(saved?:boolean)=>void;entryKey?:string;onExit?:()=>void}) {
+export function NikkiFileEditor({c,base:_base,file,done,entryKey="direct",onExit}:{c:Controller;base:NikkiManagement;file:NikkiFile;done:(saved?:boolean)=>void;entryKey?:string;onExit?:()=>void}) {
   const work=useWork(c),[host]=useState({session:null as NikkiEditorSession|null,exitNotified:false,searchEpoch:0,searchContent:null as string|null,localBusy:false}),[appeared,setAppeared]=useState(false),[tick,setTick]=useState(0),[,paint]=useState(0),[loadError,setLoadError]=useState("")
   const [localBusy,setLocalBusy]=useState(false),[localError,setLocalError]=useState(""),[localNotice,setLocalNotice]=useState(""),[replacing,setReplacing]=useState(false)
   const [searching,setSearching]=useState(false),[query,setQuery]=useState(""),[replacement,setReplacement]=useState(""),[matches,setMatches]=useState<EditorTextRange[]>([]),[index,setIndex]=useState(0),[searchStatus,setSearchStatus]=useState("输入关键字后点击搜索")
@@ -1168,7 +1172,7 @@ export function NikkiFileEditor({c,base,file,done,entryKey="direct",onExit}:{c:C
   function retain(s:NikkiEditorSession){
     const text=s.controller.content
     if(text===s.original)nikkiFileDrafts.delete(s.key)
-    else nikkiFileDrafts.set(s.key,{original:s.original,text})
+    else setBounded(nikkiFileDrafts,s.key,{original:s.original,text},16)
     return text
   }
   function close(s:NikkiEditorSession|null){

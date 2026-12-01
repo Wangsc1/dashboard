@@ -4,13 +4,13 @@ import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Form, HStack, Label, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  AppEvents, Button, Form, HStack, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
   VERSION, Controller, Overview, Plugin, PLUGINS, listControllers, saveController, removeController, getActive, setActive, getSecret, getClashSecret,
   loadOverview, overviewSource, resetOverviewSampling, loadClashOverview,
-  DockerContainer, FrpInfo, FrpProxy, DockerSettings, upgradablePkgs, filterPkgs, pkgUpdateLists, pkgInstall, pkgRemove, pkgUpgrade, Pkg, loadContainerDetail, dockerContainerOp, DockerContainerDetail, dockerImageRemove, DockerImage, dockerAction, frpAction, saveFrpCommon, saveFrpProxy, deleteFrpProxy, saveDockerSettings, saveContainerPolicy, fmtUptime,
+  DockerContainer, FrpInfo, FrpProxy, DockerSettings, upgradablePkgs, filterPkgs, pkgUpdateLists, pkgInstall, pkgRemove, pkgUpgrade, Pkg, loadContainerDetail, dockerContainerOp, DockerContainerDetail, dockerImageRemove, DockerImage, dockerAction, frpAction, saveFrpCommon, saveFrpProxy, deleteFrpProxy, saveDockerSettings, saveContainerPolicy, fmtUptime, sanitizeErrorText,
 } from "./api"
 
 import { confirmed, sourceKey, SceneVisibility } from "./dashboard-model"
@@ -19,7 +19,7 @@ import { requestPlotKick } from "./plot-view"
 import { panelRowBackground, PanelSettingsSections, LogsPage, usePageColorScheme, usePreferences } from "./settings-ui"
 import { getPreferences, controllerHealth, recordEvent } from "./preferences"
 
-const msg = (e: any) => String(e?.message ?? e ?? "未知错误")
+const msg = (e: any) => sanitizeErrorText(e, "未知错误")
 
 function NoController({ onDone }: { onDone?: () => void }) {
   return <HomeCard>
@@ -186,8 +186,10 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, s
   const shownHistory=currentFrame?.histories??(sampleSource===source?histories:newHistory())
   const toggleCpu=useMemo(()=>()=>setCpuFlipped(v=>!v),[])
   const homeContent=useMemo(()=><HomeDashboard overview={shownOv} histories={shownHistory} running={showCharts&&visible} cpuFlipped={cpuFlipped} onToggleCpu={toggleCpu}/>,[shownOv,shownHistory,showCharts&&visible,cpuFlipped,toggleCpu])
-  const shownError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : err
-  const statusText = shownError ? "连接失败" : ov ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : ov ? "systemGreen" : "systemOrange"
+  const rawError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : err
+  const quietTimeout = !!shownOv && /^请求超时[。.!！]?$/.test(rawError.trim())
+  const shownError = quietTimeout ? "" : rawError
+  const statusText = shownError ? "连接失败" : shownOv ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : shownOv ? "systemGreen" : "systemOrange"
   const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} />}><Image systemName="ellipsis.circle" /></NavigationLink>),
     // Status is an overlay: only the single title participates in toolbar layout,
     // so adding the subtitle does not lift the title above other tabs' baseline.
@@ -199,7 +201,7 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, s
     <ScrollView background={HOME_BG}>
       <VStack spacing={14} padding={{horizontal:16,top:12,bottom:24}}>
         {all.length>1?<HomeCard><HStack spacing={8}><HomeBadge icon="server.rack" color="#3485eb"/><Picker title="当前路由器" pickerStyle="menu" value={active.id} onChanged={(v:string)=>{setActive(v);onSwitch()}}>{all.map(c=><Text key={c.id} tag={c.id}>{c.name}</Text>)}</Picker></HStack></HomeCard>:null}
-        {shownError&&!/^请求超时[。.!！]?$/.test(shownError.trim())?<HomeCard><HStack spacing={10}><IconBadge icon="exclamationmark.triangle.fill" color="systemRed" size={26}/><Text font={12.5} foregroundStyle="systemRed" frame={{maxWidth:"infinity",alignment:"leading"}}>{shownError}</Text></HStack></HomeCard>:null}
+        {shownError?<HomeCard><HStack spacing={10}><IconBadge icon="exclamationmark.triangle.fill" color="systemRed" size={26}/><Text font={12.5} foregroundStyle="systemRed" frame={{maxWidth:"infinity",alignment:"leading"}}>{shownError}</Text></HStack></HomeCard>:null}
         {homeContent}
         <HomeConnectionsCard count={shownOv?.connCount} onOpen={onOpenConnections}/>
       </VStack>
@@ -324,10 +326,10 @@ function DockerLogo({ size = 24, mono = false }: { size?: number; mono?: boolean
 }
 async function guarded(setBusy: (v: boolean) => void, fn: () => Promise<any>) {
   setBusy(true)
-  try { await fn() } catch (e: any) { await Dialog.alert({ title: "操作未完成", message: String(e?.message || "路由器未响应或权限不足。").slice(0, 120) }) } finally { setBusy(false) }
+  try { await fn() } catch (e: any) { await Dialog.alert({ title: "操作未完成", message: sanitizeErrorText(e, "路由器未响应或权限不足。") }) } finally { setBusy(false) }
 }
 function Field({ title, value, onChanged, keyboard }: { title: string; value: string; onChanged: (v: string) => void; keyboard?: string }) {
-  return <HStack><Text>{title}</Text><Spacer /><TextField title="" value={value} onChanged={onChanged} multilineTextAlignment="trailing" autocorrectionDisabled textInputAutocapitalization="never" /></HStack>
+  return <HStack><Text>{title}</Text><Spacer /><TextField title="" value={value} onChanged={onChanged} {...(keyboard ? { keyboardType: keyboard as any } : {})} multilineTextAlignment="trailing" autocorrectionDisabled textInputAutocapitalization="never" /></HStack>
 }
 
 const gi = (n: number) => (n / 1073741824).toFixed(2) + " GiB"
@@ -467,7 +469,7 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
   const {value:d,error:err}=useRouterDetail(active,`container:${x.id}`,()=>loadContainerDetail(active,x.id),tick,0,page)
   const [policy,setPolicy]=useState(()=>peekDetail<DockerContainerDetail>(active,`container:${x.id}`)?.policy??""),[orig,setOrig]=useState(policy),[busy,setBusy]=useState(false)
   useEffect(()=>{if(d&&policy===orig){setPolicy(d.policy);setOrig(d.policy)}},[d])
-  const op = (label: string, effect: string, fn: () => Promise<any>, leave = false) => guarded(setBusy, async () => { if (await confirmed(`${active.name} · ${x.name}`, effect, fn)) { if (leave) dismiss(); else setTimeout(() => setTick(t => t + 1), 800) } })
+  const op = (effect: string, fn: () => Promise<any>, leave = false) => guarded(setBusy, async () => { if (await confirmed(`${active.name} · ${x.name}`, effect, fn)) { if (leave) dismiss(); else setTimeout(() => setTick(t => t + 1), 800) } })
   const save = () => guarded(setBusy, async () => { await confirmed(`${active.name} · ${x.name}`, `将重启策略改为 ${policy}，不重启容器。`, () => detailWrite(active,"docker",() => saveContainerPolicy(active, x.id, policy))); setOrig(policy) })
   const stateColor = d ? (d.paused ? "systemOrange" : d.state === "running" ? "systemGreen" : "systemGray") : "systemGray"
   const stateLabel = d ? (d.paused ? "paused" : d.state) : ""
@@ -495,14 +497,14 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
     {d ? <Section listRowBackground={panelRowBackground()} header={<Text>快捷控制</Text>}>
       <VStack spacing={8} padding={{ vertical: 4 }}>
         <HStack spacing={8}>
-          <ActionTile title={d.paused ? "恢复" : "暂停"} icon={d.paused ? "play.fill" : "pause.fill"} color="systemOrange" disabled={busy} action={() => op("", `${d.paused ? "恢复" : "暂停"}容器。`, () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, d.paused ? "unpause" : "pause")))} />
-          <ActionTile title="重启" icon="arrow.clockwise" color="systemBlue" disabled={busy} action={() => op("", "重启容器；服务会短暂中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "restart")))} />
-          <ActionTile title="停止" icon="stop.fill" color="systemRed" disabled={busy} action={() => op("", "停止容器；服务会中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "stop")))} />
+          <ActionTile title={d.paused ? "恢复" : "暂停"} icon={d.paused ? "play.fill" : "pause.fill"} color="systemOrange" disabled={busy} action={() => op(`${d.paused ? "恢复" : "暂停"}容器。`, () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, d.paused ? "unpause" : "pause")))} />
+          <ActionTile title="重启" icon="arrow.clockwise" color="systemBlue" disabled={busy} action={() => op("重启容器；服务会短暂中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "restart")))} />
+          <ActionTile title="停止" icon="stop.fill" color="systemRed" disabled={busy} action={() => op("停止容器；服务会中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "stop")))} />
         </HStack>
         <HStack spacing={8}>
-          <ActionTile title="强制结束" icon="bolt.slash.fill" color="systemRed" disabled={busy} action={() => op("", "向容器发送 KILL 信号，立即终止进程。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "kill")))} />
-          <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy} action={() => op("", "删除容器（需先停止）；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "remove")), true)} />
-          <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy} action={() => op("", "强制删除容器，即使正在运行；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "force-remove")), true)} />
+          <ActionTile title="强制结束" icon="bolt.slash.fill" color="systemRed" disabled={busy} action={() => op("向容器发送 KILL 信号，立即终止进程。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "kill")))} />
+          <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy} action={() => op("删除容器（需先停止）；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "remove")), true)} />
+          <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy} action={() => op("强制删除容器，即使正在运行；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "force-remove")), true)} />
         </HStack>
       </VStack>
     </Section> : null}
@@ -642,7 +644,7 @@ function FrpCommonPage({ active, info, onDone }: { active: Controller; info: Frp
   return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="服务端参数" navigationBarTitleDisplayMode="inline">
     <Section listRowBackground={panelRowBackground()}>
       <Field title="服务器地址" value={addr} onChanged={setAddr} />
-      <Field title="服务器端口" value={port} onChanged={setPort} />
+      <Field title="服务器端口" value={port} onChanged={setPort} keyboard="numberPad" />
       <Toggle title="启用 TLS" value={tls} onChanged={setTls} />
       <Field title="Token" value={token} onChanged={setToken} />
 
@@ -666,8 +668,8 @@ function FrpProxyPage({ active, initial, onDone }: { active: Controller; initial
       <Field title="名称" value={name} onChanged={setName} />
       <Picker title="类型" pickerStyle="menu" value={type} onChanged={setType}><Text tag="tcp">TCP</Text><Text tag="udp">UDP</Text></Picker>
       <Field title="本地 IP" value={lip} onChanged={setLip} />
-      <Field title="本地端口" value={lport} onChanged={setLport} />
-      <Field title="远程端口" value={rport} onChanged={setRport} />
+      <Field title="本地端口" value={lport} onChanged={setLport} keyboard="numberPad" />
+      <Field title="远程端口" value={rport} onChanged={setRport} keyboard="numberPad" />
     </Section>
     <Section listRowBackground={panelRowBackground()}><Button title="保存" disabled={busy} action={save} /></Section>
   </Form>
@@ -691,12 +693,12 @@ function PkgRow({ p, actions }: { p: Pkg; actions: any[] }) {
 function SoftwarePage({ active }: { active: Controller }) {
   const page=useDetailPage()
   const [tab, setTab] = useState<"available" | "installed" | "updates">("installed")
-  const [q, setQ] = useState(""), [url, setUrl] = useState(""), [limit, setLimit] = useState(100), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [log, setLog] = useState(""), [tick, setTick] = useState(0)
+  const [q, setQ] = useState(""), [url, setUrl] = useState(""), [limit, setLimit] = useState(100), [busy, setBusy] = useState(false), [log, setLog] = useState(""), [tick, setTick] = useState(0)
   const {value:installedData,error:installedError}=useRouterDetail(active,"installed",()=>detailReads.installed(active),tick,0,page)
   const {value:available,error:availableError}=useRouterDetail(active,"available",()=>detailReads.available(active),tick,0,page)
-  const {value:diskData}=useRouterDetail(active,"disk",()=>detailReads.disk(active),tick,0,page)
+  const {value:diskData,error:diskError}=useRouterDetail(active,"disk",()=>detailReads.disk(active),tick,0,page)
   const installed=installedData??[]
-  const disk=diskData?`${Math.round(diskData.used/diskData.size*100)}% 已用（${mib(diskData.used)} / ${mib(diskData.size)}，剩余 ${mib(diskData.avail)}）`:""
+  const disk=diskData&&diskData.size>0?`${Math.round(diskData.used/diskData.size*100)}% 已用（${mib(diskData.used)} / ${mib(diskData.size)}，剩余 ${mib(diskData.avail)}）`:""
   const updates = available ? upgradablePkgs(installed, available) : []
   const installedNames = new Set<string>(), updatesByName = new Map<string, Pkg>()
   if (tab === "available") {
@@ -721,14 +723,13 @@ function SoftwarePage({ active }: { active: Controller }) {
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="软件管理" navigationBarTitleDisplayMode="inline">
     {installedError||availableError?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{installedError||availableError}</Text></Section>:null}
-    {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     <Section listRowBackground={panelRowBackground()} header={<Text>空间与概览</Text>} footer={<Text>软件包操作可能破坏系统，请谨慎。</Text>}>
       <VStack alignment="leading" spacing={10} padding={{ vertical: 4 }}>
         <HStack spacing={10}>
           <IconBadge icon="internaldrive" color={diskColor} size={30} />
           <VStack alignment="leading" spacing={2}>
             <Text font={14.5} fontWeight="semibold" foregroundStyle="label">存储空间</Text>
-            <Text font={11.5} foregroundStyle="secondaryLabel">{disk || (diskData === undefined ? "正在读取…" : "-")}</Text>
+            <Text font={11.5} foregroundStyle="secondaryLabel">{disk || (diskError ? "容量读取失败" : diskData === undefined ? "正在读取…" : "容量未提供")}</Text>
           </VStack>
           <Spacer />
           {diskData ? <MiniPill text={`${Math.round(diskRatio * 100)}%`} color={diskColor} /> : null}
@@ -998,7 +999,8 @@ function Root() {
     if (!active || active.kind !== "openwrt") return
     return startOverviewSampling(active, foreground)
   }, [homeSource])
-  useEffect(() => { prefetchProxies(active); prefetchRules(active); prefetchConnections(active); prefetchMoreVersions(active) }, [active?.id, version])
+  const tabKey = active ? sourceKey(active) : "empty"
+  useEffect(() => { prefetchProxies(active); prefetchRules(active); prefetchConnections(active); prefetchMoreVersions(active) }, [tabKey, version])
 
   return <TabView selection={selection} symbolVariant="none" font={14} foregroundStyle={MAIN_FG}>
     <Tab key="home" title="主页" systemImage="apple.homekit" value="home">
@@ -1008,12 +1010,12 @@ function Root() {
     </Tab>
     <Tab key="proxies" title="代理" systemImage="network" value="proxies">
       <NavigationStack key="proxies-stack">
-        {tab === "proxies" ? <ProxiesPage selected onClose={dismiss} key={`proxies:${active?.id ?? "empty"}`} active={active} version={version} /> : null}
+        {tab === "proxies" ? <ProxiesPage selected onClose={dismiss} key={`proxies:${tabKey}`} active={active} version={version} /> : null}
       </NavigationStack>
     </Tab>
     <Tab key="rules" title="规则" systemImage="shuffle" value="rules">
       <NavigationStack key="rules-stack">
-        {tab === "rules" ? <RulesPage selected onClose={dismiss} key={`rules:${active?.id ?? "empty"}`} active={active} version={version} /> : null}
+        {tab === "rules" ? <RulesPage selected onClose={dismiss} key={`rules:${tabKey}`} active={active} version={version} /> : null}
       </NavigationStack>
     </Tab>
     <Tab key="connections" title="连接" systemImage="arrowshape.zigzag.forward" value="connections">
@@ -1021,12 +1023,12 @@ function Root() {
         {/* Native selection can reveal this stack before Root's JS update.
             Keep its shell/content present; selected/visibility own polling, not mounting.
             Full source identity prevents a retained first frame from showing another endpoint. */}
-        <ConnectionsPage selected={tab === "connections"} onClose={dismiss} key={`connections:${active ? sourceKey(active) : "empty"}`} active={active} version={version} />
+        <ConnectionsPage selected={tab === "connections"} onClose={dismiss} key={`connections:${tabKey}`} active={active} version={version} />
       </NavigationStack>
     </Tab>
     <Tab key="more" title="更多" systemImage="square.split.2x2" value="more">
       <NavigationStack key="more-stack" background="systemGroupedBackground" scrollContentBackground="hidden">
-        <MorePage selected={tab === "more"} onClose={dismiss} key={`more:${active?.id ?? "empty"}`} active={active} version={version} onChanged={bump} />
+        <MorePage selected={tab === "more"} onClose={dismiss} key={`more:${tabKey}`} active={active} version={version} onChanged={bump} />
       </NavigationStack>
     </Tab>
   </TabView>

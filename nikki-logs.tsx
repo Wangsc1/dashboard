@@ -1,12 +1,12 @@
-import { AppEvents, Button, Form, HStack, Image, Section, Spacer, Text, ScrollView, RoundedRectangle, VStack, useEffect, useState } from "scripting"
-import { Controller, NikkiLogKind, readNikkiLog } from "./api"
+import { AppEvents, Button, Form, HStack, Image, Section, Text, ScrollView, RoundedRectangle, VStack, useEffect, useState } from "scripting"
+import { Controller, NikkiLogKind, readNikkiLog, overviewSource } from "./api"
 import { useDetailPage } from "./router-details"
 import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
 const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
 export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
-  const page=useDetailPage(),source=JSON.stringify(c)+kind
+  const page=useDetailPage(),source=`${overviewSource(c)}:${kind}`
   const [view,setView]=useState({source,text:"",status:"尚未读取",loaded:false,busy:false,mtime:null as number|null})
   const [owner]=useState({source,refresh:()=>{}})
   owner.source=source

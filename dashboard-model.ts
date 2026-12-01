@@ -1,6 +1,6 @@
-import { Conn, Controller, Group } from "./api"
+import { Conn, Controller, Group, controllerAuthTag } from "./api"
 import { getPreferences } from "./preferences"
-export function sourceKey(c: Controller) { return [c.id, c.url, c.plugin, c.auto, c.cport].join("|") }
+export function sourceKey(c: Controller) { return [c.id, c.url, c.plugin, c.auto, c.cport].join("|") + controllerAuthTag(c) }
 export function selectable(g: Group) { return ["Selector","URLTest","Fallback"].includes(g.type) }
 export function sortedNodes(g: Group, delays = g.delays) {
   const xs = [...g.all], sort = getPreferences().nodeSort

@@ -10,7 +10,7 @@ export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(sh
   useEffect(() => subscribePreferences(() => { const next = getPreferences().theme; setTheme(prev => prev === next ? prev : next) }), [])
   useEffect(() => {
     const active = (phase: string) => {
-      if (phase === "active") setResume({ scheme: Device.colorScheme === "dark" ? "dark" : "light" })
+      if (phase === "active") setResume({ scheme: Device?.colorScheme === "dark" ? "dark" : "light" })
     }
     const visible = (shown: boolean) => {
       AppEvents.scenePhase.removeListener(active)
@@ -101,7 +101,7 @@ export function HomeCard({children,onOpen,fixedHeight}:{children?:any;onOpen?:()
   return <VStack alignment="leading" spacing={fixedHeight!==undefined?0:12} foregroundStyle={INK} font={13}
     modifiers={onOpen?shell.overlay(<RoundedRectangle cornerRadius={CARD_RADIUS} fill="clear" contentShape="rect" onTapGesture={onOpen}/>):shell}>{children}</VStack>
 }
-export function MetricNumber({value,unit="",pointSize=16,tone="label",digits=0,running=true}:{running?:boolean;value?:number;unit?:string;pointSize?:number;tone?:any;digits?:number}) {
+export function MetricNumber({value,unit="",pointSize=16,tone="label",digits=0,running:_running=true}:{running?:boolean;value?:number;unit?:string;pointSize?:number;tone?:any;digits?:number}) {
   const shown=value===undefined||!Number.isFinite(value)?"--":value.toFixed(digits)
   return <Text font={pointSize} fontWeight="semibold" foregroundStyle={tone} monospacedDigit lineLimit={1} minimumScaleFactor={0.65}>{`${shown}${unit}`}</Text>
 }
@@ -215,8 +215,9 @@ export function RamCard({w,running=true}:{w?:WrtInfo;running?:boolean}) {
 }
 export function LoadCard({w}:{w?:WrtInfo}) {
   const [,repaint]=useState(0)
+  const systemScheme=useColorScheme()
   useEffect(()=>subscribePreferences(()=>repaint(n=>n+1)),[])
-  const pref=getPreferences().theme,scheme=pref==="system"?useColorScheme():pref
+  const pref=getPreferences().theme,scheme=pref==="system"?systemScheme:pref
   const cores=w?.cpus?.filter(c=>c.id!=='cpu').length
   const values=[0,1,2].map(i=>w?.load[i]),tones=LOAD_TONES[scheme]
   return <CompactMetricCard heading="负载" icon="speedometer" iconColor="#d97706"

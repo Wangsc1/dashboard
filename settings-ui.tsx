@@ -2,8 +2,8 @@ import { NikkiLogPage, nikkiLogTitles } from "./nikki-logs"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, tintSurface, usePageColorScheme } from "./home-ui"
 export { usePageColorScheme }
 import { useDetailPage } from "./router-details"
-import { NavigationLink, AppEvents, Device, useColorScheme, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
-import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch } from "./api"
+import { NavigationLink, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
+import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch, controllerAuthTag } from "./api"
 import { Preferences, AppLog, LogLevel, getPreferences, savePreferences, subscribePreferences, getLogs, clearLogs, exportLogs, logTime, getHeaderText, saveHeaders, clearImageCache } from "./preferences"
 
 const prefChanged = (a: unknown, b: unknown) => a !== b && (typeof a !== "object" || typeof b !== "object" || a === null || b === null || JSON.stringify(a) !== JSON.stringify(b))
@@ -233,7 +233,7 @@ export function KernelConfigPage({ c }: { c: Controller }) {
   type Session = { source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
   const [holder] = useState<{ current: Session | null }>({ current: null })
   const [, redraw] = useState(0)
-  const source = JSON.stringify(c)
+  const source = JSON.stringify(c) + controllerAuthTag(c)
   if (holder.current?.source !== source) holder.current = { source, controller: { ...c }, active: true, cfg: cachedKernelConfig(c), dirty: {}, revisions: {}, pending: new Map(), errors: {}, loading: true, saving: false }
   const session = holder.current!
   const current = () => session.active && holder.current === session
@@ -438,7 +438,7 @@ export function TestURLField() {
       <IconBadge icon="network" color="systemBlue" size={26} />
       <VStack alignment="leading" spacing={1}>
         <Text font={14.5} fontWeight="semibold" foregroundStyle="label">测速链接</Text>
-        <Text font={11} foregroundStyle="secondaryLabel">策略组未指定时使用</Text>
+        <Text font={11} foregroundStyle="secondaryLabel">节点与策略组测速统一使用</Text>
       </VStack>
       <Spacer />
       <Menu label={<HStack spacing={3} padding={{ horizontal: 8, vertical: 4 }} background={<RoundedRectangle cornerRadius={8} fill={tintSurface("systemBlue", 0.11, 0.20)} />}><Text font={11.5} fontWeight="medium" foregroundStyle="systemBlue">常用</Text><Image systemName="chevron.up.chevron.down" font={9.5} foregroundStyle="systemBlue" /></HStack>}>

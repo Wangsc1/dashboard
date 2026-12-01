@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.147"
+export const VERSION = "1.148"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -142,6 +142,27 @@ export function overviewSource(c:Controller):string {
   const identities=sourceIds.get(c.id)??[],prior=identities.find(x=>x.signature===signature);if(prior)return prior.token
   const token="wrt-source-"+(++sourceSerial);sourceIds.set(c.id,[...identities,{signature,token}].slice(-8));return token
 }
+// Opaque credential-change tag: empty for initial credentials (preserving cold-start
+// snapshot keys), non-empty opaque ordinal when secrets or custom headers change at runtime.
+let authTagSerial = 0
+const authTags = new Map<string,{signature:string;tag:string}[]>()
+export function controllerAuthTag(c:Controller):string {
+  const signature=JSON.stringify([getSecret(c.id),getClashSecret(c.id),customHeaders()])
+  const entries=authTags.get(c.id)
+  if(!entries){
+    if(authTags.size>=32)authTags.delete(authTags.keys().next().value!)
+    authTags.set(c.id,[{signature,tag:""}])
+    return ""
+  }
+  const hit=entries.find(x=>x.signature===signature)
+  if(hit)return hit.tag
+  const tag="|#auth-"+(++authTagSerial)
+  authTags.set(c.id,[...entries,{signature,tag}].slice(-8))
+  return tag
+}
+function clashStateKey(c:Controller):string {
+  return JSON.stringify(c)+controllerAuthTag(c)
+}
 const NULL_SID = "00000000000000000000000000000000"
 const sessions: Record<string, { sid: string; at: number; source:string; auth?:string }> = {}
 async function ubusRaw(c: Controller, sid: string, obj: string, method: string, params: any, timeout?: number): Promise<any> {
@@ -155,6 +176,18 @@ function rpcFailure(message:string,kind:RpcFailureKind,code?:unknown):Error {
   rpcFailures.set(error,{kind,code:typeof code==="number"&&Number.isSafeInteger(code)&&Math.abs(code)<=2147483648?code:undefined})
   return error
 }
+export function sanitizeErrorText(error: unknown, fallback = "路由器未响应或权限不足。"): string {
+  const raw = String((error as any)?.message ?? error ?? "").trim()
+  if (!raw || /^\s*<(?:!doctype html|html)/i.test(raw)) return fallback
+  const cleaned = raw
+    .replace(/https?:\/\/[^\s"'<>)]+/gi, "[已隐藏地址]")
+    .replace(/\b(sessionid|token|secret|password|authorization|api_secret|key)\s*([=:])\s*[^\s&"',;]+/gi, "$1$2***")
+    .replace(/\bBearer\s+[^\s"',;]+/gi, "Bearer ***")
+    .replace(/\b(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b/g, "$1*.*")
+    .replace(/\s+/g, " ")
+    .trim()
+  return (cleaned || fallback).slice(0, 120)
+}
 async function ubusRequest(c: Controller, sid: string, obj: string, method: string, params: any, timeout?: number): Promise<any> {
   const r = await fetch(c.url + "/ubus", {
     method: "POST", headers: { ...customHeaders(), "Content-Type": "application/json" }, allowInsecureRequest: true, timeout: timeout ?? getPreferences().requestTimeout,
@@ -164,7 +197,7 @@ async function ubusRequest(c: Controller, sid: string, obj: string, method: stri
   if (!r.ok) throw rpcFailure(`请求失败 HTTP ${r.status}`,"http",r.status)
   let j: any
   try { j = JSON.parse(await r.text()) } catch { throw rpcFailure("返回内容不是 ubus 接口，请确认地址是 LuCI 后台（如 http://路由器IP）","body") }
-  if (j.error) throw rpcFailure("ubus 错误：" + (j.error.message ?? "未知"),"jsonrpc",j.error.code)
+  if (j.error) throw rpcFailure("ubus 错误：" + sanitizeErrorText(j.error.message ?? "未知", "未知"),"jsonrpc",j.error.code)
   const res = j.result
   if (!Array.isArray(res)) throw rpcFailure("ubus 返回异常","shape")
   if (res[0] === 6) throw rpcFailure("ACCESS","ubus",6)
@@ -312,7 +345,7 @@ async function wrtOverview(c: Controller, signal?: AbortController["signal"], ke
   const cached=slowCache[key], stale=!cached||Date.now()-cached.at>60000
   const epoch=samplingEpoch[key]??0, sampler=cpuSamplers[key]??(cpuSamplers[key]=new CpuSampler())
   if(Object.keys(cpuSamplers).length>16){const old=Object.keys(cpuSamplers).find(k=>k!==key);if(old){delete cpuSamplers[old];delete ratePrevious[old];delete slowCache[old];cpuInfoCache[old]?.abort?.abort();delete cpuInfoCache[old]}}
-  const zones=cached?.thermal??[]
+  const zones=cached?.thermal??["thermal_zone0","thermal_zone1","thermal_zone2","thermal_zone3"]
   const calls:UbusCall[]=[
     ["system","info"],["network.device","status"],["file","read",{path:"/proc/stat"}],["file","read",{path:"/proc/sys/net/netfilter/nf_conntrack_count"}],
     ...zones.flatMap(z=>[["file","read",{path:`/sys/class/thermal/${z}/type`}],["file","read",{path:`/sys/class/thermal/${z}/temp`}]] as UbusCall[]),
@@ -342,7 +375,8 @@ async function wrtOverview(c: Controller, signal?: AbortController["signal"], ke
   if(!keep)ratePrevious[key]={t:now,rx,tx,up,down,uptime:num(info.uptime)}
   const cpus=sampler.sample(String(stat.data??""),typeof info.uptime==="number"?info.uptime:undefined),meta=cpuInfoSnapshot(c,cpus.filter(x=>x.id!=="cpu").map(x=>x.id),epoch,rebooted,key)
   let temperature:number|undefined
-  for(let i=0;i<zones.length;i++){const value=thermalCelsius(String(r[4+i*2]?.data??""),String(r[5+i*2]?.data??""));if(value!==undefined){temperature=value;break}}
+  const confirmedZones=stale?new Set(slow.thermal):null
+  for(let i=0;i<zones.length;i++){if(confirmedZones&&!confirmedZones.has(zones[i]))continue;const value=thermalCelsius(String(r[4+i*2]?.data??""),String(r[5+i*2]?.data??""));if(value!==undefined){temperature=value;break}}
   return {version:String(board.release?.description??""),mode:"",traffic:{up,down},upTotal:tx,downTotal:rx,
     connCount:parseInt(String(ct.data??"0"),10)||0,
     wrt:{model:String(board.model??board.hostname??""),release:String(board.release?.description??""),uptime:num(info.uptime),
@@ -418,8 +452,8 @@ export async function loadOverview(c: Controller): Promise<Overview> {
   } catch (e) { controllerHealth[c.id] = false; throw e }
 }
 const observedModes=new Map<string,{mode:string;at:number}>()
-export function lastControllerMode(c:Controller):string|null {const x=observedModes.get(JSON.stringify(c));return x&&Date.now()-x.at<60000?x.mode:null}
-function observeMode(c:Controller,mode:unknown){if(typeof mode!=="string"||!mode)return;if(observedModes.size>30)observedModes.clear();observedModes.set(JSON.stringify(c),{mode,at:Date.now()})}
+export function lastControllerMode(c:Controller):string|null {const x=observedModes.get(clashStateKey(c));return x&&Date.now()-x.at<60000?x.mode:null}
+function observeMode(c:Controller,mode:unknown){if(typeof mode!=="string"||!mode)return;if(observedModes.size>30)observedModes.clear();observedModes.set(clashStateKey(c),{mode,at:Date.now()})}
 export async function loadClashOverview(c0: Controller): Promise<Overview> {
   const c = await cc(c0)
   {
@@ -590,14 +624,14 @@ export async function loadProxyNode(c0: Controller, name: string, target: ProxyT
   return detail
 }
 export async function testProxyNode(c0: Controller, name: string, target: ProxyTestTarget = { name }): Promise<number> {
-  const c = await cc(c0), prefs = getPreferences(), timeout = Math.min(2000, prefs.testTimeout)
+  const c = await cc(c0), prefs = getPreferences(), timeout = prefs.testTimeout
   const j = await delayRequest(c, `${proxyNodeDelayPath(target)}?url=${enc(prefs.testURL)}&timeout=${timeout}`, timeout)
   if (typeof j?.delay !== "number" || !Number.isFinite(j.delay) || j.delay <= 0) throw new ControllerHTTPError("延迟测试失败：内核未返回有效延迟")
   return j.delay
 }
 export async function testGroup(c0: Controller, g: Group, onProgress?: (name: string, delay: number) => void, canStart?: () => boolean): Promise<Record<string, number>> {
   const c = await cc(c0)
-  const prefs = getPreferences(), testURL = prefs.testURL, timeout = Math.min(2000, prefs.testTimeout)
+  const prefs = getPreferences(), testURL = prefs.testURL, timeout = prefs.testTimeout
   const names = [...new Set(g.now && g.all.includes(g.now) ? [g.now, ...g.all] : g.all)]
   const res = await probeNodes(c, names, testURL, timeout, g.testTargets, onProgress, canStart)
   recordEvent("test", Object.values(res).some(v => v > 0))
@@ -686,13 +720,13 @@ function rememberKernelConfig(c: Controller, cfg: any) {
     if (typeof cfg.tun.enable === "boolean") snap.tun.enable = cfg.tun.enable
     if (typeof cfg.tun.stack === "string") snap.tun.stack = cfg.tun.stack
   }
-  const key = JSON.stringify(c)
+  const key = clashStateKey(c)
   if (!Object.keys(snap).length) { kernelConfigSnapshots.delete(key); return }
   if (kernelConfigSnapshots.size > 30 && !kernelConfigSnapshots.has(key)) kernelConfigSnapshots.clear()
   kernelConfigSnapshots.set(key, snap)
 }
-export function cachedKernelConfig(c: Controller): ClashConfig | null { const x = kernelConfigSnapshots.get(JSON.stringify(c)); return x ? { ...x, ...(x.tun ? { tun: { ...x.tun } } : {}) } : null }
-export function forgetKernelConfig(c: Controller) { kernelConfigSnapshots.delete(JSON.stringify(c)) }
+export function cachedKernelConfig(c: Controller): ClashConfig | null { const x = kernelConfigSnapshots.get(clashStateKey(c)); return x ? { ...x, ...(x.tun ? { tun: { ...x.tun } } : {}) } : null }
+export function forgetKernelConfig(c: Controller) { kernelConfigSnapshots.delete(clashStateKey(c)) }
 export async function loadConfig(c: Controller): Promise<ClashConfig> { const cfg=await http(await cc(c), "/configs");observeMode(c,cfg.mode);rememberKernelConfig(c,cfg);return cfg }
 export function validateConfigPatch(patch: Partial<ClashConfig>): Partial<ClashConfig> {
   const out: any = {}
@@ -747,7 +781,7 @@ export function delayColor(ms: number | undefined): string {
   if (ms === undefined) return "secondaryLabel"
   if (ms <= 0) return "systemRed"
   const p = getPreferences()
-  return ms < p.delayGreen ? "systemGreen" : ms <= p.delayRed ? "systemYellow" : "systemRed"
+  return ms < p.delayGreen ? "systemGreen" : ms <= p.delayRed ? "systemOrange" : "systemRed"
 }
 
 export interface Provider { name: string; type: string; vehicleType: string; count: number | null; updatedAt: string; behavior?: string; format?: string }
@@ -1056,7 +1090,24 @@ export function nikkiFilePath(key:string) {
   return nikkiFail("配置来源无效")
 }
 function canonical(v:any):string { if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";if(v&&typeof v==="object")return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";return JSON.stringify(v) }
-async function nikkiSession(c:Controller) { requireNikki(c); if(!sessions[c.id]||sessions[c.id].source!==[c.url,c.username].join("|")||Date.now()-sessions[c.id].at>50*60*1000)await wrtLogin(c);if(sessions[c.id]?.source!==[c.url,c.username].join("|"))return nikkiFail("认证来源已改变，请重试");return sessions[c.id].sid }
+async function nikkiSession(c:Controller) {
+  requireNikki(c)
+  const src=[c.url,c.username].join("|"),auth=overviewSource(c)
+  if(!sessions[c.id]||sessions[c.id].source!==src||sessions[c.id].auth!==auth||Date.now()-sessions[c.id].at>50*60*1000)await wrtLogin(c)
+  if(sessions[c.id]?.source!==src||sessions[c.id]?.auth!==auth)return nikkiFail("认证来源已改变，请重试")
+  return sessions[c.id].sid
+}
+async function nikkiDownload(c:Controller,path:string):Promise<any> {
+  for(let attempt=0;attempt<2;attempt++){
+    const cachedAt=sessions[c.id]?.at??0
+    const sid=await nikkiSession(c)
+    const reused=cachedAt>0&&sessions[c.id]?.at===cachedAt&&Date.now()-cachedAt>2000
+    const r=await fetch(c.url+"/cgi-bin/cgi-download",{method:"POST",headers:{...customHeaders(),"Content-Type":"application/x-www-form-urlencoded"},body:"sessionid="+enc(sid)+"&path="+enc(path),allowInsecureRequest:true,timeout:getPreferences().requestTimeout} as any)
+    if(r.status===403&&attempt===0&&reused){delete sessions[c.id];continue}
+    return r
+  }
+  return {ok:false,status:403}
+}
 // Read-only requests may refresh an expired shared login; writes below never replay.
 async function nikkiRead(c:Controller,obj:string,method:string,args:any) {await nikkiSession(c);return ubus(c,obj,method,args)}
 async function nikkiExclusive<T>(c:Controller,fn:()=>Promise<T>):Promise<T> {
@@ -1201,8 +1252,7 @@ async function nikkiRegularFile(c:Controller,key:string) {
 // LuCI fs.read_direct -> cgi-io download streams to EOF. file.read is NOT a full-file API:
 // rpcd file.c uses a single read(st_size), 4096 for size=0, and rejects >=256KiB.
 export async function readNikkiFile(c:Controller,key:string):Promise<string> {
-  requireNikki(c);const path=nikkiFilePath(key),before=await nikkiRegularFile(c,key),sid=await nikkiSession(c)
-  const r=await fetch(c.url+"/cgi-bin/cgi-download",{method:"POST",headers:{...customHeaders(),"Content-Type":"application/x-www-form-urlencoded"},body:"sessionid="+enc(sid)+"&path="+enc(path),allowInsecureRequest:true,timeout:getPreferences().requestTimeout} as any)
+  requireNikki(c);const path=nikkiFilePath(key),before=await nikkiRegularFile(c,key),r=await nikkiDownload(c,path)
   if(!r.ok)return nikkiFail("完整文件读取失败：需要 LuCI cgi-download 及该路径的读取权限；不回退到截断读取")
   const text=await r.text(),after=await nikkiRegularFile(c,key)
   if(utf8Length(text)!==before.size||before.size!==after.size||before.mtime!==after.mtime)return nikkiFail("文件未完整读取、编码不是UTF-8或读取期间已改变，请重试")
@@ -1222,9 +1272,8 @@ export async function readNikkiLog(c:Controller,kind:NikkiLogKind,current:()=>bo
     if(!current())throw new Error("stale")
     if(info.type!=="file"||!Number.isInteger(info.size)||info.size<0)throw new Error("shape")
     if(info.size>2*1024*1024)throw new Error("large")
-    const sid=await nikkiSession(c)
     if(!current())throw new Error("stale")
-    const r=await fetch(c.url+"/cgi-bin/cgi-download",{method:"POST",headers:{...customHeaders(),"Content-Type":"application/x-www-form-urlencoded"},body:"sessionid="+enc(sid)+"&path="+enc(path),allowInsecureRequest:true,timeout:getPreferences().requestTimeout} as any)
+    const r=await nikkiDownload(c,path)
     if(!r.ok)throw new Error("read")
     const text=await r.text()
     if(utf8Length(text)>2*1024*1024)throw new Error("large")
@@ -1295,6 +1344,8 @@ const okName = (v: string) => /^[A-Za-z0-9_.-]{1,40}$/.test(v)
 const okHost = (v: string) => /^[A-Za-z0-9._:-]{1,253}$/.test(v)
 const okPort = (v: string) => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535
 async function uciCommit(c: Controller, config: string, steps: (() => Promise<any>)[]) {
+  const ch = await ubus(c, "uci", "changes", { config }).catch(() => null)
+  if (Array.isArray(ch?.changes) && ch.changes.length > 0) throw new Error(`存在未提交的 ${config} 改动，请先处理暂存改动后再保存`)
   try { for (const f of steps) await f(); await ubus(c, "uci", "commit", { config }) }
   catch (e) { try { await ubus(c, "uci", "revert", { config }) } catch {} throw e }
 }
@@ -1303,8 +1354,12 @@ export async function saveFrpCommon(c: Controller, v: { addr: string; port: stri
   if (v.token !== undefined && !/^[\x21-\x7e]{0,128}$/.test(v.token)) throw new Error("Token 含非法字符")
   const values: Record<string, string> = { server_addr: v.addr, server_port: v.port, tls_enable: v.tls ? "true" : "false" }
   if (v.token) values.token = v.token
-  const steps: (() => Promise<any>)[] = [() => ubus(c, "uci", "set", { config: "frpc", section: "common", values })]
-  if (v.token === "") steps.push(() => ubus(c, "uci", "delete", { config: "frpc", section: "common", options: ["token"] }).catch(() => {}))
+  let hasCommon = true
+  try { const got = await ubus(c, "uci", "get", { config: "frpc", section: "common" }); if (got && "values" in got && !got.values) hasCommon = false } catch { hasCommon = false }
+  const steps: (() => Promise<any>)[] = [() => hasCommon
+    ? ubus(c, "uci", "set", { config: "frpc", section: "common", values })
+    : ubus(c, "uci", "add", { config: "frpc", type: "conf", name: "common", values })]
+  if (v.token === "" && hasCommon) steps.push(() => ubus(c, "uci", "delete", { config: "frpc", section: "common", options: ["token"] }).catch(() => {}))
   await uciCommit(c, "frpc", steps)
   await frpAction(c, "restart")
 }
@@ -1423,6 +1478,8 @@ export async function loadAvailablePkgs(c: Controller, force = false): Promise<P
   const list = parsePkgs(await pkgExec(c, ["list-available"], 120), false)
   list.sort((a, b) => a.name.localeCompare(b.name))
   if(overviewSource(c)!==key)throw new Error("来源或读取代次已改变")
+  const keys = Object.keys(availableCache)
+  if (!availableCache[key] && keys.length >= 8) { const oldest = keys.find(k => k !== key); if (oldest) delete availableCache[oldest] }
   availableCache[key] = { at: Date.now(), list }
   return list
 }

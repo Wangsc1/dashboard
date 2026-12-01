@@ -1,5 +1,5 @@
 // Pure differential oracle: execute unchanged Web algorithm, compare native geometry and draw commands.
-const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),ts=require('/tmp/chk/node_modules/typescript')
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),ts=require(process.env.TYPESCRIPT_PATH||'/tmp/chk/node_modules/typescript')
 function moduleAt(name){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(__dirname+'/../'+name+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports:m.exports,module:m});return m.exports}
 // Deterministic native geometry/draw-command regression. The golden digests were recorded while
 // the retired Web implementation still matched this port exactly (20 geometry+command steps).

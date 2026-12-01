@@ -335,7 +335,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     responder = u => u.includes('/group/') ? { body: { C: 41 } } : u.includes('/proxies/C/') ? { status: 504 } : { body: { delay: 23 } }
     const seen = []; const result = await api.testGroup(c, { name: 'G', all: ['A', 'B', 'C'] }, (n, d) => seen.push([n, d]))
     assert.equal(result.A, 23); assert.equal(result.B, 23); assert.equal(result.C, 0); assert.equal(seen.length, 3); assert.ok(seen.some(([n,d]) => n === 'C' && d === 0)); assert.equal(calls.filter(x => x.url.includes('/group/')).length, 0)
-    assert.ok(calls.every(x => x.url.includes('timeout=2000') && x.url.includes(encodeURIComponent('https://test.invalid/probe'))));
+    assert.ok(calls.every(x => x.url.includes('timeout=3200') && x.url.includes(encodeURIComponent('https://test.invalid/probe'))));
   })
   await test('测速优先当前节点，最多5个并发；慢节点未完成时已回报快结果，完成后再次点击会重测', async () => {
     const all = Array.from({ length: 20 }, (_, i) => 'priority-' + i), current = all[19]
@@ -387,7 +387,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const result = await api.testGroup(c, g, (n,d) => seen.push([n,d]))
     assert.equal(result.Nested, 35); assert.equal(result['Leaf / A'], 35); assert.equal(result.DIRECT, 35); assert.equal(result.REJECT, undefined)
     assert.equal(calls.length, 2); assert.ok(calls.some(x => x.url.includes('/providers/proxies/Remote%20%2F%20One/Leaf%20%2F%20A/healthcheck?')))
-    assert.ok(calls.some(x => x.url.includes('/proxies/DIRECT/delay?'))); assert.ok(calls.every(x => x.url.includes(encodeURIComponent('https://global-probe.invalid/204')) && x.url.includes('timeout=2000')))
+    assert.ok(calls.some(x => x.url.includes('/proxies/DIRECT/delay?'))); assert.ok(calls.every(x => x.url.includes(encodeURIComponent('https://global-probe.invalid/204')) && x.url.includes('timeout=5000')))
     assert.equal(seen.length, 3); assert.ok(!calls.some(x => x.url.includes('/group/') || x.url.includes('Nested') || x.url.includes('REJECT')))
     // Existing provider history must render without triggering automatic network tests.
     const props = { c: { ...c, id: 'provider-history-ui' }, g: { ...g, name: 'HistoryUI', all: ['Leaf / A'], now: 'Leaf / A' }, onChanged() {} }
@@ -434,7 +434,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   })
   await test('延迟阈值边界与废弃偏好字段过滤', () => {
     pref.savePreferences({ delayGreen: 240, delayRed: 500, haptics: true }); assert.equal(pref.getPreferences().haptics, undefined); assert.equal(haptics, 0)
-    assert.equal(api.delayColor(239), 'systemGreen'); assert.equal(api.delayColor(240), 'systemYellow'); assert.equal(api.delayColor(500), 'systemYellow'); assert.equal(api.delayColor(501), 'systemRed'); assert.equal(api.delayColor(0), 'systemRed')
+    assert.equal(api.delayColor(239), 'systemGreen'); assert.equal(api.delayColor(240), 'systemOrange'); assert.equal(api.delayColor(500), 'systemOrange'); assert.equal(api.delayColor(501), 'systemRed'); assert.equal(api.delayColor(0), 'systemRed')
   })
   await test('代理配置加载前后保留输入/勾选/开关和状态区尺寸，不靠动画隐藏重排', async () => {
     let release; const wait = new Promise(r => { release = r })
@@ -822,7 +822,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.147'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.148'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -2378,6 +2378,73 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(nodes(thTree, 'TextField').length, 2)
     assert.equal(nodes(thTree, 'GeometryReader').length, 0)
     unmount()
+  })
+  await test('v1.148全量审查修复：LoadCard无条件Hook、测速超时>2s生效、凭据变更隔离、错误脱敏、uciCommit脏保护与规则页锁屏恢复', async () => {
+    // 1. LoadCard Hook count invariant across system/light/dark theme switches
+    const beforePref = pref.getPreferences()
+    render(home.LoadCard, { w: { load: [0.3, 0.2, 0.1], cpus: [{ id: 'cpu0' }, { id: 'cpu1' }] } }, true)
+    const initialHookCount = hooks.length
+    for (const theme of ['light', 'dark', 'system', 'light', 'system']) {
+      pref.savePreferences({ theme })
+      render(home.LoadCard, { w: { load: [0.3, 0.2, 0.1], cpus: [{ id: 'cpu0' }, { id: 'cpu1' }] } })
+      assert.equal(hooks.length, initialHookCount, 'LoadCard hook count must remain constant across theme transitions')
+    }
+    unmount(); pref.savePreferences({ theme: beforePref.theme })
+
+    // 2. TestURLField subtitle & >2000ms testTimeout actually sent to delay endpoint
+    const urlView = render(ui.TestURLField, {}, true); assert.ok(text(urlView).includes('节点与策略组测速统一使用')); unmount()
+    const probeDev = { id: 'probe-v148', name: 'Probe148', kind: 'clash', url: 'http://probe148.invalid' }
+    pref.savePreferences({ testTimeout: 6500 }); calls.length = 0
+    responder = () => ({ body: { delay: 88 } })
+    assert.equal(await api.testProxyNode(probeDev, 'N1'), 88)
+    assert.ok(calls[0].url.includes('timeout=6500'), 'testProxyNode must respect 6500ms timeout without 2000ms clamp')
+    pref.savePreferences({ testTimeout: beforePref.testTimeout })
+
+    // 3. Credential change rotates sourceKey without exposing secret text
+    const authDev = api.saveController({ name: 'AuthIso', host: '192.0.2.55', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: 9090 }, 'pw-one', 'csec-one')
+    const keyBefore = model.sourceKey(authDev)
+    api.saveController({ id: authDev.id, name: 'AuthIso', host: '192.0.2.55', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: 9090 }, 'pw-one', 'csec-two-never-expose')
+    const keyAfter = model.sourceKey(authDev)
+    assert.notEqual(keyAfter, keyBefore)
+    assert.ok(!keyAfter.includes('csec-two-never-expose') && !keyAfter.includes('pw-one'))
+    api.removeController(authDev.id)
+
+    // 4. sanitizeErrorText strips URLs, tokens, Bearer and masks raw IPv4
+    const cleaned = api.sanitizeErrorText(new Error('failed GET https://router.example:8443/ubus?token=super-secret Authorization: Bearer tok123 from 198.51.100.42'))
+    assert.ok(!cleaned.includes('router.example') && !cleaned.includes('super-secret') && !cleaned.includes('tok123') && !cleaned.includes('100.42'))
+    assert.ok(cleaned.includes('198.51.*.*'))
+
+    // 5. uciCommit refuses dirty uci.changes without reverting; saveFrpCommon adds missing common section
+    const uciDev = api.saveController({ name: 'UciGuard', host: '192.0.2.66', port: 80, https: false, username: 'root', plugin: 'nikki', auto: true, cport: 9090 }, 'pw', '')
+    let dirtyChanges = true, uciCalls = []
+    responder = (_u, init) => {
+      const p = JSON.parse(init.body).params
+      if (p[1] === 'session') return { body: { result: [0, { ubus_rpc_session: 'uci-sid' }] } }
+      uciCalls.push([p[1], p[2], p[3]])
+      if (p[1] === 'uci' && p[2] === 'changes') return { body: { result: [0, { changes: dirtyChanges ? [['set', 'frpc', 'other']] : [] }] } }
+      if (p[1] === 'uci' && p[2] === 'get' && p[3]?.section === 'common') return { body: { result: [4] } }
+      return { body: { result: [0, {}] } }
+    }
+    await assert.rejects(() => api.saveFrpCommon(uciDev, { addr: 'frp.example.com', port: '7000', tls: true }), /未提交/)
+    assert.ok(!uciCalls.some(c => c[1] === 'revert'), 'dirty uci check must abort before staging or reverting')
+    dirtyChanges = false; uciCalls = []
+    await api.saveFrpCommon(uciDev, { addr: 'frp.example.com', port: '7000', tls: true })
+    assert.ok(uciCalls.some(c => c[0] === 'uci' && c[1] === 'add' && c[2]?.name === 'common'), 'missing frpc.common should use uci.add')
+    api.removeController(uciDev.id)
+
+    // 6. RulesPage recovers visibility and reloads after lock/background disappear without onAppear
+    const origRules = api.loadRules, origProv = api.loadProviders
+    let ruleReads = 0
+    api.loadRules = async () => { ruleReads++; return [{ type: 'DOMAIN', payload: 'ok.invalid', proxy: 'DIRECT' }] }
+    api.loadProviders = async () => []
+    try {
+      const rProps = { active: { id: 'rules-lock-v148', name: 'RLock', kind: 'clash', url: 'http://rlock.invalid' }, version: 0, selected: true }
+      let rTree = render(pages.RulesPage, rProps, true); await flush()
+      const beforeLock = ruleReads
+      rTree.props.onDisappear(); emitScene('inactive'); emitScene('background'); now += 60000; emitScene('active')
+      render(pages.RulesPage, rProps); await flush()
+      assert.ok(ruleReads > beforeLock, 'RulesPage must reload on scene resume after lock-triggered disappear')
+    } finally { unmount(); api.loadRules = origRules; api.loadProviders = origProv; responder = () => ({ status: 204 }) }
   })
   console.log(`\n${count} tests passed. All fetch, Storage, Keychain, iCloud and UI bindings were mocked; no device/remote effects executed.`)
 })().catch(e => { console.error(e); process.exitCode = 1 })

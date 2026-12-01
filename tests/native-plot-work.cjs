@@ -1,5 +1,5 @@
 // Deterministic JS work/command accounting; deliberately NOT a device FPS benchmark.
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),ts=require('/tmp/chk/node_modules/typescript')
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),ts=require(process.env.TYPESCRIPT_PATH||'/tmp/chk/node_modules/typescript')
 const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(__dirname+'/../native-plot.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module:m,exports:m.exports});const n=m.exports
 const clone=x=>JSON.parse(JSON.stringify(x))
 // Exact pre-optimization hot loop, retained to measure point allocations and compare geometry.

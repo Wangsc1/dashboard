@@ -116,7 +116,7 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
    try{
     let state=host.render({c}),t=card.render({c,g,expanded:true,nodeActions:state,onChanged(){throw Error('no switch/refetch')}});calls.length=0
     await action(t,leaf,'speedometer');assert.equal(calls.length,1);assert.ok(calls[0].url.startsWith(base+providerPath+'/healthcheck?'))
-    assert.ok(calls[0].url.includes('timeout='+Math.min(2000,pref.getPreferences().testTimeout)));assert.ok(calls[0].url.includes('url='+encodeURIComponent(pref.getPreferences().testURL)))
+    assert.ok(calls[0].url.includes('timeout='+pref.getPreferences().testTimeout));assert.ok(calls[0].url.includes('url='+encodeURIComponent(pref.getPreferences().testURL)))
     assert.ok(text(card.render()).includes('77ms'))
     action(t,leaf,'info.circle');state=host.render();assert.equal(state.destination.content.props.target.provider,provider)
     form.render(state.destination.content.props);await settle();assert.ok(text(form.render()).includes('Snell'));assert.equal(calls.length,3);assert.ok(calls.some(x=>x.url===base+providerPath));assert.ok(calls.some(x=>x.url===base+'/connections'))
