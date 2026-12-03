@@ -13,11 +13,17 @@ export const detailReads = {
 export type DetailKey = keyof typeof detailReads | `container:${string}`
 type Entry = { value?: any; pending?: Promise<any>; epoch:number; readers?: Set<()=>boolean>; requestPhase?:number }
 const snapshots = new Map<string, Map<string,Entry>>()
+const sourceByControllerId = new Map<string, Set<string>>()
+api.onControllerRemoved(id => {
+  for (const src of sourceByControllerId.get(id) ?? []) snapshots.delete(src)
+  sourceByControllerId.delete(id)
+})
 const invalidations=new Set<(source:string,key:string)=>void>()
 let foreground = true, selectedSource = '', phaseEpoch = 0, working = 0, owners = 0
 const queue: Array<{run:()=>Promise<void>;cancel:()=>void;valid:()=>boolean}> = []
 function entry(c:Controller,key:string):Entry {
   const source=api.overviewSource(c)
+  let tracked=sourceByControllerId.get(c.id);if(!tracked){tracked=new Set();sourceByControllerId.set(c.id,tracked)}tracked.add(source)
   let resources=snapshots.get(source)
   if(!resources){if(snapshots.size>=8)snapshots.delete(snapshots.keys().next().value!);resources=new Map();snapshots.set(source,resources)}
   let e=resources.get(key)

@@ -1,7 +1,7 @@
 import { AppEvents, Circle, Divider, HStack, VStack, Text, Image, RoundedRectangle, Spacer, ZStack, Device, modifiers, GeometryReader, useColorScheme, useEffect, useState } from "scripting"
 import { Overview, WrtInfo, fmtBytes, fmtSpeed, fmtUptime } from "./api"
 import { CpuUsage, OverviewHistory } from "./openwrt-metrics"
-import { InlineCanvasPlot } from "./plot-view"
+import { InlineCanvasPlot, effectiveTheme } from "./plot-view"
 import { getPreferences, subscribePreferences } from "./preferences"
 export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(shown: boolean) => void> }): "light" | "dark" {
   const [theme, setTheme] = useState(() => getPreferences().theme)
@@ -217,7 +217,7 @@ export function LoadCard({w}:{w?:WrtInfo}) {
   const [,repaint]=useState(0)
   const systemScheme=useColorScheme()
   useEffect(()=>subscribePreferences(()=>repaint(n=>n+1)),[])
-  const pref=getPreferences().theme,scheme=pref==="system"?systemScheme:pref
+  const scheme=effectiveTheme(systemScheme)
   const cores=w?.cpus?.filter(c=>c.id!=='cpu').length
   const values=[0,1,2].map(i=>w?.load[i]),tones=LOAD_TONES[scheme]
   return <CompactMetricCard heading="负载" icon="speedometer" iconColor="#d97706"

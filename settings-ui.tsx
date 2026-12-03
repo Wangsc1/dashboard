@@ -3,7 +3,7 @@ import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, Mini
 export { usePageColorScheme }
 import { useDetailPage } from "./router-details"
 import { NavigationLink, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
-import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch, controllerAuthTag } from "./api"
+import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch, controllerSecretTag } from "./api"
 import { Preferences, AppLog, LogLevel, getPreferences, savePreferences, subscribePreferences, getLogs, clearLogs, exportLogs, logTime, getHeaderText, saveHeaders, clearImageCache } from "./preferences"
 
 const prefChanged = (a: unknown, b: unknown) => a !== b && (typeof a !== "object" || typeof b !== "object" || a === null || b === null || JSON.stringify(a) !== JSON.stringify(b))
@@ -182,7 +182,7 @@ export function ThresholdRange() {
     {error ? <Text font={12} foregroundStyle="systemRed">{error}</Text> : null}
     <HStack spacing={8}>
       {([
-        ["流畅", `< ${shownGreen} ms`, "systemGreen"],
+        ["流畅", shownGreen > 0 ? `< ${shownGreen} ms` : "—", "systemGreen"],
         ["一般", `${shownGreen}–${shownRed} ms`, "systemOrange"],
         ["较慢", `> ${shownRed} ms`, "systemRed"],
       ] as const).map(([label, range, color]) => <VStack key={label} alignment="leading" spacing={3} padding={{ horizontal: 10, vertical: 7 }} frame={{ maxWidth: "infinity", alignment: "leading" }} background={<RoundedRectangle cornerRadius={10} fill={tintSurface(color, 0.10, 0.16)} />}>
@@ -213,7 +213,7 @@ function HeaderFields({ icon }: { icon: any }) {
     try { saveHeaders(JSON.stringify(obj)); setError("") } catch (e: any) { setError(String(e.message)) }
   }
   return <VStack spacing={0} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-    <HStack spacing={12} padding={{ vertical: 12 }}>{icon}<Toggle title="自定义请求头" value={p.headersEnabled} onChanged={(v: boolean) => update({ headersEnabled: v })} frame={{ height: 31 }} /></HStack>
+    <HStack spacing={12} padding={{ vertical: 12 }}>{icon}<Toggle title="自定义请求头" value={p.headersEnabled} onChanged={(v: boolean) => { if (!v) setError(""); update({ headersEnabled: v }) }} frame={{ height: 31 }} /></HStack>
     {p.headersEnabled ? rows.flatMap((r, i) => [
       <HStack key={`header-key-${i}`} spacing={16} padding={{ bottom: 8 }}><Text frame={{ width: 64, alignment: "leading" }}>Key</Text><TextField title="例如 X-Is-Me" value={r.key} onChanged={(v: string) => edit(i, "key", v)} autocorrectionDisabled textInputAutocapitalization="never" /></HStack>,
       <HStack key={`header-value-${i}`} spacing={16} padding={{ bottom: 12 }}><Text frame={{ width: 64, alignment: "leading" }}>Value</Text><TextField title="例如 YES" value={r.value} onChanged={(v: string) => edit(i, "value", v)} autocorrectionDisabled textInputAutocapitalization="never" /></HStack>,
@@ -233,7 +233,7 @@ export function KernelConfigPage({ c }: { c: Controller }) {
   type Session = { source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
   const [holder] = useState<{ current: Session | null }>({ current: null })
   const [, redraw] = useState(0)
-  const source = JSON.stringify(c) + controllerAuthTag(c)
+  const source = JSON.stringify(c) + controllerSecretTag(c)
   if (holder.current?.source !== source) holder.current = { source, controller: { ...c }, active: true, cfg: cachedKernelConfig(c), dirty: {}, revisions: {}, pending: new Map(), errors: {}, loading: true, saving: false }
   const session = holder.current!
   const current = () => session.active && holder.current === session
@@ -282,7 +282,18 @@ export function KernelConfigPage({ c }: { c: Controller }) {
               if (current()) { session.cfg = fresh; for (const [key, edit] of batch) if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }; paint(); continue }
             } catch { if (!current()) return }
           }
-          session.cfg = { ...session.cfg, ...patch, ...(patch.tun ? { tun: { ...session.cfg?.tun, enable: patch.tun.enable } } : {}), ...("tun.stack" in patch ? { tun: { ...session.cfg?.tun, stack: patch["tun.stack"] } } : {}) }
+          const { "tun.stack": nextStack, tun: nextTun, ...restPatch } = patch
+          session.cfg = {
+            ...session.cfg,
+            ...restPatch,
+            ...((nextTun || nextStack !== undefined) ? {
+              tun: {
+                ...session.cfg?.tun,
+                ...(nextTun ? { enable: nextTun.enable } : {}),
+                ...(nextStack !== undefined ? { stack: nextStack } : {}),
+              },
+            } : {}),
+          }
           for (const [key, edit] of batch) {
             if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }
           }

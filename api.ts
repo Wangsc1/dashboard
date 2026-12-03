@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.149"
+export const VERSION = "1.150"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -39,10 +39,15 @@ const controllerEpoch: Record<string, number> = {}
 export function getSecret(id: string): string { return Keychain.get("neko_secret_" + id) ?? "" }
 function cleanHost(raw: string): string {
   let s = raw.trim().replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "")
-  const bracket = /^\[([^\]]+)\](?::\d+)?$/.exec(s)
-  if (bracket) return bracket[1].trim()
+  if (!s || /[\s@]/.test(s)) return ""
+  if (s.startsWith("[")) {
+    const bracket = /^\[([^\][]+)\](?::(\d+))?$/.exec(s)
+    return bracket ? bracket[1].trim() : ""
+  }
+  if (s.includes("[") || s.includes("]")) return ""
   if (s.indexOf(":") === s.lastIndexOf(":")) s = s.replace(/:\d+$/, "")
-  return s.replace(/^\[|\]$/g, "").trim()
+  if (s.indexOf(":") !== -1 && s.indexOf(":") === s.lastIndexOf(":")) return ""
+  return s.trim()
 }
 function formatUrlHost(host: string): string {
   const clean = cleanHost(host)
@@ -64,20 +69,40 @@ export function saveController(c: ControllerInput, password: string, clashSecret
   saveList(l)
   Keychain.set("neko_secret_" + id, password)
   Keychain.set("neko_csecret_" + id, clashSecret.trim())
+  Keychain.remove("neko_secret_" + id + "~clash")
   controllerEpoch[id] = (controllerEpoch[id] ?? 0) + 1
   delete clashCache[id]; delete sessions[id]
   if (!getActive()) setActive(id)
   recordEvent("controller", true)
   return item
 }
+const removeListeners = new Set<(id: string, removed?: Controller) => void>()
+export function onControllerRemoved(fn: (id: string, removed?: Controller) => void) {
+  removeListeners.add(fn)
+  return () => { removeListeners.delete(fn) }
+}
 export function removeController(id: string) {
   recordEvent("remove", true)
-  saveList(listControllers().filter(c => c.id !== id))
+  const existing = listControllers()
+  const removed = existing.find(c => c.id === id)
+  saveList(existing.filter(c => c.id !== id))
   for (const k of ["neko_secret_" + id, "neko_csecret_" + id, "neko_secret_" + id + "~clash"]) Keychain.remove(k)
   Storage.remove("neko_prev_" + id)
+  if (removed) {
+    const prefix = `${id}|`
+    Storage.remove(`dashboard_clients_${[removed.id, removed.url, removed.plugin, removed.auto, removed.cport].join("|")}`)
+    for (const snapKey of ["dashboard_proxy_snapshot_v1", "dashboard_rules_snapshot_v1", "dashboard_connections_snapshot_v1"]) {
+      try { const raw = Storage.get<any>(snapKey); if (typeof raw?.key === "string" && raw.key.startsWith(prefix)) Storage.remove(snapKey) } catch {}
+    }
+    for (const snapKey of ["dashboard_mode_snapshot_v1", "dashboard_versions_snapshot_v1"]) {
+      try { const raw = Storage.get<any>(snapKey); if (typeof raw?.source === "string" && raw.source.includes(`"id":${JSON.stringify(id)}`)) Storage.remove(snapKey) } catch {}
+    }
+  }
   controllerEpoch[id] = (controllerEpoch[id] ?? 0) + 1
   delete clashCache[id]; delete sessions[id]; delete controllerHealth[id]
+  sourceIds.delete(id); authTags.delete(id); secretTags.delete(id)
   if (Storage.get<string>(K_ACTIVE) === id) Storage.remove(K_ACTIVE)
+  for (const fn of removeListeners) { try { fn(id, removed) } catch {} }
 }
 export function getClashSecret(id: string): string { return Keychain.get("neko_csecret_" + id) ?? "" }
 export function getActive(): Controller | null {
@@ -86,9 +111,24 @@ export function getActive(): Controller | null {
 }
 export function setActive(id: string) { Storage.set(K_ACTIVE, id); recordEvent("switch", true) }
 
+const resolvedClashMeta = new WeakMap<Controller, { parentId: string; parentUrl: string; secret: string }>()
+function assertControllerEndpointCurrent(c: Controller) {
+  const meta = resolvedClashMeta.get(c)
+  if (meta) {
+    const saved = listControllers().find(x => x.id === meta.parentId)
+    if (saved && saved.url !== meta.parentUrl) throw new Error("控制器配置已改变，请重试")
+    return
+  }
+  if (c.kind === "openwrt") {
+    const saved = listControllers().find(x => x.id === c.id)
+    if (saved && saved.url !== c.url) throw new Error("控制器配置已改变，请重试")
+  }
+}
 class ControllerHTTPError extends Error {}
 async function http(c: Controller, path: string, init: { method?: string; body?: any; timeout?: number; headers?: Record<string, string>; signal?: AbortController["signal"]; response?: "ack"|"empty"|"dns" } = {}): Promise<any> {
-  const secret = getSecret(c.id)
+  assertControllerEndpointCurrent(c)
+  const meta = resolvedClashMeta.get(c)
+  const secret = meta ? meta.secret : getSecret(c.id)
   const headers: Record<string, string> = init.headers ? { ...init.headers } : customHeaders()
   if (init.body !== undefined) headers["Content-Type"] = "application/json"
   if (!init.headers && secret) headers["Authorization"] = "Bearer " + secret
@@ -160,6 +200,22 @@ export function controllerAuthTag(c:Controller):string {
   authTags.set(c.id,[...entries,{signature,tag}].slice(-8))
   return tag
 }
+let secretTagSerial = 0
+const secretTags = new Map<string,{signature:string;tag:string}[]>()
+export function controllerSecretTag(c:Controller):string {
+  const signature=JSON.stringify([getSecret(c.id),getClashSecret(c.id)])
+  const entries=secretTags.get(c.id)
+  if(!entries){
+    if(secretTags.size>=32)secretTags.delete(secretTags.keys().next().value!)
+    secretTags.set(c.id,[{signature,tag:""}])
+    return ""
+  }
+  const hit=entries.find(x=>x.signature===signature)
+  if(hit)return hit.tag
+  const tag="|#sec-"+(++secretTagSerial)
+  secretTags.set(c.id,[...entries,{signature,tag}].slice(-8))
+  return tag
+}
 function clashStateKey(c:Controller):string {
   return JSON.stringify(c)+controllerAuthTag(c)
 }
@@ -180,15 +236,21 @@ export function sanitizeErrorText(error: unknown, fallback = "路由器未响应
   const raw = String((error as any)?.message ?? error ?? "").trim()
   if (!raw || /^\s*<(?:!doctype html|html)/i.test(raw)) return fallback
   const cleaned = raw
-    .replace(/https?:\/\/[^\s"'<>)]+/gi, "[已隐藏地址]")
-    .replace(/\b(sessionid|token|secret|password|authorization|api_secret|key)\s*([=:])\s*[^\s&"',;]+/gi, "$1$2***")
-    .replace(/\bBearer\s+[^\s"',;]+/gi, "Bearer ***")
+    .replace(/(?:https?|wss?):\/\/[^\s"'<>)]+/gi, "[已隐藏地址]")
+    .replace(/(?<![A-Za-z0-9])"?(ubus_rpc_session|dashboard_password|sessionid|token|secret|password|authorization|api_secret|key)"?\s*([=:])\s*(?:"[^"]*"|'[^']*'|[^\s&"',;}]+)/gi, "$1$2***")
+    .replace(/\bBearer\s+[^\s"',;}]+/gi, "Bearer ***")
+    .replace(/\[(::ffff:)(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\]/gi, "[$1$2*.*]")
+    .replace(/\b(::ffff:)(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b/gi, "$1$2*.*")
+    .replace(/\[([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]*\]/g, "[$1:*]")
+    .replace(/(?<![0-9a-fA-F:])([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4})(?::[0-9a-fA-F]{1,4}){6}(?![0-9a-fA-F:])/g, "$1:*")
+    .replace(/(?<![0-9a-fA-F:])([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?)::[0-9a-fA-F:]+(?![0-9a-fA-F:])/g, "$1:*")
     .replace(/\b(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b/g, "$1*.*")
     .replace(/\s+/g, " ")
     .trim()
   return (cleaned || fallback).slice(0, 120)
 }
 async function ubusRequest(c: Controller, sid: string, obj: string, method: string, params: any, timeout?: number): Promise<any> {
+  assertControllerEndpointCurrent(c)
   const r = await fetch(c.url + "/ubus", {
     method: "POST", headers: { ...customHeaders(), "Content-Type": "application/json" }, allowInsecureRequest: true, timeout: timeout ?? getPreferences().requestTimeout,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "call", params: [sid, obj, method, params] }),
@@ -243,6 +305,7 @@ async function ubus(c: Controller, obj: string, method: string, params: any = {}
 type UbusCall = [string, string, any?]
 async function ubusBatchRaw(c: Controller, sid: string, calls: UbusCall[], signal?: AbortController["signal"]): Promise<any[]> {
   if (signal?.aborted) throw new Error("来源或采样代次已改变")
+  assertControllerEndpointCurrent(c)
   const r = await fetch(c.url + "/ubus", {
     method: "POST", headers: { ...customHeaders(), "Content-Type": "application/json" }, allowInsecureRequest: true, timeout: getPreferences().requestTimeout, signal,
     body: JSON.stringify(calls.map((x, i) => ({ jsonrpc: "2.0", id: i + 1, method: "call", params: [sid, x[0], x[1], x[2] ?? {}] }))),
@@ -431,9 +494,11 @@ async function resolveClashOnce(c: Controller, rKey: string): Promise<Controller
     port = p; secret = String(v[u.secret] ?? "")
   }
   if ((controllerEpoch[c.id] ?? 0) !== epoch || clashResolveKey(c) !== rKey) throw new Error("控制器配置已改变，请重试")
+  assertControllerEndpointCurrent(c)
   const id = c.id + "~clash"
   Keychain.set("neko_secret_" + id, secret)
   const cc: Controller = { id, name: c.name, kind: "clash", url: `http://${formatUrlHost(host)}:${port}` }
+  resolvedClashMeta.set(cc, { parentId: c.id, parentUrl: c.url, secret })
   recordEvent(c.auto !== false ? "discovery" : "manual", true)
   clashCache[c.id] = { key: rKey, at: Date.now(), c: cc }
   return cc
@@ -548,11 +613,12 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
     })
   }
 }
+export class ProxySwitchedDisconnectError extends Error {}
 export async function selectProxy(c0: Controller, group: string, name: string) {
   const c = await cc(c0)
   await http(c, "/proxies/" + enc(group), { method: "PUT", body: { name } })
   if (getPreferences().disconnectOnSwitch) {
-    try { await closeAllConnections(c) } catch { throw new Error("代理已切换，但断开旧连接失败，请手动检查连接") }
+    try { await closeAllConnections(c) } catch { throw new ProxySwitchedDisconnectError("代理已切换，但断开旧连接失败，请手动检查连接") }
   }
 }
 
@@ -638,7 +704,7 @@ export async function testGroup(c0: Controller, g: Group, onProgress?: (name: st
   return res
 }
 
-function joinHostPort(ip: unknown, port: unknown): string {
+export function joinHostPort(ip: unknown, port: unknown): string {
   const h = String(ip ?? ""), p = String(port ?? "")
   if (!p) return h
   return h.includes(":") && !h.startsWith("[") ? `[${h}]:${p}` : `${h}:${p}`
@@ -1064,8 +1130,11 @@ export async function coreAction(c: Controller, action: CoreAction) {
   const entry = paths[action]; if (!entry) throw new Error("不支持的核心动作")
   await http(await cc(c),entry[1],{method:entry[0],response:action==="upgrade"||action==="restart"?"ack":"empty", ...(action === "reload" ? {body:{}} : {})})
 }
+export function isValidDnsQuery(name: string, type: string): boolean {
+  return /^(?=.{1,253}\.?$)[a-z0-9_*-]+(?:\.[a-z0-9_-]+)*\.?$/i.test(name) && ["A","AAAA","CNAME","TXT","MX","HTTPS"].includes(type)
+}
 export async function queryDNS(c: Controller, name: string, type: string) {
-  if (!/^(?=.{1,253}\.?$)[a-z0-9_*-]+(?:\.[a-z0-9_-]+)*\.?$/i.test(name) || !["A","AAAA","CNAME","TXT","MX","HTTPS"].includes(type)) throw new Error("域名或查询类型无效")
+  if (!isValidDnsQuery(name, type)) throw new Error("域名或查询类型无效")
   const j = await http(await cc(c),`/dns/query?name=${enc(name)}&type=${enc(type)}`,{response:"dns"})
   const uint=(v:unknown,max:number)=>typeof v==="number"&&Number.isInteger(v)&&v>=0&&v<=max
   if(!uint(j.Status,4095)||("Answer" in j&&(!Array.isArray(j.Answer)||j.Answer.some((x:any)=>!x||typeof x!=="object"||typeof x.data!=="string"||!uint(x.TTL,4294967295)||!uint(x.type,65535)||x.type===0))))throw new ControllerHTTPError("DNS响应状态或答案结构异常")
@@ -1195,14 +1264,19 @@ export async function deleteNikkiSubscription(c:Controller,base:NikkiManagement,
     await call("delete",{section:id})})
 }
 export const NIKKI_RULE_TYPES=["DOMAIN","DOMAIN-SUFFIX","DOMAIN-WILDCARD","DOMAIN-KEYWORD","DOMAIN-REGEX","IP-CIDR","IP-CIDR6","DST-PORT","SRC-PORT","PROCESS-NAME","RULE-SET","GEOSITE","GEOIP","IP-ASN","MATCH"]
+export function nikkiRuleSupportsNoResolve(type:string):boolean {
+  return /^(?:IP-CIDR6?|IP-ASN|GEOIP|RULE-SET)$/.test(type.trim())
+}
 export function validateNikkiRule(r:Omit<NikkiRule,"id">) {
-  if(!/^[A-Z][A-Z0-9-]*$/.test(r.type)||!r.node.trim()||/[\r\n,\x00]/.test(r.node))return nikkiFail("请填写有效规则类型和策略名称")
-  if(r.type!=="MATCH"&&(!r.matcher.trim()||/[\r\n\x00]/.test(r.matcher)))return nikkiFail("请填写匹配内容")
-  if(/^(DST|SRC)-PORT$/.test(r.type)&&!r.matcher.split("/").every(v=>{const m=v.match(/^(\d+)(?:-(\d+))?$/);return !!m&&+m[1]>=1&&+m[1]<=65535&&(!m[2]||(+m[2]>=+m[1]&&+m[2]<=65535))}))return nikkiFail("端口须为1–65535或有效范围，可用 / 分隔")
-  if(r.type==="DOMAIN"||r.type==="DOMAIN-SUFFIX")if(!/^(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.?$/i.test(r.matcher))return nikkiFail("域名匹配内容无效")
-  if(r.type==="IP-CIDR"){const m=r.matcher.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);if(!m||m.slice(1,5).some(v=>+v>255)||+m[5]>32)return nikkiFail("请填写有效IPv4 CIDR")}
-  if(r.type==="IP-CIDR6"){
-    const [raw,prefix,...rest]=r.matcher.split("/");let ip=raw
+  const type=r.type.trim(),matcher=r.matcher.trim(),node=r.node.trim()
+  if(!/^[A-Z][A-Z0-9-]*$/.test(type)||!node||/[\r\n,\x00]/.test(node))return nikkiFail("请填写有效规则类型和策略名称")
+  if(type!=="MATCH"&&(!matcher||/[\r\n\x00]/.test(matcher)))return nikkiFail("请填写匹配内容")
+  if(type!=="MATCH"&&type!=="DOMAIN-REGEX"&&matcher.includes(","))return nikkiFail("匹配内容不能包含逗号")
+  if(/^(DST|SRC)-PORT$/.test(type)&&!matcher.split("/").every(v=>{const m=v.match(/^(\d+)(?:-(\d+))?$/);return !!m&&+m[1]>=1&&+m[1]<=65535&&(!m[2]||(+m[2]>=+m[1]&&+m[2]<=65535))}))return nikkiFail("端口须为1–65535或有效范围，可用 / 分隔")
+  if(type==="DOMAIN"||type==="DOMAIN-SUFFIX")if(!/^(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?\.?$/i.test(matcher))return nikkiFail("域名匹配内容无效")
+  if(type==="IP-CIDR"){const m=matcher.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);if(!m||m.slice(1,5).some(v=>+v>255)||+m[5]>32)return nikkiFail("请填写有效IPv4 CIDR")}
+  if(type==="IP-CIDR6"){
+    const [raw,prefix,...rest]=matcher.split("/");let ip=raw
     if(ip.includes(".")){const pos=ip.lastIndexOf(":"),tail=ip.slice(pos+1).split(".");if(tail.length!==4||tail.some(v=>!/^\d{1,3}$/.test(v)||+v>255))return nikkiFail("请填写有效IPv6 CIDR");ip=ip.slice(0,pos+1)+"0:0"}
     const halves=ip.split("::"),valid=(s:string)=>s.split(":").every(v=>/^[0-9a-f]{1,4}$/i.test(v))
     const validIP=halves.length===1?valid(ip)&&ip.split(":").length===8:halves.length===2&&halves.every(s=>!s||valid(s))&&halves.reduce((n,s)=>n+(s?s.split(":").length:0),0)<8
@@ -1211,8 +1285,9 @@ export function validateNikkiRule(r:Omit<NikkiRule,"id">) {
   // DOMAIN-REGEX is a Mihomo/Go expression, not JavaScript RegExp; do not reject valid Go syntax here.
 }
 export async function saveNikkiRule(c:Controller,base:NikkiManagement,id:string|null,r:Omit<NikkiRule,"id">) {
-  requireNikki(c);validateNikkiRule(r);if(id)nikkiID(id)
-  await nikkiTransaction(c,base,async(call,vs)=>{const values={type:r.type,matcher:r.type==="MATCH"?"":r.matcher,node:r.node,enabled:r.enabled?"1":"0",no_resolve:r.noResolve?"1":"0"};if(id){if(vs[id]?.[".type"]!=="rule")return nikkiFail("规则已不存在");await call("set",{section:id,values})}else await call("add",{type:"rule",values})})
+  const type=r.type.trim(),matcher=type==="MATCH"?"":r.matcher.trim(),node=r.node.trim(),noResolve=nikkiRuleSupportsNoResolve(type)?r.noResolve:false
+  requireNikki(c);validateNikkiRule({...r,type,matcher,node,noResolve});if(id)nikkiID(id)
+  await nikkiTransaction(c,base,async(call,vs)=>{const values={type,matcher,node,enabled:r.enabled?"1":"0",no_resolve:noResolve?"1":"0"};if(id){if(vs[id]?.[".type"]!=="rule")return nikkiFail("规则已不存在");await call("set",{section:id,values})}else await call("add",{type:"rule",values})})
 }
 export async function deleteNikkiRule(c:Controller,base:NikkiManagement,id:string) {nikkiID(id);await nikkiTransaction(c,base,async(call,vs)=>{if(vs[id]?.[".type"]!=="rule")return nikkiFail("规则已不存在");await call("delete",{section:id})})}
 export async function setNikkiRulesEnabled(c:Controller,base:NikkiManagement,enabled:boolean) {await nikkiTransaction(c,base,async(call,vs)=>{if(!vs.mixin)return nikkiFail("mixin配置不存在");await call("set",{section:"mixin",values:{rule:enabled?"1":"0"}})})}
@@ -1330,10 +1405,10 @@ export async function loadFrp(c: Controller): Promise<FrpInfo> {
   const [rc, uci] = await Promise.all([ubus(c, "rc", "list", { name: "frpc" }), ubus(c, "uci", "get", { config: "frpc" })])
   const values: Record<string, any> = uci.values ?? {}, st = rc?.frpc ?? {}
   const proxies = Object.values(values).filter((v: any) => v?.[".type"] === "conf" && v.type && v.name && v[".name"] !== "common").map((v: any): FrpProxy => ({
-    id: String(v[".name"]), name: String(v.name), type: String(v.type), local: `${v.local_ip ?? ""}:${v.local_port ?? ""}`, remote: String(v.remote_port ?? v.custom_domains ?? v.subdomain ?? ""),
+    id: String(v[".name"]), name: String(v.name), type: String(v.type), local: joinHostPort(v.local_ip ?? "", v.local_port ?? ""), remote: String(v.remote_port ?? v.custom_domains ?? v.subdomain ?? ""),
   }))
   const common = values.common ?? {}
-  return { running: !!st.running, enabled: !!st.enabled, server: common.server_addr ? `${common.server_addr}:${common.server_port ?? ""}` : "", proxies,
+  return { running: !!st.running, enabled: !!st.enabled, server: common.server_addr ? joinHostPort(common.server_addr, common.server_port ?? "") : "", proxies,
     common: { addr: String(common.server_addr ?? ""), port: String(common.server_port ?? ""), tls: common.tls_enable === "true" || common.tls_enable === "1", token: String(common.token ?? "") } }
 }
 export async function frpAction(c: Controller, action: "start" | "stop" | "restart") {
@@ -1341,7 +1416,11 @@ export async function frpAction(c: Controller, action: "start" | "stop" | "resta
 }
 
 const okName = (v: string) => /^[A-Za-z0-9_.-]{1,40}$/.test(v)
-const okHost = (v: string) => /^[A-Za-z0-9._:-]{1,253}$/.test(v)
+const okHost = (v: string) => {
+  if (!v || v.length > 253) return false
+  if (v.includes(":")) return /^[0-9a-fA-F:.]+$/.test(v) && v.indexOf(":") !== v.lastIndexOf(":")
+  return /^[A-Za-z0-9._-]+$/.test(v)
+}
 const okPort = (v: string) => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535
 async function uciCommit(c: Controller, config: string, steps: (() => Promise<any>)[]) {
   const ch = await ubus(c, "uci", "changes", { config }).catch(() => null)
@@ -1444,6 +1523,7 @@ export interface Pkg { name: string; version: string; size: number; desc: string
 const PKG = "/usr/libexec/package-manager-call"
 const okPkg = (n: string) => /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/.test(n)
 async function pkgExec(c: Controller, args: string[], timeoutSec = 60): Promise<string> {
+  assertControllerEndpointCurrent(c)
   for (let attempt = 0; attempt < 2; attempt++) {
     let sid = sessions[c.id]?.sid
     if (!sid || sessions[c.id].auth !== overviewSource(c) || Date.now() - sessions[c.id].at > 50 * 60 * 1000) sid = await wrtLogin(c)

@@ -822,7 +822,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.149'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.150'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -2445,6 +2445,101 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       render(pages.RulesPage, rProps); await flush()
       assert.ok(ruleReads > beforeLock, 'RulesPage must reload on scene resume after lock-triggered disappear')
     } finally { unmount(); api.loadRules = origRules; api.loadProviders = origProv; responder = () => ({ status: 204 }) }
+  })
+  await test('v1.150深度审查修复：全格式IPv6/引号凭据脱敏、同ID改址防串发、Nikki规则逗号与noResolve、splitHostPort空IP、同源筛选清除与删除快照清理', async () => {
+    // 1. sanitizeErrorText handles IPv6, IPv4-mapped IPv6, quoted JSON secrets, underscore keys, while preserving clock time
+    const s = api.sanitizeErrorText(new Error('at 12:34:56 EHOSTUNREACH 2408:8207:abcd:1234::99 [::ffff:203.0.113.7]:8080 {"password":"quote-secret"} dashboard_password=oc-sec ubus_rpc_session: "sid-sec"'))
+    assert.ok(s.includes('12:34:56'), 'clock timestamp must not be mangled as IPv6')
+    assert.ok(!s.includes('abcd') && !s.includes('113.7') && !s.includes('quote-secret') && !s.includes('oc-sec') && !s.includes('sid-sec'))
+    assert.ok(s.includes('2408:8207:*') && s.includes('[::ffff:203.0.*.*]'))
+
+    // 2. Same-id controller URL change aborts stale controller endpoint before sending new secret
+    const staleRouter = api.saveController({ name: 'StaleGuard', host: '192.0.2.10', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: 9090 }, 'pw-old', 'clash-old')
+    responder = () => ({ body: { version: 'v1' } })
+    const oldClash = await api.resolveClash(staleRouter)
+    api.saveController({ id: staleRouter.id, name: 'StaleGuard', host: '192.0.2.99', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: 9090 }, 'pw-new', 'clash-new')
+    calls.length = 0
+    await assert.rejects(() => api.coreVersion(oldClash), /已改变/)
+    await assert.rejects(() => api.loadWrtInterfaces(staleRouter), /已改变/)
+    assert.equal(calls.length, 0, 'stale controller snapshot must not send network requests after saved URL changed')
+    api.removeController(staleRouter.id)
+
+    // 3. Nikki rule comma injection rejected & switching type clears hidden noResolve
+    assert.throws(() => api.validateNikkiRule({ type: 'DOMAIN-KEYWORD', matcher: 'bad,DIRECT', node: 'PROXY', enabled: true, noResolve: false }), /逗号/)
+    assert.equal(api.nikkiRuleSupportsNoResolve('RULE-SET'), true)
+    assert.equal(api.nikkiRuleSupportsNoResolve('DOMAIN-SUFFIX'), false)
+    const ruleBase = { profile: '', appendRules: true, files: [], subscriptions: [], filesError: false, rules: [{ id: 'r1', type: 'IP-CIDR', matcher: '192.0.2.0/24', node: 'PROXY', enabled: true, noResolve: true }] }
+    let rEd = render(pages.NikkiRuleEditor, { c: { id: 'nr-150', name: 'N', kind: 'openwrt', plugin: 'nikki', url: 'http://nr150.invalid' }, base: ruleBase, value: ruleBase.rules[0], entryKey: 'nr1', done() {} }, true); await flush()
+    assert.equal(nodes(rEd, 'Toggle').some(t => t.props.title.includes('no-resolve')), true)
+    nodes(rEd, 'Picker').find(p => p.props.title === '规则类型').props.onChanged('DOMAIN-SUFFIX')
+    rEd = render(pages.NikkiRuleEditor, { c: { id: 'nr-150', name: 'N', kind: 'openwrt', plugin: 'nikki', url: 'http://nr150.invalid' }, base: ruleBase, value: ruleBase.rules[0], entryKey: 'nr1', done() {} })
+    assert.equal(nodes(rEd, 'Toggle').some(t => t.props.title.includes('no-resolve')), false)
+    unmount()
+
+    // 4. splitHostPort handles empty destinationIP (:443) and IPv6
+    assert.deepEqual(pages.splitHostPort(':443'), ['', '443'])
+    assert.deepEqual(pages.splitHostPort('[2001:db8::1]:8443'), ['2001:db8::1', '8443'])
+    assert.deepEqual(pages.splitHostPort('2001:db8::1'), ['2001:db8::1', ''])
+    assert.equal(api.joinHostPort('2001:db8::1', '7000'), '[2001:db8::1]:7000')
+    await assert.rejects(async () => api.saveController({ name: 'BadHost', host: 'user:pass@192.0.2.1', port: 80, https: false, username: 'root', plugin: 'nikki', auto: true, cport: 9090 }, 'pw', ''), /地址/)
+
+    // 5. ConnectionsPage client filter shows clear pill and clears back to all connections
+    const connDev = { id: 'conn-filter-150', name: 'CF', kind: 'clash', url: 'http://cf150.invalid' }
+    responder = () => ({ body: { connections: [
+      { id: 'c1', start: new Date(now - 5000).toISOString(), metadata: { host: 'one.example', sourceIP: '10.0.0.2', sourcePort: '5000', destinationIP: '', destinationPort: '443', network: 'tcp' }, chains: ['DIRECT'], rule: 'Match', upload: 10, download: 20 },
+      { id: 'c2', start: new Date(now - 4000).toISOString(), metadata: { host: 'two.example', sourceIP: '10.0.0.3', sourcePort: '5001', destinationIP: '', destinationPort: '8443', network: 'tcp' }, chains: ['DIRECT'], rule: 'Match', upload: 10, download: 20 },
+    ] } })
+    let cTree = render(pages.ConnectionsPage, { active: connDev, version: 0, selected: true }, true); await flush()
+    cTree = render(pages.ConnectionsPage, { active: connDev, version: 0, selected: true })
+    assert.ok(text(cTree).includes(':443'), 'domain-only connection must retain :443 port in list')
+    const filterBtn = nodes(cTree, 'Button').find(b => b.props.title === '筛选同源连接')
+    filterBtn.props.action()
+    cTree = render(pages.ConnectionsPage, { active: connDev, version: 0, selected: true })
+    assert.ok(text(cTree).includes('同源筛选：10.0.0.2') && text(cTree).includes('one.example') && !text(cTree).includes('two.example'))
+    const clearClientBtn = nodes(cTree, 'Button').find(b => b.props.accessibilityLabel === '清除同源筛选')
+    assert.ok(clearClientBtn, 'clear client filter button must be rendered')
+    clearClientBtn.props.action()
+    cTree = render(pages.ConnectionsPage, { active: connDev, version: 0, selected: true })
+    assert.ok(text(cTree).includes('two.example'))
+    unmount()
+
+    // 6. removeController purges client labels & persisted snapshots for that controller
+    const cleanDev = api.saveController({ name: 'CleanMe', host: '192.0.2.77', port: 80, https: false, username: 'root', plugin: 'nikki', auto: true, cport: 9090 }, 'pw', '')
+    model.saveClientLabel(cleanDev, '10.0.0.9', 'Phone')
+    store.set('dashboard_proxy_snapshot_v1', { key: model.sourceKey(cleanDev), at: now, groups: [], providers: [] })
+    api.removeController(cleanDev.id)
+    assert.deepEqual(model.clientLabels(cleanDev), {})
+    assert.equal(store.get('dashboard_proxy_snapshot_v1'), undefined)
+
+    // 7. NikkiFileEditor offers "放弃草稿" when draft exists and remote file changed, reloading fresh remote content
+    const nfDev = { id: 'nf-discard-150', name: 'NF', kind: 'openwrt', plugin: 'nikki', url: 'http://nf150.invalid', username: 'root' }
+    let remoteYaml = 'port: 7890\n'
+    responder = (url, init) => {
+      if (url.endsWith('/cgi-bin/cgi-download')) return { status: 200, text: remoteYaml }
+      const p = JSON.parse(init.body).params
+      if (p[1] === 'session') return { body: { result: [0, { ubus_rpc_session: 'nf-sid' }] } }
+      if (p[1] === 'uci') return { body: { result: [0, { values: { config: { profile: 'file:test.yaml' } } }] } }
+      if (p[1] === 'file' && p[2] === 'list') return { body: { result: [0, { entries: [{ name: 'test.yaml', type: 'file', size: Buffer.byteLength(remoteYaml), mtime: 1700000001, mode: 33188 }] }] } }
+      if (p[1] === 'file' && p[2] === 'lstat') return { body: { result: [0, { type: p[3].path.endsWith('.yaml') ? 'file' : 'directory' }] } }
+      return { body: { result: [0, {}] } }
+    }
+    const nfBase = await api.loadNikkiManagement(nfDev), nfProps = { c: nfDev, base: nfBase, file: nfBase.files[0], done() {} }
+    let nfTree = render(pages.NikkiFileEditor, nfProps, true); await flush(); nfTree.props.onAppear(); render(pages.NikkiFileEditor, nfProps); await flush()
+    nfTree = render(pages.NikkiFileEditor, nfProps)
+    nodes(nfTree, 'Editor')[0].props.controller.content = 'port: 9999 # stale draft\n'
+    await nfTree.props.onDisappear(); unmount()
+    remoteYaml = 'port: 7891 # updated remote\n'
+    nfTree = render(pages.NikkiFileEditor, nfProps, true); await flush(); nfTree.props.onAppear(); render(pages.NikkiFileEditor, nfProps); await flush()
+    nfTree = render(pages.NikkiFileEditor, nfProps)
+    assert.ok(text(nfTree).includes('已变更'))
+    const discardBtn = nodes(nfTree, 'Button').find(b => b.props.accessibilityLabel === '放弃草稿')
+    assert.ok(discardBtn, 'discard draft button must appear when draft conflicts with remote')
+    await discardBtn.props.action()
+    render(pages.NikkiFileEditor, nfProps); await flush()
+    nfTree = render(pages.NikkiFileEditor, nfProps)
+    assert.equal(nodes(nfTree, 'Editor')[0].props.controller.content, remoteYaml)
+    await nfTree.props.onDisappear(); unmount()
+    responder = () => ({ status: 204 })
   })
   console.log(`\n${count} tests passed. All fetch, Storage, Keychain, iCloud and UI bindings were mocked; no device/remote effects executed.`)
 })().catch(e => { console.error(e); process.exitCode = 1 })

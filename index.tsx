@@ -2,7 +2,7 @@ import { detailReads, useDetailPage, useRouterDetail, peekDetail, prefetchRouter
 import { HOME_BG, CARD_STROKE, HomeBadge, HomeCard, HomeConnectionsCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
-import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
+import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
   AppEvents, Button, Form, HStack, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
@@ -10,7 +10,7 @@ import {
 import {
   VERSION, Controller, Overview, Plugin, PLUGINS, listControllers, saveController, removeController, getActive, setActive, getSecret, getClashSecret,
   loadOverview, overviewSource, resetOverviewSampling, loadClashOverview,
-  DockerContainer, FrpInfo, FrpProxy, DockerSettings, upgradablePkgs, filterPkgs, pkgUpdateLists, pkgInstall, pkgRemove, pkgUpgrade, Pkg, loadContainerDetail, dockerContainerOp, DockerContainerDetail, dockerImageRemove, DockerImage, dockerAction, frpAction, saveFrpCommon, saveFrpProxy, deleteFrpProxy, saveDockerSettings, saveContainerPolicy, fmtUptime, sanitizeErrorText,
+  DockerContainer, FrpInfo, FrpProxy, DockerSettings, upgradablePkgs, filterPkgs, pkgUpdateLists, pkgInstall, pkgRemove, pkgUpgrade, Pkg, loadContainerDetail, dockerContainerOp, DockerContainerDetail, dockerImageRemove, DockerImage, dockerAction, frpAction, saveFrpCommon, saveFrpProxy, deleteFrpProxy, saveDockerSettings, saveContainerPolicy, fmtUptime, sanitizeErrorText, onControllerRemoved,
 } from "./api"
 
 import { confirmed, sourceKey, SceneVisibility } from "./dashboard-model"
@@ -60,6 +60,11 @@ interface OverviewFrame { overview: Overview; histories: OverviewHistory }
 // include authentication identity; neither samples nor history are persisted.
 const overviewPrime = new Map<string, OverviewFrame>()
 const overviewErrors = new Map<string,string>()
+const overviewSourcesById = new Map<string, Set<string>>()
+onControllerRemoved(id => {
+  for (const src of overviewSourcesById.get(id) ?? []) { overviewPrime.delete(src); overviewErrors.delete(src) }
+  overviewSourcesById.delete(id)
+})
 const overviewPrimeListeners = new Set<(source:string,frame?:OverviewFrame,error?:string)=>void>()
 function saveOverviewFrame(source: string, o: Overview, baseline: boolean): OverviewFrame {
   const previous = overviewPrime.get(source), old = previous?.overview.wrt
@@ -87,6 +92,7 @@ function saveOverviewFrame(source: string, o: Overview, baseline: boolean): Over
 // catch-up burst or a near-zero CPU delta. Pauses invalidate unfinished samples.
 function startOverviewSampling(active: Controller, foreground: boolean): () => void {
   const source = overviewSource(active)
+  let tracked = overviewSourcesById.get(active.id); if (!tracked) { tracked = new Set(); overviewSourcesById.set(active.id, tracked) } tracked.add(source)
   let disposed = false, running = false, busy = false, baseline = true
   let eligibleAt = -Infinity, timer: ReturnType<typeof setInterval> | undefined
   let generation = 0
@@ -166,7 +172,7 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, s
   const showHome = () => { sceneVisibility.model.appear(); setVisible(true); requestPlotKick("appear") }
   const foreground = useForeground()
   const showCharts = foreground && selected && visible
-  useEffect(() => { const frame=overviewPrime.get(source);setHistories(frame?.histories??newHistory());setOv(frame?.overview??null);setSampleSource(source);setCpuFlipped(false) }, [source])
+  useEffect(() => { const frame=overviewPrime.get(source);setHistories(frame?.histories??newHistory());setOv(frame?.overview??null);setErr(overviewErrors.get(source)??"");setSampleSource(source);setCpuFlipped(false) }, [source])
   // Hidden tabs keep no live UI subscription. On return consume the latest full
   // snapshot, including real samples collected while another tab was selected.
   useEffect(()=>{
@@ -470,7 +476,7 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
   const [policy,setPolicy]=useState(()=>peekDetail<DockerContainerDetail>(active,`container:${x.id}`)?.policy??""),[orig,setOrig]=useState(policy),[busy,setBusy]=useState(false)
   useEffect(()=>{if(d&&policy===orig){setPolicy(d.policy);setOrig(d.policy)}},[d])
   const op = (effect: string, fn: () => Promise<any>, leave = false) => guarded(setBusy, async () => { if (await confirmed(`${active.name} · ${x.name}`, effect, fn)) { if (leave) dismiss(); else setTimeout(() => setTick(t => t + 1), 800) } })
-  const save = () => guarded(setBusy, async () => { await confirmed(`${active.name} · ${x.name}`, `将重启策略改为 ${policy}，不重启容器。`, () => detailWrite(active,"docker",() => saveContainerPolicy(active, x.id, policy))); setOrig(policy) })
+  const save = () => guarded(setBusy, async () => { if (await confirmed(`${active.name} · ${x.name}`, `将重启策略改为 ${policy}，不重启容器。`, () => detailWrite(active,"docker",() => saveContainerPolicy(active, x.id, policy)))) setOrig(policy) })
   const stateColor = d ? (d.paused ? "systemOrange" : d.state === "running" ? "systemGreen" : "systemGray") : "systemGray"
   const stateLabel = d ? (d.paused ? "paused" : d.state) : ""
 
@@ -633,7 +639,7 @@ function FrpPage({ active }: { active: Controller }) {
   </Form>
 }
 
-const maskUrl = (u: string) => u.replace(/(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}(?=[:/]|$)/, "$1*.*").replace(/\[([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]*\]/, "[$1:*]").replace(/^([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]+$/, "$1:*")
+const maskUrl = (u: string) => u.replace(/^((?:https?|wss?):\/\/)[^/@\s]+@/i, "$1").replace(/\[(::ffff:\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\]/i, "[$1*.*]").replace(/(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}(?=[:/\]]|$)/, "$1*.*").replace(/\[([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]*\]/, "[$1:*]").replace(/^([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]+$/, "$1:*")
 function FrpCommonPage({ active, info, onDone }: { active: Controller; info: FrpInfo; onDone: () => void }) {
   const dismiss = Navigation.useDismiss()
   const [addr, setAddr] = useState(info.common.addr), [port, setPort] = useState(info.common.port), [tls, setTls] = useState(info.common.tls), [token, setToken] = useState(info.common.token), [busy, setBusy] = useState(false)
@@ -655,9 +661,9 @@ function FrpCommonPage({ active, info, onDone }: { active: Controller; info: Frp
 
 function FrpProxyPage({ active, initial, onDone }: { active: Controller; initial?: FrpProxy; onDone: () => void }) {
   const dismiss = Navigation.useDismiss()
-  const [rawLocal] = [initial?.local ?? ":"], idx = rawLocal.lastIndexOf(":")
+  const [parsedLip, parsedLport] = initial ? splitHostPort(initial.local) : ["10.0.0.1", ""]
   const [name, setName] = useState(initial?.name ?? ""), [type, setType] = useState(initial?.type ?? "tcp")
-  const [lip, setLip] = useState(initial ? rawLocal.slice(0, idx) : "10.0.0.1"), [lport, setLport] = useState(initial ? rawLocal.slice(idx + 1) : "")
+  const [lip, setLip] = useState(parsedLip), [lport, setLport] = useState(parsedLport)
   const [rport, setRport] = useState(initial?.remote ?? ""), [busy, setBusy] = useState(false)
   const save = () => guarded(setBusy, async () => { if (await confirmed(`${active.name} · ${name || "新规则"}`, `${initial ? "修改" : "添加"}穿透规则并重启 frpc。`, () => detailWrite(active,"frp",() => saveFrpProxy(active, { id: initial?.id, name: name.trim(), type, local_ip: lip.trim(), local_port: lport.trim(), remote_port: rport.trim() })))) { onDone(); dismiss() } })
 
@@ -910,9 +916,12 @@ function SettingsRow({ icon, color, title, subtitle, customIcon }: { icon?: stri
   </HStack>
 }
 function SettingsPage({ active, onChanged }: { active: Controller | null; onChanged: () => void }) {
-  useEffect(()=>active?prefetchRouterDetails(active):undefined,[active?overviewSource(active):""])
   const [revealed, setRevealed] = useState<string[]>([])
   const [list, setList] = useState(listControllers())
+  const [removedIds, setRemovedIds] = useState<string[]>([])
+  useEffect(() => onControllerRemoved(id => setRemovedIds(ids => ids.includes(id) ? ids : [...ids, id])), [])
+  const shownActive = active && removedIds.includes(active.id) ? (list[0] ?? null) : active
+  useEffect(()=>shownActive?prefetchRouterDetails(shownActive):undefined,[shownActive?overviewSource(shownActive):""])
   const reload = () => { setList(listControllers()); onChanged() }
 
   function remove(id: string) {
@@ -954,15 +963,15 @@ function SettingsPage({ active, onChanged }: { active: Controller | null; onChan
         </HStack>
       </NavigationLink>
     </Section>
-    {!active ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
+    {!shownActive ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
       <NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志" subtitle="本地安全事件摘要与偏好" /></NavigationLink>
     </Section> : null}
-    {active ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
-      <NavigationLink destination={<WrtInterfacesPage key={overviewSource(active)} active={active} version={0} />}><SettingsRow icon="network" color="systemBlue" title="网络接口" subtitle="WAN / LAN 连接状态与 IPv4" /></NavigationLink>
-      <NavigationLink destination={<WrtLeasesPage key={overviewSource(active)} active={active} version={0} />}><SettingsRow icon="laptopcomputer.and.iphone" color="systemGreen" title="在线设备" subtitle="DHCP 租约与局域网终端" /></NavigationLink>
-      <NavigationLink destination={<DockerPage key={overviewSource(active)} active={active} />}><SettingsRow title="Docker 管理" subtitle="容器、镜像与引擎参数" customIcon={<ZStack frame={{ width: 30, height: 30 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={20} /></ZStack>} /></NavigationLink>
-      <NavigationLink destination={<FrpPage key={overviewSource(active)} active={active} />}><SettingsRow icon="arrow.left.arrow.right" color="systemIndigo" title="FRP 管理" subtitle="内网穿透服务与转发规则" /></NavigationLink>
-      <NavigationLink destination={<SoftwarePage key={overviewSource(active)} active={active} />}><SettingsRow icon="shippingbox" color="systemOrange" title="软件管理" subtitle="已安装软件包与可用更新" /></NavigationLink>
+    {shownActive ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
+      <NavigationLink destination={<WrtInterfacesPage key={overviewSource(shownActive)} active={shownActive} version={0} />}><SettingsRow icon="network" color="systemBlue" title="网络接口" subtitle="WAN / LAN 连接状态与 IPv4" /></NavigationLink>
+      <NavigationLink destination={<WrtLeasesPage key={overviewSource(shownActive)} active={shownActive} version={0} />}><SettingsRow icon="laptopcomputer.and.iphone" color="systemGreen" title="在线设备" subtitle="DHCP 租约与局域网终端" /></NavigationLink>
+      <NavigationLink destination={<DockerPage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow title="Docker 管理" subtitle="容器、镜像与引擎参数" customIcon={<ZStack frame={{ width: 30, height: 30 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={20} /></ZStack>} /></NavigationLink>
+      <NavigationLink destination={<FrpPage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow icon="arrow.left.arrow.right" color="systemIndigo" title="FRP 管理" subtitle="内网穿透服务与转发规则" /></NavigationLink>
+      <NavigationLink destination={<SoftwarePage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow icon="shippingbox" color="systemOrange" title="软件管理" subtitle="已安装软件包与可用更新" /></NavigationLink>
       <NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志" subtitle="本地安全事件摘要与偏好" /></NavigationLink>
     </Section> : null}
     <PanelSettingsSections />
@@ -1005,7 +1014,7 @@ function Root() {
   return <TabView selection={selection} symbolVariant="none" font={14} foregroundStyle={MAIN_FG}>
     <Tab key="home" title="主页" systemImage="apple.homekit" value="home">
       <NavigationStack key="home-stack">
-        <OverviewPage selected={tab === "home"} key={`home:${active?.id ?? "empty"}`} active={active} version={version} onSwitch={bump} onClose={dismiss} onOpenConnections={() => selection.setValue("connections")} />
+        <OverviewPage selected={tab === "home"} key="home:root" active={active} version={version} onSwitch={bump} onClose={dismiss} onOpenConnections={() => selection.setValue("connections")} />
       </NavigationStack>
     </Tab>
     <Tab key="proxies" title="代理" systemImage="network" value="proxies">
