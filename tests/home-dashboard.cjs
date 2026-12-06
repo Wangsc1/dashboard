@@ -77,13 +77,14 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const cards=view.props.children;assert.equal(cards[0].type,home.CpuCard);deep(nodes(cards[1],home.TrafficCard).map(n=>n.props.heading),['上传','下载']);assert.equal(cards[2].props.children[0].type,home.RamCard);assert.equal(cards[2].props.children[1].type,home.LoadCard);assert.equal(cards[3].type,home.DiskCard)
    assert.equal(nodes(view,home.LoadCard).length,1);assert.ok(!fs.readFileSync(path.join(root,'home-ui.tsx'),'utf8').includes('Swap'))
  })
- await test('上传/下载大速率与标题同一行并靠近标题，完整速率获得布局优先级',()=>{
+ await test('上传/下载速率默认靠右，大数值使用弹性区域向左扩展并保留/s',()=>{
    for(const heading of ['上传','下载'])for(const rate of [14*1024**2,999*1024**2,1024**3]){
      const card=home.TrafficCard({heading,rate,total:5000,history:[rate],tone:'#2dbf82',running:true}),shell=home.HomeCard(card.props),rows=shell.props.children,header=rows[0]
      assert.equal(rows.length,3);assert.equal(header.type,'HStack');assert.equal(header.props.children.length,4)
-     assert.equal(text(header.props.children[1]),heading);assert.equal(header.props.children[2].type,'HStack');assert.equal(header.props.children[2].props.layoutPriority,1);assert.equal(header.props.children[3].type,'Spacer')
-     const metric=nodes(header.props.children[2],home.MetricNumber)[0],parts=api.fmtSpeed(rate).replace(/\/s$/,'').split(' '),value=Number(parts[0]),expected=value.toFixed(value<100?1:0)+' '+parts.slice(1).join(' ')
-     assert.equal(text(home.MetricNumber(metric.props)),expected)
+     assert.equal(text(header.props.children[1]),heading);assert.equal(header.props.children[2].type,'Spacer');assert.equal(header.props.children[3].type,'HStack')
+     const region=header.props.children[3];assert.equal(region.props.layoutPriority,1);deep(region.props.frame,{minWidth:0,maxWidth:'infinity',alignment:'trailing'})
+     const metric=nodes(region,home.MetricNumber)[0],parts=api.fmtSpeed(rate).split(' '),value=Number(parts[0]),expected=value.toFixed(value<100?1:0)+' '+parts.slice(1).join(' ')
+     assert.equal(text(home.MetricNumber(metric.props)),expected);assert.ok(expected.endsWith('/s'))
      assert.equal(rows[1].type,home.GridPlot);assert.equal(text(rows[2]).trim(),'已用 4.9 KB')
    }
  })

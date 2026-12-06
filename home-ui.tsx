@@ -170,8 +170,8 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
   </HomeCard>
 }
 export function TrafficCard({heading,rate,total,history,tone,running}:{heading:string;rate?:number;total?:number;history:number[];tone:string;running:boolean}) {
-  const parts=rate===undefined?undefined:fmtSpeed(rate).replace(/\/s$/,"").split(' '),value=parts?Number(parts[0]):undefined,unit=parts?" "+parts.slice(1).join(' '):""
-  return <HomeCard><HStack spacing={6}><HomeBadge icon={heading==="上传"?"arrow.up":"arrow.down"} color={tone}/><Text font={15} fontWeight="semibold" lineLimit={1}>{heading}</Text><HStack layoutPriority={1}><MetricNumber running={false} value={value} unit={unit} pointSize={14} tone={tone} digits={value!==undefined&&value<100?1:0}/></HStack><Spacer/></HStack><GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={PLOT_HALF_W}/><HStack spacing={4}><Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{`已用 ${total===undefined?'--':fmtBytes(total)}`}</Text><Spacer/></HStack></HomeCard>
+  const parts=rate===undefined?undefined:fmtSpeed(rate).split(' '),value=parts?Number(parts[0]):undefined,unit=parts?" "+parts.slice(1).join(' '):""
+  return <HomeCard><HStack spacing={6}><HomeBadge icon={heading==="上传"?"arrow.up":"arrow.down"} color={tone}/><Text font={15} fontWeight="semibold" lineLimit={1}>{heading}</Text><Spacer/><HStack layoutPriority={1} frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}><MetricNumber running={false} value={value} unit={unit} pointSize={14} tone={tone} digits={value!==undefined&&value<100?1:0}/></HStack></HStack><GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={PLOT_HALF_W}/><HStack spacing={4}><Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{`已用 ${total===undefined?'--':fmtBytes(total)}`}</Text><Spacer/></HStack></HomeCard>
 }
 // Deterministic bars: no GeometryReader. Equal flexible-width bars, one fixed 24pt row height.
 const BAR_ROW={minWidth:0,maxWidth:"infinity" as const,minHeight:24,maxHeight:24}
