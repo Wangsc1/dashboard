@@ -24,7 +24,7 @@ const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<0.00001,msg+': '+a+' vs '+b)
     history=[...history,rate??0]
     const card=home.TrafficCard({heading,rate,total:5000,history,tone:'#2dbf82',running:true}),n=nodes(card,home.MetricNumber)[0],g=nodes(card,home.GridPlot)[0]
     assert.equal(n.props.running,false);assert.equal(g.props.running,true);assert.equal(g.props.samples,history)
-    const parts=rate===undefined?null:api.fmtSpeed(rate).split(' '),v=parts?Number(parts[0]):undefined,expected=parts?v.toFixed(v<100?1:0)+' '+parts.slice(1).join(' '):'--'
+    const parts=rate===undefined?null:api.fmtSpeed(rate).replace(/\/s$/,'').split(' '),v=parts?Number(parts[0]):undefined,expected=parts?v.toFixed(v<100?1:0)+' '+parts.slice(1).join(' '):'--'
     now+=1000;const displayed=await number.draw(n.props);assert.equal(text(displayed),expected)
     assert.equal([...intervals.values()].filter(t=>t.ms===16).length,0)
     curve=await plot.draw(g.props);assert.equal(curve.type,load('plot-view').InlineCanvasPlot)
