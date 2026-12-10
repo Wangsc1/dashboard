@@ -77,15 +77,27 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const cards=view.props.children;assert.equal(cards[0].type,home.CpuCard);deep(nodes(cards[1],home.TrafficCard).map(n=>n.props.heading),['上传','下载']);assert.equal(cards[2].props.children[0].type,home.RamCard);assert.equal(cards[2].props.children[1].type,home.LoadCard);assert.equal(cards[3].type,home.DiskCard)
    assert.equal(nodes(view,home.LoadCard).length,1);assert.ok(!fs.readFileSync(path.join(root,'home-ui.tsx'),'utf8').includes('Swap'))
  })
- await test('上传/下载速率默认靠右，大数值使用弹性区域向左扩展并保留/s',()=>{
-   for(const heading of ['上传','下载'])for(const rate of [14*1024**2,999*1024**2,1024**3]){
-     const card=home.TrafficCard({heading,rate,total:5000,history:[rate],tone:'#2dbf82',running:true}),shell=home.HomeCard(card.props),rows=shell.props.children,header=rows[0]
-     assert.equal(rows.length,3);assert.equal(header.type,'HStack');assert.equal(header.props.children.length,4)
-     assert.equal(text(header.props.children[1]),heading);assert.equal(header.props.children[2].type,'Spacer');assert.equal(header.props.children[3].type,'HStack')
-     const region=header.props.children[3];assert.equal(region.props.layoutPriority,1);deep(region.props.frame,{minWidth:0,maxWidth:'infinity',alignment:'trailing'})
-     const metric=nodes(region,home.MetricNumber)[0],parts=api.fmtSpeed(rate).split(' '),value=Number(parts[0]),expected=value.toFixed(value<100?1:0)+' '+parts.slice(1).join(' ')
-     assert.equal(text(home.MetricNumber(metric.props)),expected);assert.ok(expected.endsWith('/s'))
+ await test('上传/下载速率占用同一行的剩余宽度，右对齐并允许原生文字缩放',()=>{
+   for(const heading of ['上传','下载'])for(const [rate,expected] of [[undefined,'--'],[0,'0.0 B/s'],[3.5*1024,'3.5 KB/s'],[11.2*1024**2,'11.2 MB/s'],[999*1024**2,'999 MB/s'],[1024**3,'1.0 GB/s']]){
+     const card=home.TrafficCard({heading,rate,total:5000,history:[rate??0],tone:'#2dbf82',running:true}),shell=home.HomeCard(card.props),rows=shell.props.children,header=rows[0]
+     assert.equal(rows.length,3);assert.equal(header.type,'HStack');assert.equal(header.props.children.length,3)
+     const [badge,title,metric]=header.props.children
+     assert.equal(badge.type,home.HomeBadge);assert.equal(text(title),heading);deep(title.props.fixedSize,{horizontal:true,vertical:false})
+     assert.equal(metric.type,'Text');assert.equal(metric.props.lineLimit,1);assert.equal(metric.props.minScaleFactor,0.65)
+     deep(metric.props.frame,{minWidth:0,maxWidth:'infinity',alignment:'trailing'});assert.equal(text(metric),expected)
      assert.equal(rows[1].type,home.GridPlot);assert.equal(text(rows[2]).trim(),'已用 4.9 KB')
+   }
+ })
+ await test('内存百分比和负载核数共用胶囊，保留各自的颜色与内存告警阈值',()=>{
+   const load=render(home.LoadCard,{w:{load:[0,0.02,0],cpus:[{id:'cpu'},...Array.from({length:16},(_,i)=>({id:'cpu'+i}))]}},true).props.trailing
+   assert.equal(load.type,home.MiniPill);assert.equal(load.props.text,'16核');assert.equal(load.props.color,'systemOrange');unmount()
+   const loadPill=home.MiniPill(load.props)
+   for(const [w,label,color] of [[{memTotal:1000,memFree:960},'4%','#9b6be3'],[{memTotal:100,memFree:20},'80%','#f59e0b'],[{memTotal:100,memFree:8},'92%','#ef4444'],[undefined,'--%','#9b6be3']]){
+     const ram=home.RamCard({w}).props.trailing
+     assert.equal(ram.type,home.MiniPill);assert.equal(ram.props.text,label);assert.equal(ram.props.color,color)
+     const ramPill=home.MiniPill(ram.props)
+     for(const key of ['font','fontWeight','lineLimit','padding'])deep(ramPill.props[key],loadPill.props[key])
+     assert.equal(ramPill.props.background.props.cornerRadius,loadPill.props.background.props.cornerRadius)
    }
  })
  await test('RAM/负载共同三槽等高约束、两列受限宽且双行底栏可随字体扩高',()=>{

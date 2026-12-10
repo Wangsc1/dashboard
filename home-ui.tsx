@@ -171,7 +171,16 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
 }
 export function TrafficCard({heading,rate,total,history,tone,running}:{heading:string;rate?:number;total?:number;history:number[];tone:string;running:boolean}) {
   const parts=rate===undefined?undefined:fmtSpeed(rate).split(' '),value=parts?Number(parts[0]):undefined,unit=parts?" "+parts.slice(1).join(' '):""
-  return <HomeCard><HStack spacing={6}><HomeBadge icon={heading==="上传"?"arrow.up":"arrow.down"} color={tone}/><Text font={15} fontWeight="semibold" lineLimit={1}>{heading}</Text><Spacer/><HStack layoutPriority={1} frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}><MetricNumber running={false} value={value} unit={unit} pointSize={14} tone={tone} digits={value!==undefined&&value<100?1:0}/></HStack></HStack><GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={PLOT_HALF_W}/><HStack spacing={4}><Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{`已用 ${total===undefined?'--':fmtBytes(total)}`}</Text><Spacer/></HStack></HomeCard>
+  const shown=value===undefined||!Number.isFinite(value)?"--":value.toFixed(value<100?1:0)
+  return <HomeCard>
+    <HStack spacing={6}>
+      <HomeBadge icon={heading==="上传"?"arrow.up":"arrow.down"} color={tone}/>
+      <Text font={15} fontWeight="semibold" lineLimit={1} fixedSize={{horizontal:true,vertical:false}}>{heading}</Text>
+      <Text font={14} fontWeight="semibold" foregroundStyle={tone} monospacedDigit lineLimit={1} minScaleFactor={0.65} frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{`${shown}${unit}`}</Text>
+    </HStack>
+    <GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={PLOT_HALF_W}/>
+    <HStack spacing={4}><Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{`已用 ${total===undefined?'--':fmtBytes(total)}`}</Text><Spacer/></HStack>
+  </HomeCard>
 }
 // Deterministic bars: no GeometryReader. Equal flexible-width bars, one fixed 24pt row height.
 const BAR_ROW={minWidth:0,maxWidth:"infinity" as const,minHeight:24,maxHeight:24}
@@ -206,10 +215,11 @@ export function MetricFooterValue({value,caption,valueEdge="center"}:{value:stri
     <Text font={10} foregroundStyle="secondaryLabel">{caption}</Text>
   </VStack>
 }
-export function RamCard({w,running=true}:{w?:WrtInfo;running?:boolean}) {
+export function RamCard({w}:{w?:WrtInfo}) {
   const total=w?.memTotal&&w.memTotal>0?w.memTotal:undefined,used=total===undefined||w?.memFree===undefined?undefined:Math.max(0,total-w.memFree),fraction=total&&used!==undefined?used/total:undefined
   const tone=usageTone(fraction,"#9b6be3")
-  return <CompactMetricCard heading="内存" icon="memorychip" iconColor="#9b6be3" trailing={<MetricNumber running={running} value={fraction===undefined?undefined:fraction*100} unit="%" pointSize={15} tone={tone}/>}
+  const percent=(fraction??NaN)*100
+  return <CompactMetricCard heading="内存" icon="memorychip" iconColor="#9b6be3" trailing={<MiniPill text={`${Number.isFinite(percent)?percent.toFixed(0):'--'}%`} color={tone}/>}
     bars={<CapacityBars fraction={fraction} tone={tone}/>}
     footer={<HStack spacing={8} alignment="top"><MetricFooterValue value={used===undefined?'--':fmtBytes(used)} caption="已用" valueEdge="leading"/><MetricFooterValue value={total===undefined?'--':fmtBytes(total)} caption="总计" valueEdge="trailing"/></HStack>}/>
 }
@@ -260,5 +270,5 @@ export function HomeConnectionsCard({count,onOpen}:{count?:number;onOpen?:()=>vo
 }
 export function HomeDashboard({overview,histories,running,cpuFlipped=false,onToggleCpu}:{overview:Overview|null;histories:OverviewHistory;running:boolean;cpuFlipped?:boolean;onToggleCpu?:()=>void}) {
   const w=overview?.wrt
-  return <VStack spacing={14}><CpuCard w={w} history={histories.cpu.cpu??[]} running={running} flipped={cpuFlipped} onFlip={onToggleCpu}/><HStack spacing={14} alignment="top"><TrafficCard heading="上传" rate={overview?.traffic.up} total={overview?.upTotal} history={histories.up} tone="#2dbf82" running={running}/><TrafficCard heading="下载" rate={overview?.traffic.down} total={overview?.downTotal} history={histories.down} tone="#27b1cf" running={running}/></HStack><HStack spacing={14} alignment="top" background={<HStack spacing={14}><RoundedRectangle cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/><RoundedRectangle cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/></HStack>}><RamCard w={w} running={running}/><LoadCard w={w}/></HStack><DiskCard w={w}/></VStack>
+  return <VStack spacing={14}><CpuCard w={w} history={histories.cpu.cpu??[]} running={running} flipped={cpuFlipped} onFlip={onToggleCpu}/><HStack spacing={14} alignment="top"><TrafficCard heading="上传" rate={overview?.traffic.up} total={overview?.upTotal} history={histories.up} tone="#2dbf82" running={running}/><TrafficCard heading="下载" rate={overview?.traffic.down} total={overview?.downTotal} history={histories.down} tone="#27b1cf" running={running}/></HStack><HStack spacing={14} alignment="top" background={<HStack spacing={14}><RoundedRectangle cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/><RoundedRectangle cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/></HStack>}><RamCard w={w}/><LoadCard w={w}/></HStack><DiskCard w={w}/></VStack>
 }

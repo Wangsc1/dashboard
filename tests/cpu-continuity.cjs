@@ -11,7 +11,7 @@ function instance(fn){const state={hooks:[],cleanups:new Map()};return {async dr
 const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<0.00001,msg+': '+a+' vs '+b)
 ;(async()=>{
  // Geometry is covered by native-plot.cjs; the shared component contract by plot-host.cjs.
- await test('CPU/RAM等全部MetricNumber也逐采样显示，无补间timer',async()=>{
+ await test('通用MetricNumber逐采样显示，无补间timer',async()=>{
   const number=instance(home.MetricNumber)
   for(const running of [true,false])for(const [value,unit,digits] of [[0,'%',1],[87.5,'%',1],[599,' MB',0],[15.5,' GB',1],[undefined,'',0]]){
    const out=await number.draw({value,unit,digits,running});assert.equal(text(out),(value===undefined?'--':value.toFixed(digits))+unit);assert.equal(intervals.size,0)
@@ -19,18 +19,19 @@ const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<0.00001,msg+': '+a+' vs '+b)
  })
  await test('上传/下载速率逐采样显示真实格式化值，不产生16ms数字timer；曲线样本/开关不变',async()=>{
   for(const heading of ['上传','下载']){
-   const number=instance(home.MetricNumber),plot=instance(home.GridPlot);let history=[10,20],curve=null
-   for(const rate of [undefined,0,31,1024,123456,3*1024**2,7*1024]){
+   const plot=instance(home.GridPlot);let history=[10,20]
+   for(const [rate,expected] of [[undefined,'--'],[0,'0.0 B/s'],[31,'31.0 B/s'],[1024,'1.0 KB/s'],[123456,'121 KB/s'],[3*1024**2,'3.0 MB/s'],[7*1024,'7.0 KB/s']]){
     history=[...history,rate??0]
-    const card=home.TrafficCard({heading,rate,total:5000,history,tone:'#2dbf82',running:true}),n=nodes(card,home.MetricNumber)[0],g=nodes(card,home.GridPlot)[0]
-    assert.equal(n.props.running,false);assert.equal(g.props.running,true);assert.equal(g.props.samples,history)
-    const parts=rate===undefined?null:api.fmtSpeed(rate).replace(/\/s$/,'').split(' '),v=parts?Number(parts[0]):undefined,expected=parts?v.toFixed(v<100?1:0)+' '+parts.slice(1).join(' '):'--'
-    now+=1000;const displayed=await number.draw(n.props);assert.equal(text(displayed),expected)
+    const props={heading,rate,total:5000,history,tone:'#2dbf82',running:true}
+    const card=home.TrafficCard(props),g=nodes(card,home.GridPlot)[0]
+    const displayed=tree=>text(nodes(tree,'Text').find(n=>n.props.frame?.alignment==='trailing'))
+    assert.equal(g.props.running,true);assert.equal(g.props.samples,history)
+    now+=1000;assert.equal(displayed(card),expected)
     assert.equal([...intervals.values()].filter(t=>t.ms===16).length,0)
-    curve=await plot.draw(g.props);assert.equal(curve.type,load('plot-view').InlineCanvasPlot)
-    for(let i=0;i<5;i++){now+=50;for(const t of [...intervals.values()])t.fn();assert.equal(text(await number.draw(n.props)),expected)}
+    const curve=await plot.draw(g.props);assert.equal(curve.type,load('plot-view').InlineCanvasPlot)
+    for(let i=0;i<5;i++){now+=50;for(const t of [...intervals.values()])t.fn();assert.equal(displayed(home.TrafficCard(props)),expected)}
    }
-   number.close();plot.close();assert.equal(intervals.size,0)
+   plot.close();assert.equal(intervals.size,0)
   }
  })
  console.log(count+' multi-cycle CPU continuity groups passed; no device smoothness claim')

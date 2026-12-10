@@ -2,7 +2,7 @@
   "name": "dashboard",
   "icon": "wifi.router",
   "color": "rgba(0, 172, 226, 1)",
-  "version": "1.152",
+  "version": "1.153",
   "entry": "index.tsx",
   "runInApp": false,
   "description": "Scripting OpenWrt（Nikki/OpenClash/MihomoTProxy）管理面板：前台系统采样与 CPU 信息切换卡、代理模式与节点测速、规则及连接；Nikki 配置/订阅/附加规则编辑、服务与核心操作，含路由器详情预取、主题与安全日志。功能取决于插件版本与设备权限。",
@@ -20,7 +20,7 @@
     "name": "Wangsc1",
     "homepage": "https://github.com/Wangsc1"
   },
-  "iconImage": "https://raw.githubusercontent.com/Wangsc1/dashboard/main/assets/icon.png?v=1.152",
+  "iconImage": "https://raw.githubusercontent.com/Wangsc1/dashboard/main/assets/icon.png?v=1.153",
   "remoteResource": {
     "url": "https://github.com/Wangsc1/dashboard",
     "autoUpdateInterval": 86400
