@@ -660,25 +660,30 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       </Button>
     </Card>:null}
     {shown.slice(0,limit).map(x=>{const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
-      return <Card compact key={x.id+(x.closedAt??"")} contextMenu={{menuItems:<>{!x.closedAt?<Button title="关闭连接" systemImage="xmark.circle" action={()=>void close(x)}/>:null}<Button title="筛选同源连接" systemImage="laptopcomputer" disabled={!x.sourceIP} action={()=>{if(x.sourceIP){setClient(x.sourceIP);setLimit(60)}}}/><Button title="筛选同域名连接" systemImage="globe" action={()=>{setQ(x.host);setSearch(true);setLimit(60)}}/><Button title="复制连接信息" systemImage="doc.on.doc" action={()=>{void Pasteboard.setString([dh+dp,x.src,x.network,chain.join(" > "),x.rule].filter(Boolean).join("\n"))}}/></>}} opacity={1}>
-        <HStack spacing={8}>
-          <Button buttonStyle="plain" accessibilityLabel="查看连接详情" action={()=>openDetail(x)}><HStack spacing={6} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-            <IconBadge icon="globe" color={x.closedAt?"systemGray":"systemBlue"} size={22}/>
-            <Text font={14} fontWeight="semibold" lineLimit={1} truncationMode="middle">{dh}</Text>
-            {dp?<Text font={11} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}}>{dp}</Text>:null}
-          </HStack></Button>
-          {!x.closedAt?<Button title="" accessibilityLabel="关闭此连接" buttonStyle="plain" systemImage="xmark.circle.fill" foregroundStyle="tertiaryLabel" frame={{width:28,height:28}} action={()=>close(x)}/>:null}
-        </HStack>
-        <Button buttonStyle="plain" accessibilityLabel="查看连接详情" action={()=>openDetail(x)}><VStack alignment="leading" spacing={7} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-          {chain.length?<HStack spacing={6}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemOrange"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{chain.join(" > ")}</Text></HStack>:null}
-          <HStack spacing={5}><MiniPill text={x.network||"未提供"} color="systemGreen"/>{x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}<Spacer minLength={0}/><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{x.start?formatAgo(x.start,now):"时间未提供"}</Text>{x.closedAt&&dur?<MiniPill text={dur}/>:null}</HStack>
-          {prefs.connectionStyle==="standard"?<HStack spacing={6}><Image systemName="laptopcomputer" font={11} foregroundStyle="secondaryLabel"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src}</Text></HStack>:null}
-          <VStack alignment="leading" spacing={4} padding={{horizontal:8,vertical:5}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemGroupedBackground"/>}>
-            {!x.closedAt?connectionTraffic("速率",fmtSpeed(x.downSpeed??0),fmtSpeed(x.upSpeed??0)):null}
-            {connectionTraffic("累计",fmtBytes(x.down),fmtBytes(x.up))}
+      const closeButton=x.closedAt?undefined:<Button title="" accessibilityLabel="关闭此连接" buttonStyle="plain" systemImage="xmark.circle.fill" foregroundStyle="tertiaryLabel" frame={{width:28,height:28}} padding={{top:11,trailing:13}} action={()=>close(x)}/>
+      return <VStack spacing={0} frame={{maxWidth:"infinity"}} key={x.id+(x.closedAt??"")} contextMenu={{menuItems:<>{!x.closedAt?<Button title="关闭连接" systemImage="xmark.circle" action={()=>void close(x)}/>:null}<Button title="筛选同源连接" systemImage="laptopcomputer" disabled={!x.sourceIP} action={()=>{if(x.sourceIP){setClient(x.sourceIP);setLimit(60)}}}/><Button title="筛选同域名连接" systemImage="globe" action={()=>{setQ(x.host);setSearch(true);setLimit(60)}}/><Button title="复制连接信息" systemImage="doc.on.doc" action={()=>{void Pasteboard.setString([dh+dp,x.src,x.network,chain.join(" > "),x.rule].filter(Boolean).join("\n"))}}/></>}} overlay={closeButton?{alignment:"topTrailing",content:closeButton}:undefined}>
+        <Button buttonStyle="plain" accessibilityLabel="查看连接详情" contentShape="rect" action={()=>openDetail(x)}>
+          <VStack spacing={0} contentShape="rect" frame={{minWidth:0,maxWidth:"infinity"}}>
+            <Card compact>
+              <HStack spacing={6} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+                <IconBadge icon="globe" color={x.closedAt?"systemGray":"systemBlue"} size={22}/>
+                <Text font={14} fontWeight="semibold" lineLimit={1} truncationMode="middle">{dh}</Text>
+                {dp?<Text font={11} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}}>{dp}</Text>:null}
+                {!x.closedAt?<Spacer minLength={0} frame={{width:30,height:28}}/>:null}
+              </HStack>
+              <VStack alignment="leading" spacing={7} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+                {chain.length?<HStack spacing={6}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemOrange"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{chain.join(" > ")}</Text></HStack>:null}
+                <HStack spacing={5}><MiniPill text={x.network||"未提供"} color="systemGreen"/>{x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}<Spacer minLength={0}/><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{x.start?formatAgo(x.start,now):"时间未提供"}</Text>{x.closedAt&&dur?<MiniPill text={dur}/>:null}</HStack>
+                {prefs.connectionStyle==="standard"?<HStack spacing={6}><Image systemName="laptopcomputer" font={11} foregroundStyle="secondaryLabel"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src}</Text></HStack>:null}
+                <VStack alignment="leading" spacing={4} padding={{horizontal:8,vertical:5}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemGroupedBackground"/>}>
+                  {!x.closedAt?connectionTraffic("速率",fmtSpeed(x.downSpeed??0),fmtSpeed(x.upSpeed??0)):null}
+                  {connectionTraffic("累计",fmtBytes(x.down),fmtBytes(x.up))}
+                </VStack>
+              </VStack>
+            </Card>
           </VStack>
-        </VStack></Button>
-      </Card>})}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+60)}/></>}</>})
+        </Button>
+      </VStack>})}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+60)}/></>}</>})
 }
 export function DNSPage({c}:{c:Controller}) {
   const pageScheme = usePageColorScheme()

@@ -41,6 +41,33 @@ const copy=async()=>{return JSON.parse(observedDiagnostic.copy()).events}
   // Tab selection is authoritative even without native disappear.
   selected=false;draw();await flush();assert.ok(!poll());selected=true;draw();await flush();assert.ok(poll());unmount()
  })
+ await test('活动及已关闭连接：整卡矩形命中，关闭确认与长按独立',async()=>{
+  const entry={id:'full',metadata:{host:'full.invalid',sourceIP:'192.0.2.1',destinationPort:443},upload:1,download:2}
+  for(const closed of [false,true]){
+   selected=true;active={...c,id:'whole-card-'+closed}
+   responder=()=>({body:{connections:closed?[]:[entry]}})
+   if(closed)model.historyFor(active).closed=[{id:'full',host:'full.invalid',dst:':443',network:'tcp',src:'192.0.2.1',up:1,down:2,closedAt:now}]
+   render(pages.ConnectionsPage,{active,selected,version:0},true);await flush();draw()
+   if(closed){nodes(tree,'Button').find(n=>n.props.key==='closed').props.action();draw()}
+   const card=nodes(tree,'VStack').find(n=>n.props.contextMenu),buttons=nodes(card,'Button');assert.equal(buttons.length,1)
+   const hit=buttons[0],label=hit.props.children[0]
+   assert.equal(hit.props.accessibilityLabel,'查看连接详情');assert.equal(hit.props.contentShape,'rect')
+   assert.equal(label.type,'VStack');assert.equal(label.props.contentShape,'rect');assert.equal(label.props.frame.maxWidth,'infinity')
+   assert.deepEqual(label.props.children[0].props.modifiers.steps.map(s=>s[0]),['frame','padding','background'])
+   assert.ok(text(hit).includes('full.invalid')&&text(hit).includes(':443')&&text(hit).includes('累计'))
+   assert.deepEqual(nodes(card.props.contextMenu.menuItems,'Button').map(n=>n.props.title),[...(closed?[]:['关闭连接']),'筛选同源连接','筛选同域名连接','复制连接信息'])
+   if(closed)assert.equal(card.props.overlay,undefined)
+   else {
+    assert.equal(card.props.overlay.alignment,'topTrailing');assert.equal(card.props.overlay.content.props.accessibilityLabel,'关闭此连接')
+    const beforeClose=calls.length,beforeConfirm=confirms.length
+    context.confirmResult=false
+    try { await card.props.overlay.content.props.action() } finally { context.confirmResult=true }
+    assert.equal(confirms.length,beforeConfirm+1);assert.equal(calls.length,beforeClose);draw();assert.equal(tree.props.navigationDestination.isPresented,false)
+   }
+   hit.props.action();assert.ok(!poll());draw();assert.equal(tree.props.navigationDestination.isPresented,true)
+   assert.equal(tree.props.navigationDestination.content.props.x.id,'full');assert.equal(!!tree.props.navigationDestination.content.props.x.closedAt,closed);unmount()
+  }
+ })
  await test('single request chain and immediate background stop; old source/unmounted results cannot publish',async()=>{
   for(const mode of ['background','source','unmount']){
    selected=true;active={...c,id:'late-'+mode};const wait=deferred();responder=()=>({wait:wait.promise,body:{connections:[{id:'stale',metadata:{host:'stale.invalid'}}]}})
