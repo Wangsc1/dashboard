@@ -60,7 +60,14 @@ function providerRefreshLabel(busy:boolean,color:string="systemBlue") {return bu
 export function ProviderCard({c,p,kind,onChanged}:{c:Controller;p:Provider;kind:"proxies"|"rules";onChanged:()=>void}) {
   const [busy,setBusy]=useState(false),[guard]=useState({alive:true});useEffect(()=>()=>{guard.alive=false},[])
   const refreshable=["http","file"].includes(p.vehicleType.toLowerCase()), label=p.vehicleType.toLowerCase()==="http"?"远程订阅":p.vehicleType
-  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><Text font={16} fontWeight="semibold">{p.name}</Text><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{kind==="rules"&&p.behavior?`${label} · ${p.behavior}`:label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} ${kind==="proxies"?"节点":"条规则"}`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={async()=>{if(busy)return;setBusy(true);try{await updateProvider(c,kind,p.name);if(guard.alive)onChanged()}catch(e){await Dialog.alert({title:"更新未完成",message:providerUpdateError(e,kind)})}finally{if(guard.alive)setBusy(false)}}}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
+  const refresh=async()=>{if(busy)return;setBusy(true);try{await updateProvider(c,kind,p.name);if(guard.alive)onChanged()}catch(e){await Dialog.alert({title:"更新未完成",message:providerUpdateError(e,kind)})}finally{if(guard.alive)setBusy(false)}}
+  if(kind==="rules")return <Card>
+    <HStack spacing={10}><IconBadge icon="square.stack.3d.up" color="systemIndigo"/><Text font={16} fontWeight="semibold" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{p.name}</Text><Button accessibilityLabel="更新规则提供者" disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button></HStack>
+    <HStack spacing={6}><MiniPill text={label}/>{p.behavior?<MiniPill text={p.behavior} color="systemIndigo"/>:null}<Spacer/><MiniPill text={p.count===null?"数量未提供":`${p.count} 条规则`} color={p.count===null?undefined:"systemBlue"}/></HStack>
+    <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
+    {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
+  </Card>
+  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><Text font={16} fontWeight="semibold">{p.name}</Text><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
 }
 function setBounded<K,V>(map:Map<K,V>,key:K,value:V,max:number){if(!map.has(key)&&map.size>=max)map.delete(map.keys().next().value!);map.set(key,value)}
 const testedDelays=new Map<string,Record<string,number>>(),testedNodes=new Map<string,number>(),probing=new Map<string,object>()
@@ -381,6 +388,32 @@ export function prefetchConnections(active:Controller|null){
   if(!active)return;const key=sourceKey(active);hydrateConns(key);if(connPrefetched.has(key)||connPrefetch.has(key))return;connPrefetch.add(key)
   void loadConnections(active).then(xs=>{connPrefetched.add(key);setConnCache(key,xs)}).catch(()=>{}).finally(()=>{connPrefetch.delete(key)})
 }
+function listControls(children:any) {
+  return <VStack spacing={8} padding={8} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>{children}</VStack>
+}
+function listSegment(key:string,title:string,count:number,selected:boolean,onSelect:()=>void,color="systemBlue",dot?:string) {
+  return <Button key={key} buttonStyle="plain" action={onSelect}><HStack spacing={6} padding={{horizontal:9,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={selected?tintSurface(color,0.10,0.20):"clear"}/>}>
+    {dot?<Circle fill={dot as any} frame={{width:6,height:6}}/>:null}
+    <Text font={13} fontWeight={selected?"semibold":"regular"} foregroundStyle={selected?"label":"secondaryLabel"} lineLimit={1}>{title}</Text>
+    <Text font={11} monospacedDigit foregroundStyle={selected?color as any:"secondaryLabel"} padding={{horizontal:6,vertical:1}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill"/>}>{String(count)}</Text>
+  </HStack></Button>
+}
+function listControlIcon(icon:string,active=false) {
+  return <Image systemName={icon} font={14} foregroundStyle={active?"systemBlue":"secondaryLabel"} frame={{width:32,height:32}} background={<RoundedRectangle cornerRadius={10} fill={active?tintSurface("systemBlue",0.12,0.22):"clear"}/>}/>
+}
+function listSearch(prompt:string,value:string,onChange:(value:string)=>void,clearLabel:string) {
+  return <HStack spacing={0} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
+    <TextField autofocus title={prompt} prompt={prompt} labelsHidden textFieldStyle="plain" axis="horizontal" lineLimit={1} value={value} onChanged={onChange} font={16} padding={{horizontal:10}} frame={{height:36,maxWidth:"infinity"}}/>
+    {value.length>0?<Button buttonStyle="plain" accessibilityLabel={clearLabel} action={()=>onChange("")} padding={{trailing:4}}><Image systemName="xmark.circle.fill" font={16} foregroundStyle="secondaryLabel" frame={{width:32,height:32}}/></Button>:null}
+  </HStack>
+}
+function ruleListCard(r:Rule&{no:number},pending:boolean,onToggle:(value:boolean)=>void) {
+  return <Card key={String(r.no)} compact>
+    <HStack spacing={6}><MiniPill text={`#${r.no}`}/><MiniPill text={r.type} color={ruleColor(r.type)}/><Spacer/>{ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={pending} scaleEffect={0.75} frame={{width:46}} onChanged={onToggle}/>:null}</HStack>
+    <Text font={14} fontWeight="medium" opacity={r.disabled?0.45:1} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{r.payload||"—"}</Text>
+    <HStack spacing={5} opacity={r.disabled?0.45:1}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemBlue"/><Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{r.proxy}</Text></HStack>
+  </Card>
+}
 export function RulesPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
   const prefs=usePreferences(["interruptOnRuleDisable"])
   const rulesKey=active?sourceKey(active):"",rulesCached=hydrateRules(rulesKey),[rules,setRules]=useState<Rule[]>(rulesCached?.rules??[]),[providers,setProviders]=useState<Provider[]>(rulesCached?.providers??[]),[tab,setTab]=useState("rules"),[qRules,setQRules]=useState(""),[qProv,setQProv]=useState(""),[search,setSearch]=useState(false),[limit,setLimit]=useState(80),[pendingRules,setPendingRules]=useState<number[]>([]),[tick,setTick]=useState(0),[err,setErr]=useState(""),[providerErr,setProviderErr]=useState(""),[visible,setVisible]=useState(selected)
@@ -449,17 +482,14 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     return matches
   },[rules,qRules])
   const shownProviders=useMemo(()=>{const needle=qProv.toLowerCase();return needle?providers.filter(p=>[p.name,p.type,p.vehicleType].join(" ").toLowerCase().includes(needle)):providers},[providers,qProv])
-  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now()))setVisible(false)},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>savePreferences({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:<><VStack spacing={6} padding={6} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
+  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now()))setVisible(false)},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>savePreferences({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:<>{listControls(<>
       <HStack spacing={6}>
-        {(["rules","providers"] as const).map(k=><Button key={k} buttonStyle="plain" action={()=>{setTab(k);setLimit(80)}}><HStack spacing={6} padding={{horizontal:9,vertical:6}} background={<RoundedRectangle cornerRadius={12} fill={tab===k?"tertiarySystemGroupedBackground":"clear"}/>}><Text font={13} fontWeight={tab===k?"semibold":"regular"} foregroundStyle={tab===k?"label":"secondaryLabel"}>{k==="rules"?"规则":"提供者"}</Text><Text font={11} foregroundStyle={tab===k?"label":"secondaryLabel"} padding={{horizontal:6,vertical:1}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill"/>}>{String(k==="rules"?rules.length:providers.length)}</Text></HStack></Button>)}
+        {(["rules","providers"] as const).map(k=>listSegment(k,k==="rules"?"规则":"提供者",k==="rules"?rules.length:providers.length,tab===k,()=>{setTab(k);setLimit(80)}))}
         <Spacer/>
-        <Button buttonStyle="plain" accessibilityLabel="搜索规则与提供者" action={()=>{if(search){setQRules("");setQProv("");setLimit(80)}setSearch(!search)}}><Image systemName="magnifyingglass" font={14} foregroundStyle={search?"systemBlue":"secondaryLabel"} frame={{width:32,height:32}} background={<RoundedRectangle cornerRadius={12} fill={search?tintSurface("systemBlue",0.12,0.22):"clear"}/>}/></Button>
+        <Button buttonStyle="plain" accessibilityLabel="搜索规则与提供者" action={()=>{if(search){setQRules("");setQProv("");setLimit(80)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
       </HStack>
-      {search?<HStack spacing={0} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
-        <TextField autofocus title={tab==="providers"?"搜索提供者...":"搜索规则..."} prompt={tab==="providers"?"搜索提供者...":"搜索规则..."} labelsHidden textFieldStyle="plain" axis="horizontal" lineLimit={1} value={tab==="providers"?qProv:qRules} onChanged={(v:string)=>{if(tab==="providers")setQProv(v);else setQRules(v);setLimit(80)}} font={16} padding={{horizontal:8}} frame={{height:36,maxWidth:"infinity"}}/>
-        {(tab==="providers"?qProv:qRules).length>0?<Button buttonStyle="plain" accessibilityLabel={tab==="providers"?"清除提供者搜索":"清除规则搜索"} action={()=>{if(tab==="providers")setQProv("");else setQRules("");setLimit(80)}} padding={{trailing:4}}><Image systemName="xmark.circle.fill" font={16} foregroundStyle="secondaryLabel" frame={{width:32,height:32}}/></Button>:null}
-      </HStack>:null}
-    </VStack>{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=><Card key={String(r.no)}><HStack spacing={8}><Hint>{`#${r.no}`}</Hint><Chip title={r.type} color={ruleColor(r.type)}/><Text font={13} opacity={r.disabled?0.45:1}>{r.payload||"—"}</Text><Spacer/><Text font={12} foregroundStyle="secondaryLabel" opacity={r.disabled?0.45:1}>{r.proxy}</Text>{ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={pendingRules.includes(r.index as number)} scaleEffect={0.75} frame={{width:46}} onChanged={(v:boolean)=>{void toggleRule(r,!v)}}/>:null}</HStack></Card>)}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+80)}/></>}</>}</>})
+      {search?listSearch(tab==="providers"?"搜索提供者...":"搜索规则...",tab==="providers"?qProv:qRules,v=>{if(tab==="providers")setQProv(v);else setQRules(v);setLimit(80)},tab==="providers"?"清除提供者搜索":"清除规则搜索"):null}
+    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>ruleListCard(r,pendingRules.includes(r.index as number),v=>{void toggleRule(r,!v)}))}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+80)}/></>}</>}</>})
 }
 const pad2=(n:number)=>String(n).padStart(2,"0")
 const fmtClock=(t:number)=>{const d=new Date(t);return `${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,"0")}`}
@@ -470,25 +500,25 @@ export function splitHostPort(addr:string):[string,string] {
   if(first>=0&&first===last)return [addr.slice(0,last),addr.slice(last+1)]
   return [addr,""]
 }
-function DetailRow({title,value,color}:{title:string;value:string;color?:string}) { return <HStack><Text>{title}</Text><Spacer/><Text foregroundStyle={(color??"secondaryLabel") as any} lineLimit={2}>{value||"未提供"}</Text></HStack> }
+function DetailRow({title,value,color,stacked=false}:{title:string;value:string;color?:string;stacked?:boolean}) {
+  const content=<Text font={13} foregroundStyle={(color??"secondaryLabel") as any} multilineTextAlignment={stacked?"leading":"trailing"} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:stacked?"leading":"trailing"}}>{value||"未提供"}</Text>
+  return stacked?<VStack alignment="leading" spacing={4} padding={{vertical:2}}><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">{title}</Text>{content}</VStack>:<HStack spacing={10}><Text font={13} fixedSize={{horizontal:true,vertical:false}}>{title}</Text>{content}</HStack>
+}
 export function ConnectionDetailPage({x,onDisconnect}:{x:Conn;onDisconnect:(x:Conn)=>void}) {
   const pageScheme = usePageColorScheme()
   const end=x.closedAt??Date.now(),[dstIP,dstPort]=splitHostPort(x.dst)
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" tint="systemRed" action={()=>onDisconnect(x)}/>}}>
     <Section listRowBackground={panelRowBackground()}>
       <VStack alignment="leading" spacing={12} padding={{vertical:4}}>
-        <HStack spacing={10}>
-          <IconBadge icon="globe" color={x.closedAt?"systemGray":"systemBlue"} size={34}/>
-          <VStack alignment="leading" spacing={3} frame={{maxWidth:"infinity",alignment:"leading"}}>
-            <Text font={15.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{x.host}</Text>
-            <HStack spacing={6}>
-              <MiniPill text={x.network||"未提供"} color="systemGreen"/>
-              {x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}
-              {dstPort?<MiniPill text={`:${dstPort}`}/>:null}
-            </HStack>
-          </VStack>
+        <HStack spacing={8}>
+          <IconBadge icon="globe" color={x.closedAt?"systemGray":"systemBlue"} size={30}/>
+          <MiniPill text={x.network||"未提供"} color="systemGreen"/>
+          {x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}
+          {dstPort?<MiniPill text={`:${dstPort}`}/>:null}
+          <Spacer minLength={0}/>
           <StatusPill text={x.closedAt?"已关闭":"活跃中"} color={x.closedAt?"systemGray":"systemGreen"}/>
         </HStack>
+        <Text font={17} fontWeight="semibold" foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{x.host}</Text>
         <HStack spacing={10} frame={{maxWidth:"infinity"}}>
           <VStack alignment="leading" spacing={4} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={tintSurface("systemBlue",0.09,0.18)} stroke={CARD_STROKE}/>)}>
             <HStack spacing={5}><Image systemName="arrow.up.circle.fill" font={12} foregroundStyle="systemBlue"/><Text font={11.5} foregroundStyle="secondaryLabel">上传</Text></HStack>
@@ -504,11 +534,17 @@ export function ConnectionDetailPage({x,onDisconnect}:{x:Conn;onDisconnect:(x:Co
       </VStack>
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>周期</Text>}><DetailRow title="请求时间" value={x.start?fmtClock(x.start):""}/><DetailRow title="状态" value={x.closedAt?"已关闭":"活跃中"} color={x.closedAt?"secondaryLabel":"systemGreen"}/><DetailRow title="持续时间" value={x.start?fmtUptime(Math.max(0,(end-x.start)/1000)):""}/></Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>目标地址</Text>}><DetailRow title="地址" value={x.host}/><DetailRow title="端口" value={dstPort}/><DetailRow title="目标IP" value={dstIP}/></Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>源信息</Text>}><DetailRow title="源地址" value={x.src}/><DetailRow title="网络" value={x.network}/><DetailRow title="类型" value={x.inboundType??""}/></Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>规则</Text>}><DetailRow title="规则" value={x.rule}/><DetailRow title="链路" value={(x.chains??[]).join(" → ")}/></Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>标识</Text>}><DetailRow title="ID" value={x.id}/></Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>目标地址</Text>}><DetailRow stacked title="地址" value={x.host}/><DetailRow title="端口" value={dstPort}/><DetailRow stacked title="目标IP" value={dstIP}/></Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>源信息</Text>}><DetailRow stacked title="源地址" value={x.src}/><DetailRow title="网络" value={x.network}/><DetailRow title="类型" value={x.inboundType??""}/></Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>规则</Text>}><DetailRow stacked title="规则" value={x.rule}/><DetailRow stacked title="链路" value={(x.chains??[]).join(" → ")}/></Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>标识</Text>}><DetailRow stacked title="ID" value={x.id}/></Section>
   </Form>
+}
+function connectionTransfer(icon:string,color:string,value:string) {
+  return <HStack spacing={4}><Image systemName={icon} font={10.5} foregroundStyle={color as any}/><Text font={11} fontWeight="medium" foregroundStyle={color as any} monospacedDigit lineLimit={1} minScaleFactor={0.75} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{value}</Text></HStack>
+}
+function connectionTraffic(title:string,down:string,up:string) {
+  return <HStack spacing={8}><Text font={11} foregroundStyle="secondaryLabel" frame={{width:44,alignment:"leading"}}>{title}</Text>{connectionTransfer("arrow.down","systemBlue",down)}{connectionTransfer("arrow.up","systemGreen",up)}</HStack>
 }
 export function ConnectionsPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
   const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(()=>active?hydrateConns(sourceKey(active))??[]:[]),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[err,setErr]=useState(""),[q,setQ]=useState(""),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
@@ -602,25 +638,46 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   function openDetail(x:Conn){if(!active)return;scene.detail=true;scene.stop?.();setDetail({key:sourceKey(active),x})}
   const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage x={detail!.x} onDisconnect={(y:Conn)=>void close(y)}/>:<Text/>}
   const now=Date.now()
-  return Shell({title:active?.name??"连接",refresh:pullConnections,navigationDestination:destination,onAppear:()=>{diagnostic.add("appear")},onDisappear:()=>{diagnostic.add("disappear")}, toolbar:rootToolbar("connections",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Button title="客户端标签" action={()=>setLabelsOpen(!labelsOpen)}/><Button title="清理已断开连接" action={async()=>{if(active)await confirmed(`${active.name} · 本地历史`,"清理本脚本已观察到的已断开历史，不操作远端连接。",async()=>{historyFor(active).clear();setClosed([])})}}/><Button title="打断全部连接" action={()=>close()}/></Menu>),children:<>{!active?<Empty/>:<><VStack spacing={6} padding={6} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
+  return Shell({title:active?.name??"连接",refresh:pullConnections,navigationDestination:destination,onAppear:()=>{diagnostic.add("appear")},onDisappear:()=>{diagnostic.add("disappear")}, toolbar:rootToolbar("connections",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Button title="客户端标签" action={()=>setLabelsOpen(!labelsOpen)}/><Button title="清理已断开连接" action={async()=>{if(active)await confirmed(`${active.name} · 本地历史`,"清理本脚本已观察到的已断开历史，不操作远端连接。",async()=>{historyFor(active).clear();setClosed([])})}}/><Button title="打断全部连接" action={()=>close()}/></Menu>),children:<>{!active?<Empty/>:<>{listControls(<>
       <HStack spacing={6}>
-        {(["active","closed"] as const).map(k=><Button key={k} buttonStyle="plain" action={()=>{setTab(k);setLimit(60)}}><HStack spacing={6} padding={{horizontal:9,vertical:6}} background={<RoundedRectangle cornerRadius={12} fill={tab===k?"tertiarySystemGroupedBackground":"clear"}/>}><Circle fill={k==="active"?(tab===k?"systemGreen":"tertiaryLabel"):"tertiaryLabel"} frame={{width:6,height:6}}/><Text font={13} fontWeight={tab===k?"semibold":"regular"} foregroundStyle={tab===k?"label":"secondaryLabel"}>{k==="active"?"活动中":"已关闭"}</Text><Text font={11} foregroundStyle={tab===k?"systemGreen":"secondaryLabel"} padding={{horizontal:6,vertical:1}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill"/>}>{String(k==="active"?conns.length:closed.length)}</Text></HStack></Button>)}
-        <Spacer/>
-        <Button buttonStyle="plain" action={()=>{if(search){setQ("");setLimit(60)}setSearch(!search)}}><Image systemName="magnifyingglass" font={14} foregroundStyle={search?"systemBlue":"secondaryLabel"} frame={{width:32,height:32}} background={<RoundedRectangle cornerRadius={12} fill={search?tintSurface("systemBlue",0.12,0.22):"clear"}/>}/></Button>
-        <Menu label={<Image systemName="arrow.up.arrow.down" font={14} foregroundStyle="secondaryLabel" frame={{width:32,height:32}}/>}><Button title={sort==="new"?"✓ 最新优先":"最新优先"} action={()=>setSort("new")}/><Button title={sort==="old"?"✓ 最早优先":"最早优先"} action={()=>setSort("old")}/><Button title={sort==="down"?"✓ 下载速率":"下载速率"} action={()=>setSort("down")}/><Button title={sort==="up"?"✓ 上传速率":"上传速率"} action={()=>setSort("up")}/><Button title={sort==="traffic"?"✓ 累计流量":"累计流量"} action={()=>setSort("traffic")}/></Menu>
+        {(["active","closed"] as const).map(k=>listSegment(k,k==="active"?"活动中":"已关闭",k==="active"?conns.length:closed.length,tab===k,()=>{setTab(k);setLimit(60)},k==="active"?"systemGreen":"systemGray",k==="active"&&tab===k?"systemGreen":"tertiaryLabel"))}
+        <Spacer minLength={0}/>
+        <Button buttonStyle="plain" accessibilityLabel="搜索连接" action={()=>{if(search){setQ("");setLimit(60)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
+        <Menu label={listControlIcon("arrow.up.arrow.down",sort!=="new")}><Button title={sort==="new"?"✓ 最新优先":"最新优先"} action={()=>setSort("new")}/><Button title={sort==="old"?"✓ 最早优先":"最早优先"} action={()=>setSort("old")}/><Button title={sort==="down"?"✓ 下载速率":"下载速率"} action={()=>setSort("down")}/><Button title={sort==="up"?"✓ 上传速率":"上传速率"} action={()=>setSort("up")}/><Button title={sort==="traffic"?"✓ 累计流量":"累计流量"} action={()=>setSort("traffic")}/></Menu>
       </HStack>
-      {search?<HStack spacing={0} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
-        <TextField autofocus title="搜索连接..." prompt="搜索连接..." labelsHidden textFieldStyle="plain" axis="horizontal" lineLimit={1} value={q} onChanged={(v:string)=>{setQ(v);setLimit(60)}} font={16} padding={{horizontal:8}} frame={{height:36,maxWidth:"infinity"}}/>
-        {q.length>0?<Button buttonStyle="plain" accessibilityLabel="清除连接搜索" action={()=>{setQ("");setLimit(60)}} padding={{trailing:4}}><Image systemName="xmark.circle.fill" font={16} foregroundStyle="secondaryLabel" frame={{width:32,height:32}}/></Button>:null}
-      </HStack>:null}
+      {search?listSearch("搜索连接...",q,v=>{setQ(v);setLimit(60)},"清除连接搜索"):null}
       {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
-    </VStack>{err?<Hint>{err}</Hint>:null}{labelsOpen?<Card><Hint>标签仅保存在本地，并按完整sourceIP匹配，不修改路由器。</Hint><Picker title="来源地址" pickerStyle="menu" value={labelIP} onChanged={(v:string)=>{setLabelIP(v);setLabel(labels[v]||"")}}><Text tag="">选择客户端</Text>{clients.map(ip=><Text key={ip} tag={ip}>{ip}</Text>)}</Picker><TextField title="客户端标签" value={label} onChanged={setLabel}/><Button title="保存本地标签" disabled={!labelIP} action={async()=>{try{saveClientLabel(active,labelIP,label);setLabels(clientLabels(active))}catch(e:any){await Dialog.alert({title:"保存未完成",message:String(e?.message||"本地标签保存失败")})}}}/></Card>:null}
+    </>)}{err?<Hint>{err}</Hint>:null}{labelsOpen?<Card>
+      <HStack spacing={8}><IconBadge icon="tag" color="systemIndigo"/><Text font={15} fontWeight="semibold">客户端标签</Text></HStack>
+      <Hint>标签仅保存在本地，按来源 IP 匹配，不修改路由器。</Hint>
+      <VStack alignment="leading" spacing={8} padding={10} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
+        <Picker title="来源地址" pickerStyle="menu" value={labelIP} onChanged={(v:string)=>{setLabelIP(v);setLabel(labels[v]||"")}}><Text tag="">选择客户端</Text>{clients.map(ip=><Text key={ip} tag={ip}>{ip}</Text>)}</Picker>
+        <Divider/>
+        <TextField title="客户端标签" prompt="输入标签" value={label} onChanged={setLabel}/>
+      </VStack>
+      <Button accessibilityLabel="保存本地标签" buttonStyle="plain" disabled={!labelIP} action={async()=>{try{saveClientLabel(active,labelIP,label);setLabels(clientLabels(active))}catch(e:any){await Dialog.alert({title:"保存未完成",message:String(e?.message||"本地标签保存失败")})}}}>
+        <HStack spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"center"}} padding={{vertical:8}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemIndigo",0.10,0.20)}/>}><Image systemName="checkmark" font={12} foregroundStyle="systemIndigo"/><Text font={13} fontWeight="semibold" foregroundStyle="systemIndigo">保存本地标签</Text></HStack>
+      </Button>
+    </Card>:null}
     {shown.slice(0,limit).map(x=>{const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
       return <Card compact key={x.id+(x.closedAt??"")} contextMenu={{menuItems:<>{!x.closedAt?<Button title="关闭连接" systemImage="xmark.circle" action={()=>void close(x)}/>:null}<Button title="筛选同源连接" systemImage="laptopcomputer" disabled={!x.sourceIP} action={()=>{if(x.sourceIP){setClient(x.sourceIP);setLimit(60)}}}/><Button title="筛选同域名连接" systemImage="globe" action={()=>{setQ(x.host);setSearch(true);setLimit(60)}}/><Button title="复制连接信息" systemImage="doc.on.doc" action={()=>{void Pasteboard.setString([dh+dp,x.src,x.network,chain.join(" > "),x.rule].filter(Boolean).join("\n"))}}/></>}} opacity={1}>
-        <HStack spacing={6}><Button buttonStyle="plain" accessibilityLabel="查看连接详情" action={()=>openDetail(x)}><HStack spacing={6}><Image systemName="clock.fill" font={11} foregroundStyle="secondaryLabel"/><Text font={11} foregroundStyle="secondaryLabel">{x.start?formatAgo(x.start,now):"时间未提供"}</Text>{x.closedAt?(dur?<Chip small title={dur} color="secondaryLabel"/>:null):<><Image systemName="arrow.down" font={10} foregroundStyle="systemBlue"/><Text font={10}>{fmtSpeed(x.downSpeed??0)}</Text><Image systemName="arrow.up" font={11} foregroundStyle="systemGreen"/><Text font={10}>{fmtSpeed(x.upSpeed??0)}</Text></>}<Spacer/></HStack></Button>{!x.closedAt?<Button title="" buttonStyle="plain" systemImage="xmark.circle.fill" foregroundStyle="tertiaryLabel" action={()=>close(x)}/>:null}</HStack><Button buttonStyle="plain" accessibilityLabel="查看连接详情" action={()=>openDetail(x)}><VStack alignment="leading" spacing={6}>
-        <HStack spacing={6}><Image systemName="globe" font={11} foregroundStyle="systemBlue"/><Text font={14} fontWeight="semibold" lineLimit={1}>{dh}</Text><Text font={11} foregroundStyle="secondaryLabel">{dp}</Text></HStack>
-        {chain.length?<HStack spacing={6}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemOrange"/><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{chain.join(" > ")}</Text></HStack>:null}
-        <HStack spacing={6}><Chip small title={x.network||"未提供"} color="systemGreen"/>{x.inboundType?<Chip small title={x.inboundType} color="systemBlue"/>:null}{prefs.connectionStyle==="standard"?<Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src}</Text>:null}<Spacer/><Image systemName="arrow.down.circle.fill" font={11} foregroundStyle="systemBlue"/><Text font={11} foregroundStyle="systemBlue">{fmtBytes(x.down)}</Text><Image systemName="arrow.up.circle.fill" font={11} foregroundStyle="systemGreen"/><Text font={11} foregroundStyle="systemGreen">{fmtBytes(x.up)}</Text></HStack></VStack></Button>
+        <HStack spacing={8}>
+          <Button buttonStyle="plain" accessibilityLabel="查看连接详情" action={()=>openDetail(x)}><HStack spacing={6} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+            <IconBadge icon="globe" color={x.closedAt?"systemGray":"systemBlue"} size={22}/>
+            <Text font={14} fontWeight="semibold" lineLimit={1} truncationMode="middle">{dh}</Text>
+            {dp?<Text font={11} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}}>{dp}</Text>:null}
+          </HStack></Button>
+          {!x.closedAt?<Button title="" accessibilityLabel="关闭此连接" buttonStyle="plain" systemImage="xmark.circle.fill" foregroundStyle="tertiaryLabel" frame={{width:28,height:28}} action={()=>close(x)}/>:null}
+        </HStack>
+        <Button buttonStyle="plain" accessibilityLabel="查看连接详情" action={()=>openDetail(x)}><VStack alignment="leading" spacing={7} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+          {chain.length?<HStack spacing={6}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemOrange"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{chain.join(" > ")}</Text></HStack>:null}
+          <HStack spacing={5}><MiniPill text={x.network||"未提供"} color="systemGreen"/>{x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}<Spacer minLength={0}/><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{x.start?formatAgo(x.start,now):"时间未提供"}</Text>{x.closedAt&&dur?<MiniPill text={dur}/>:null}</HStack>
+          {prefs.connectionStyle==="standard"?<HStack spacing={6}><Image systemName="laptopcomputer" font={11} foregroundStyle="secondaryLabel"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src}</Text></HStack>:null}
+          <VStack alignment="leading" spacing={4} padding={{horizontal:8,vertical:5}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemGroupedBackground"/>}>
+            {!x.closedAt?connectionTraffic("速率",fmtSpeed(x.downSpeed??0),fmtSpeed(x.upSpeed??0)):null}
+            {connectionTraffic("累计",fmtBytes(x.down),fmtBytes(x.up))}
+          </VStack>
+        </VStack></Button>
       </Card>})}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+60)}/></>}</>})
 }
 export function DNSPage({c}:{c:Controller}) {
