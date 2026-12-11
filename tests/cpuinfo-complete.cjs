@@ -44,7 +44,7 @@ async function ready(c){await sample(c);return sample(c)}
    const c=device();await ready(c);secrets.set('neko_secret_'+c.id,'fixture-auth-change');assert.equal((await sample(c)).wrt.cpuMeta.cpu15,undefined);await flush();assert.equal((await sample(c)).wrt.cpuMeta.cpu15.mhz,1755.125)
  })
  await test('系统信息卡片label修复与未知占位保留',()=>{
-   const s=home.CpuSystemCard({w:undefined});assert.ok(text(s).includes('系统版本未提供'));assert.ok(text(s).includes('运行时间'))
+   const s=home.CpuSystemCard({w:undefined});assert.ok(text(s).includes('系统版本未提供'));assert.ok(text(s).includes('时间'))
    const source=fs.readFileSync(path.join(root,'home-ui.tsx'),'utf8');assert.ok(source.includes('foregroundStyle="label">{title}'));assert.ok(source.includes('multilineTextAlignment="trailing">{value}'))
  })
  console.log(count+' complete cpuinfo groups passed; mock IO only')

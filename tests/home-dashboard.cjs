@@ -177,7 +177,9 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    deep(home.splitReleaseTitle('OpenWrt SNAPSHOT r28000-abcdef1234'),['OpenWrt','SNAPSHOT r28000-abcdef1234'])
    deep(home.splitReleaseTitle('OpenWrt'),['OpenWrt',''])
    deep(home.splitReleaseTitle(undefined),['系统版本未提供',''])
-   for(const label of ['运行时间','架构','逻辑核心','内核','设备型号']) {const n=nodes(back,'Text').find(n=>text(n)===label);assert.ok(n,label);assert.equal(n.props.foregroundStyle,'label')}
+   const rows=nodes(back,'HStack').filter(n=>n.props.children[1]?.type==='Spacer'&&n.props.children[2]?.props?.multilineTextAlignment==='trailing')
+   deep(rows.map(n=>[text(n.props.children[0]),text(n.props.children[2])]),[['时间',api.fmtUptime(w.uptime,true)],['架构','x86_64'],['核心','16'],['内核','6.12.94'],['设备','LENOVO 10MUS1LH00']])
+   assert.ok(rows.every(n=>n.props.children[0].props.foregroundStyle==='label'))
  })
  await test('所有数值逐采样直接显示，无数字timer；曲线共用Canvas槽',async()=>{
    for(const running of [true,false])for(const value of [10,20,0,undefined,NaN]){

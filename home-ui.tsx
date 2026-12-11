@@ -137,7 +137,7 @@ export function splitReleaseTitle(release?:string):[string,string] {
 export function CpuSystemCard({w,onFlip,bare=false}:{w?:WrtInfo;onFlip?:()=>void;bare?:boolean}) {
   const cores=w?.cpus?.filter(x=>x.id!=='cpu')??[]
   const [releaseName,releaseVer]=splitReleaseTitle(w?.release)
-  const info=[['运行时间',w?fmtUptime(w.uptime,true):'--'],['架构',w?.arch||'--'],['逻辑核心',cores.length?String(cores.length):'--'],['内核',w?.kernel||'--'],['设备型号',w?.model||'--']] as const
+  const info=[['时间',w?fmtUptime(w.uptime,true):'--'],['架构',w?.arch||'--'],['核心',cores.length?String(cores.length):'--'],['内核',w?.kernel||'--'],['设备',w?.model||'--']] as const
   const rows:any[]=[]
   info.forEach(([title,value],i)=>{
     if(i>0){rows.push(<Spacer key={`s0-${title}`}/>);rows.push(<Divider key={`d-${title}`}/>);rows.push(<Spacer key={`s1-${title}`}/>)}
