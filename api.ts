@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.156"
+export const VERSION = "1.157"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -237,13 +237,14 @@ export function sanitizeErrorText(error: unknown, fallback = "路由器未响应
   if (!raw || /^\s*<(?:!doctype html|html)/i.test(raw)) return fallback
   const cleaned = raw
     .replace(/(?:https?|wss?):\/\/[^\s"'<>)]+/gi, "[已隐藏地址]")
-    .replace(/(?<![A-Za-z0-9])"?(ubus_rpc_session|dashboard_password|sessionid|token|secret|password|authorization|api_secret|key)"?\s*([=:])\s*(?:"[^"]*"|'[^']*'|[^\s&"',;}]+)/gi, "$1$2***")
+    .replace(/(?<![A-Za-z0-9])"?(ubus_rpc_session|dashboard_password|sessionid|token|secret|password|authorization|api_secret|key)"?\s*([=:])\s*(?:Bearer\s+[^\s&"',;}]+|"[^"]*"|'[^']*'|[^\s&"',;}]+)/gi, "$1$2***")
     .replace(/\bBearer\s+[^\s"',;}]+/gi, "Bearer ***")
-    .replace(/\[(::ffff:)(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\]/gi, "[$1$2*.*]")
-    .replace(/\b(::ffff:)(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b/gi, "$1$2*.*")
-    .replace(/\[([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]*\]/g, "[$1:*]")
-    .replace(/(?<![0-9a-fA-F:])([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4})(?::[0-9a-fA-F]{1,4}){6}(?![0-9a-fA-F:])/g, "$1:*")
-    .replace(/(?<![0-9a-fA-F:])([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?)::[0-9a-fA-F:]+(?![0-9a-fA-F:])/g, "$1:*")
+    .replace(/(?<![\da-f:])::ffff:(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b/gi, "::ffff:$1*.*")
+    .replace(/(?<![\da-f:])[\da-f]{0,4}(?::[\da-f]{0,4}){2,8}(?![\da-f:]|\.\d)/gi, address => {
+      const parts = address.split(":")
+      if (!address.includes("::") && parts.length !== 8) return address
+      return parts.slice(0, 2).join(":") + ":*"
+    })
     .replace(/\b(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b/g, "$1*.*")
     .replace(/\s+/g, " ")
     .trim()

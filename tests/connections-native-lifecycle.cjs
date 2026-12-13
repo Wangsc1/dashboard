@@ -41,6 +41,22 @@ const copy=async()=>{return JSON.parse(observedDiagnostic.copy()).events}
   // Tab selection is authoritative even without native disappear.
   selected=false;draw();await flush();assert.ok(!poll());selected=true;draw();await flush();assert.ok(poll());unmount()
  })
+ await test('详情断开：取消与失败保留，成功返回并恢复轮询，晚到响应不关闭新详情',async()=>{
+  selected=true;active={...c,id:'disconnect-owner'};let deletes=0,status=500,gate
+  responder=(url,init)=>{
+   if(init.method==='DELETE'){deletes++;return {status,wait:gate?.promise}}
+   return {body:{connections:['one','two'].map(id=>({id,metadata:{host:id+'.invalid'},upload:1,download:2}))}}
+  }
+  const open=async index=>{nodes(tree,'Button').filter(n=>n.props.accessibilityLabel==='查看连接详情')[index].props.action();draw();await flush();assert.ok(!poll())}
+  const disconnect=()=>{const p=tree.props.navigationDestination.content.props;p.onDisconnect(p.x)}
+  render(pages.ConnectionsPage,{active,selected,version:0},true);await flush();draw();await open(0)
+  context.confirmResult=false;disconnect();await flush();draw();assert.equal(deletes,0);assert.ok(tree.props.navigationDestination.isPresented)
+  context.confirmResult=true;disconnect();await flush();draw();assert.equal(deletes,1);assert.ok(tree.props.navigationDestination.isPresented)
+  status=204;gate=deferred();disconnect();disconnect();await flush();assert.equal(deletes,2)
+  tree.props.navigationDestination.onChanged(false);draw();await flush();draw();await open(1)
+  gate.resolve();await flush();draw();assert.equal(tree.props.navigationDestination.content.props.x.id,'two')
+  disconnect();await flush();draw();await flush();assert.equal(deletes,3);assert.equal(tree.props.navigationDestination.isPresented,false);assert.ok(poll());unmount()
+ })
  await test('活动及已关闭连接：整卡矩形命中，关闭确认与长按独立',async()=>{
   const entry={id:'full',metadata:{host:'full.invalid',sourceIP:'192.0.2.1',destinationPort:443},upload:1,download:2}
   for(const closed of [false,true]){

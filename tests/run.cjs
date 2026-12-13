@@ -52,6 +52,7 @@ const context = {
       const items = parsed.map(it => { const x = responder(url, { ...init, body: JSON.stringify(it) }); return x.body ?? {} })
       r = { body: items.map((b, i) => ({ ...b, id: parsed[i].id })) }
     } else r = responder(url, init)
+    if (r.responseWait) await r.responseWait
     if (r.throw) throw Error(r.throw)
     const status = r.status ?? 200
     const responseText=r.text!==undefined?r.text:JSON.stringify(r.body??{})
@@ -85,6 +86,13 @@ function text(tree) { tree = unwrap(tree); if (typeof tree === 'string' || typeo
 let count = 0
 async function test(title, fn) { await fn(); count++; console.log('PASS', title) }
 ;(async () => {
+  const incomplete = () => {
+    if (!process.exitCode) {
+      console.error('集成测试在最终汇总前退出，已完成 ' + count + ' 项')
+      process.exitCode = 1
+    }
+  }
+  process.once('beforeExit', incomplete)
   await test('偏好默认、持久化、规范化、订阅与保存失败', () => {
     assert.equal(pref.getPreferences().theme, 'system'); let notified = 0
     const unsub = pref.subscribePreferences(() => notified++)
@@ -822,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.156'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.157'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1832,11 +1840,12 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     responder = url => ({ body: url.includes('/providers/') ? { providers: { RP: { type: 'Rule', vehicleType: 'HTTP', ruleCount: 5, behavior: 'domain' } } } : { rules: [{ type: 'DomainSuffix', payload: 'keep.invalid', proxy: 'DIRECT' }] } })
     render(pages.RulesPage, { active: c, version: 0 }, true); await flush()
     let tree = render(pages.RulesPage, { active: c, version: 0 }); assert.ok(text(tree).includes('keep.invalid')); assert.ok(!text(tree).includes('已展示'))
-    let release; responder = () => ({ wait: new Promise(r => { release = r }), body: { rules: [], providers: {} } })
-    assert.ok(!nodes(trailing(tree.props.toolbar), 'Button').some(n => ['刷新规则','全部更新'].includes(n.props.title))); void tree.props.refreshable(); await flush()
+    let release; const wait = new Promise(r => { release = r })
+    responder = () => ({ wait, body: { rules: [], providers: {} } })
+    assert.ok(!nodes(trailing(tree.props.toolbar), 'Button').some(n => ['刷新规则','全部更新'].includes(n.props.title))); const waitingForRefresh = tree.props.refreshable(); await flush()
     tree = render(pages.RulesPage, { active: c, version: 0 }); assert.ok(text(tree).includes('keep.invalid'))
     nodes(tree, 'Button').find(b=>b.props.key==='providers').props.action(); tree = render(pages.RulesPage, { active: c, version: 0 }); assert.equal(nodes(tree, pages.ProviderCard).length, 1)
-    if (release) release(); await flush(); unmount(); responder = () => ({ status: 204 })
+    release(); await waitingForRefresh; await flush(); unmount(); responder = () => ({ status: 204 })
   })
   await test('规则页：条数超过上限时只有“加载更多”，没有“已展示”文字', async () => {
     const many = Array.from({ length: 100 }, (_, i) => ({ type: 'Domain', payload: 'r' + i + '.invalid', proxy: 'DIRECT' }))
@@ -2357,7 +2366,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     let inFlight = 0, maxInFlight = 0
     const ruleNames = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']
     responder = url => {
-      if (url.endsWith('/rules')) return { body: { rules: [] } }
+      if (url === dev.url + '/rules') return { body: { rules: [] } }
       if (url.endsWith('/providers/rules')) {
         return { body: { providers: Object.fromEntries(ruleNames.map(n => [n, { type: 'Rule', vehicleType: 'HTTP', ruleCount: 10, updatedAt: '2026-10-20T00:00:00Z' }])) } }
       }
@@ -2365,7 +2374,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
         inFlight++; if (inFlight > maxInFlight) maxInFlight = inFlight
         const fail = url.endsWith('/R4')
         return {
-          wait: new Promise(r => setTimeout(() => { inFlight--; r() }, 15)),
+          responseWait: new Promise(r => setTimeout(() => { inFlight--; r() }, 15)),
           status: fail ? 503 : 204
         }
       }
@@ -2374,7 +2383,10 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     render(pages.RulesPage, { active: dev, version: 0, selected: true }, true); await flush()
     tree = render(pages.RulesPage, { active: dev, version: 0, selected: true })
     const beforeBatch = alerts.length
+    const start = calls.length
     await tree.props.refreshable()
+    const updated = calls.slice(start).filter(x=>x.init.method==='PUT').map(x=>x.url.split('/').pop()).sort()
+    assert.deepEqual(updated, ruleNames); assert.equal(inFlight, 0)
     assert.ok(maxInFlight <= 3 && maxInFlight >= 2, `batch concurrency should be capped at 3, got ${maxInFlight}`)
     assert.equal(alerts.length, beforeBatch + 1)
     assert.ok(alerts[alerts.length - 1].message.includes('R4') && alerts[alerts.length - 1].message.includes('HTTP 503'))
@@ -2429,7 +2441,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
 
     // 4. sanitizeErrorText strips URLs, tokens, Bearer and masks raw IPv4
     const cleaned = api.sanitizeErrorText(new Error('failed GET https://router.example:8443/ubus?token=super-secret Authorization: Bearer tok123 from 198.51.100.42'))
-    assert.ok(!cleaned.includes('router.example') && !cleaned.includes('super-secret') && !cleaned.includes('tok123') && !cleaned.includes('100.42'))
+    assert.ok(!cleaned.includes('router.example') && !cleaned.includes('super-secret'))
+    assert.ok(!cleaned.includes('tok123'))
+    assert.ok(!cleaned.includes('100.42'))
     assert.ok(cleaned.includes('198.51.*.*'))
 
     // 5. uciCommit refuses dirty uci.changes without reverting; saveFrpCommon adds missing common section
@@ -2470,6 +2484,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.ok(s.includes('12:34:56'), 'clock timestamp must not be mangled as IPv6')
     assert.ok(!s.includes('abcd') && !s.includes('113.7') && !s.includes('quote-secret') && !s.includes('oc-sec') && !s.includes('sid-sec'))
     assert.ok(s.includes('2408:8207:*') && s.includes('[::ffff:203.0.*.*]'))
+    assert.equal(api.sanitizeErrorText('12:34:56 [2001:db8:0:1:2:3:4:5]:80 2001:db8:1::9.'), '12:34:56 [2001:db8:*]:80 2001:db8:*.')
 
     // 2. Same-id controller URL change aborts stale controller endpoint before sending new secret
     const staleRouter = api.saveController({ name: 'StaleGuard', host: '192.0.2.10', port: 80, https: false, username: 'root', plugin: 'nikki', auto: false, cport: 9090 }, 'pw-old', 'clash-old')
@@ -2495,9 +2510,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     unmount()
 
     // 4. splitHostPort handles empty destinationIP (:443) and IPv6
-    assert.deepEqual(pages.splitHostPort(':443'), ['', '443'])
-    assert.deepEqual(pages.splitHostPort('[2001:db8::1]:8443'), ['2001:db8::1', '8443'])
-    assert.deepEqual(pages.splitHostPort('2001:db8::1'), ['2001:db8::1', ''])
+    assert.deepEqual(Array.from(pages.splitHostPort(':443')), ['', '443'])
+    assert.deepEqual(Array.from(pages.splitHostPort('[2001:db8::1]:8443')), ['2001:db8::1', '8443'])
+    assert.deepEqual(Array.from(pages.splitHostPort('2001:db8::1')), ['2001:db8::1', ''])
     assert.equal(api.joinHostPort('2001:db8::1', '7000'), '[2001:db8::1]:7000')
     await assert.rejects(async () => api.saveController({ name: 'BadHost', host: 'user:pass@192.0.2.1', port: 80, https: false, username: 'root', plugin: 'nikki', auto: true, cport: 9090 }, 'pw', ''), /地址/)
 
@@ -2510,7 +2525,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     let cTree = render(pages.ConnectionsPage, { active: connDev, version: 0, selected: true }, true); await flush()
     cTree = render(pages.ConnectionsPage, { active: connDev, version: 0, selected: true })
     assert.ok(text(cTree).includes(':443'), 'domain-only connection must retain :443 port in list')
-    const filterBtn = nodes(cTree, 'Button').find(b => b.props.title === '筛选同源连接')
+    const firstCard = nodes(cTree, 'VStack').find(n => n.props.contextMenu && text(n).includes('one.example'))
+    const filterBtn = button(firstCard.props.contextMenu.menuItems, '筛选同源连接')
     filterBtn.props.action()
     cTree = render(pages.ConnectionsPage, { active: connDev, version: 0, selected: true })
     assert.ok(text(cTree).includes('同源筛选：10.0.0.2') && text(cTree).includes('one.example') && !text(cTree).includes('two.example'))
@@ -2526,7 +2542,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     model.saveClientLabel(cleanDev, '10.0.0.9', 'Phone')
     store.set('dashboard_proxy_snapshot_v1', { key: model.sourceKey(cleanDev), at: now, groups: [], providers: [] })
     api.removeController(cleanDev.id)
-    assert.deepEqual(model.clientLabels(cleanDev), {})
+    assert.deepEqual({...model.clientLabels(cleanDev)}, {})
     assert.equal(store.get('dashboard_proxy_snapshot_v1'), undefined)
 
     // 7. NikkiFileEditor offers "放弃草稿" when draft exists and remote file changed, reloading fresh remote content
@@ -2542,22 +2558,40 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       return { body: { result: [0, {}] } }
     }
     const nfBase = await api.loadNikkiManagement(nfDev), nfProps = { c: nfDev, base: nfBase, file: nfBase.files[0], done() {} }
-    let nfTree = render(pages.NikkiFileEditor, nfProps, true); await flush(); nfTree.props.onAppear(); render(pages.NikkiFileEditor, nfProps); await flush()
-    nfTree = render(pages.NikkiFileEditor, nfProps)
-    nodes(nfTree, 'Editor')[0].props.controller.content = 'port: 9999 # stale draft\n'
-    await nfTree.props.onDisappear(); unmount()
-    remoteYaml = 'port: 7891 # updated remote\n'
-    nfTree = render(pages.NikkiFileEditor, nfProps, true); await flush(); nfTree.props.onAppear(); render(pages.NikkiFileEditor, nfProps); await flush()
-    nfTree = render(pages.NikkiFileEditor, nfProps)
-    assert.ok(text(nfTree).includes('已变更'))
-    const discardBtn = nodes(nfTree, 'Button').find(b => b.props.accessibilityLabel === '放弃草稿')
-    assert.ok(discardBtn, 'discard draft button must appear when draft conflicts with remote')
-    await discardBtn.props.action()
-    render(pages.NikkiFileEditor, nfProps); await flush()
-    nfTree = render(pages.NikkiFileEditor, nfProps)
-    assert.equal(nodes(nfTree, 'Editor')[0].props.controller.content, remoteYaml)
-    await nfTree.props.onDisappear(); unmount()
+    const previousTimers = { setTimeout:context.setTimeout, clearTimeout:context.clearTimeout }
+    const nativeTimers = require('node:timers')
+    context.setTimeout = (fn,ms) => ms>=5000 ? nativeTimers.setTimeout(fn,ms) : previousTimers.setTimeout(fn,ms)
+    context.clearTimeout = nativeTimers.clearTimeout
+    const waitForEditor = async () => {
+      for(let i=0;i<8;i++){
+        const tree=render(pages.NikkiFileEditor,nfProps);await flush()
+        if(nodes(tree,'Editor').length)return tree
+      }
+      assert.fail('Editor did not finish loading')
+    }
+    const openEditor = async () => {
+      const tree=render(pages.NikkiFileEditor,nfProps,true);await flush();tree.props.onAppear()
+      return waitForEditor()
+    }
+    try {
+      let nfTree = await openEditor()
+      const draft='port: 9999 # stale draft\n'
+      nodes(nfTree,'Editor')[0].props.controller.input(draft)
+      await nfTree.props.onDisappear(); unmount()
+      remoteYaml = 'port: 7891 # updated remote\n'
+      nfTree = await openEditor()
+      assert.equal(nodes(nfTree,'Editor')[0].props.controller.content,draft)
+      const status = nfTree.props.children[0].props.children.find(n=>n.props?.work)
+      assert.ok(text(status.type(status.props)).includes('已变更'))
+      const discardBtn = nodes(nfTree, 'Button').find(b => b.props.accessibilityLabel === '放弃草稿')
+      assert.ok(discardBtn, 'discard draft button must appear when draft conflicts with remote')
+      await discardBtn.props.action()
+      nfTree = await waitForEditor()
+      assert.equal(nodes(nfTree, 'Editor')[0].props.controller.content, remoteYaml)
+      await nfTree.props.onDisappear()
+    } finally { unmount();Object.assign(context,previousTimers) }
     responder = () => ({ status: 204 })
   })
+  process.off('beforeExit', incomplete)
   console.log(`\n${count} tests passed. All fetch, Storage, Keychain, iCloud and UI bindings were mocked; no device/remote effects executed.`)
 })().catch(e => { console.error(e); process.exitCode = 1 })

@@ -365,8 +365,9 @@ function setRulesCache(key:string,value:{rules:Rule[];providers:Provider[]}){set
 const rulesPrefetch=new Set<string>(),rulesPrefetched=new Set<string>()
 export function prefetchRules(active:Controller|null){
   if(!active)return;const key=sourceKey(active);hydrateRules(key);if(rulesPrefetched.has(key)||rulesPrefetch.has(key))return;rulesPrefetch.add(key)
+  const baseline=rulesCache.get(key)
   void Promise.all([loadRules(active).catch(()=>null),loadProviders(active,"rules").catch(()=>null)]).then(([rules,providers])=>{
-    const old=rulesCache.get(key);if(rules||providers){rulesPrefetched.add(key);setRulesCache(key,{rules:rules??old?.rules??[],providers:providers??old?.providers??[]})}
+    const old=rulesCache.get(key);if(old!==baseline)return;if(rules||providers){rulesPrefetched.add(key);setRulesCache(key,{rules:rules??old?.rules??[],providers:providers??old?.providers??[]})}
   }).finally(()=>{rulesPrefetch.delete(key)})
 }
 const CONN_SNAPSHOT_MAX_AGE=600000,connSnap=snapshotStore("dashboard_connections_snapshot_v1"),connCache=new Map<string,{at:number;conns:Conn[]}>()
@@ -414,66 +415,98 @@ function ruleListCard(r:Rule&{no:number},pending:boolean,onToggle:(value:boolean
     <HStack spacing={5} opacity={r.disabled?0.45:1}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemBlue"/><Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{r.proxy}</Text></HStack>
   </Card>
 }
+// A rule index is meaningful only in the current kernel snapshot.
+function sameRule(a:Rule|undefined,b:Rule):a is Rule {
+  return !!a&&ruleToggleSupported(a)&&a.index===b.index&&a.type===b.type&&a.payload===b.payload&&a.proxy===b.proxy
+}
+const ruleWrites=new Map<string,Promise<void>>()
 export function RulesPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
   const prefs=usePreferences(["interruptOnRuleDisable"])
-  const rulesKey=active?sourceKey(active):"",rulesCached=hydrateRules(rulesKey),[rules,setRules]=useState<Rule[]>(rulesCached?.rules??[]),[providers,setProviders]=useState<Provider[]>(rulesCached?.providers??[]),[tab,setTab]=useState("rules"),[qRules,setQRules]=useState(""),[qProv,setQProv]=useState(""),[search,setSearch]=useState(false),[limit,setLimit]=useState(80),[pendingRules,setPendingRules]=useState<number[]>([]),[tick,setTick]=useState(0),[err,setErr]=useState(""),[providerErr,setProviderErr]=useState(""),[visible,setVisible]=useState(selected)
+  const rulesKey=active?sourceKey(active):"",rulesCached=hydrateRules(rulesKey),[rules,setRules]=useState<Rule[]>(rulesCached?.rules??[]),[providers,setProviders]=useState<Provider[]>(rulesCached?.providers??[]),[tab,setTab]=useState("rules"),[qRules,setQRules]=useState(""),[qProv,setQProv]=useState(""),[search,setSearch]=useState(false),[limit,setLimit]=useState(80),[pendingRules,setPendingRules]=useState<Map<number,Rule>>(()=>new Map()),[tick,setTick]=useState(0),[err,setErr]=useState(""),[providerErr,setProviderErr]=useState(""),[visible,setVisible]=useState(selected)
   const {scene,revision}=usePageScene()
   scene.restore=()=>{if(selected)setVisible(true)}
   useEffect(()=>setVisible(selected),[selected])
   useEffect(()=>{const c=hydrateRules(rulesKey);setRules(c?.rules??[]);setProviders(c?.providers??[]);setErr("");setProviderErr("")},[rulesKey])
-  // Pull-to-refresh and effect reads share one reader. Results are published only while their
-  // owner (source/version/mount generation) is current; a stale read can never overwrite newer data.
-  const [pullBox]=useState({gen:0,pull:undefined as undefined|Promise<void>,mounted:true,rev:0,busy:new Set<string>()})
-  const reloadRules=(current:()=>boolean):Promise<void>=>{
-    if(!active)return Promise.resolve()
-    setErr("");setProviderErr("")
-    const rev=pullBox.rev
-    const a=loadRules(active).then(xs=>{if(current()&&rev===pullBox.rev){setRules(xs);setErr("");setRulesCache(rulesKey,{rules:xs,providers:rulesCache.get(rulesKey)?.providers??[]})}}).catch(()=>{if(current())setErr(safeError())})
-    const b=loadProviders(active,"rules").then(xs=>{if(current()){setProviders(xs);setProviderErr("");setRulesCache(rulesKey,{rules:rulesCache.get(rulesKey)?.rules??[],providers:xs})}}).catch(()=>{if(current())setProviderErr("规则提供者数量未提供：内核未支持或权限不足；分段显示的是已加载数量。规则列表独立读取。")})
-    return Promise.all([a,b]).then(()=>{})
+  const session=useMemo(()=>({alive:true,ready:false,read:0,pull:undefined as Promise<void>|undefined,busy:new Set<number>()}),[rulesKey,version])
+  const [ready,setReady]=useState(false)
+  const live=()=>session.alive&&scene.active&&!!active&&sourceKey(active)===rulesKey
+  const lock=()=>{session.ready=false;setReady(false)}
+  const publish=(xs:Rule[])=>{
+    setRulesCache(rulesKey,{rules:xs,providers:rulesCache.get(rulesKey)?.providers??[]})
+    setRules(xs)
   }
-  useEffect(()=>{pullBox.mounted=true;return()=>{pullBox.mounted=false;pullBox.gen++;pullBox.pull=undefined}},[])
-  useEffect(()=>{pullBox.gen++;pullBox.pull=undefined},[active&&sourceKey(active),version])
-  useEffect(()=>{if(!active||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch;void reloadRules(()=>alive&&scene.active&&scene.epoch===epoch);return()=>{alive=false}},[active&&sourceKey(active),version,tick,selected,visible,revision])
-  // Pull = former "全部更新" (no confirmation, same updateAllProviders semantics and failure alert) followed by
-  // the former "刷新规则" re-read. The promise ends only when both have really finished or failed.
+  useEffect(()=>{
+    session.alive=true;setPendingRules(new Map());lock()
+    return()=>{session.alive=false;session.ready=false;session.read++}
+  },[session])
+  const reloadRules=async(current:()=>boolean)=>{
+    if(!active||!current())return
+    lock();setErr("");setProviderErr("")
+    const read=++session.read,valid=()=>current()&&read===session.read
+    const pending=ruleWrites.get(rulesKey)
+    if(pending)await pending
+    if(!valid())return
+    const a=loadRules(active).then(xs=>{
+      if(!valid())return
+      publish(xs);setErr("");session.ready=true;setReady(true)
+    }).catch(()=>{if(valid())setErr(safeError())})
+    const b=loadProviders(active,"rules").then(xs=>{if(valid()){setProviders(xs);setProviderErr("");setRulesCache(rulesKey,{rules:rulesCache.get(rulesKey)?.rules??[],providers:xs})}}).catch(()=>{if(valid())setProviderErr("规则提供者数量未提供：内核未支持或权限不足；分段显示的是已加载数量。规则列表独立读取。")})
+    await Promise.all([a,b])
+  }
+  useEffect(()=>{
+    if(!active||!selected||!visible||!scene.active)return
+    let alive=true;const epoch=scene.epoch
+    void reloadRules(()=>alive&&live()&&scene.epoch===epoch)
+    return()=>{alive=false;session.ready=false}
+  },[session,tick,selected,visible,revision])
   const pullRules=():Promise<void>=>{
-    if(!active)return Promise.resolve()
-    if(pullBox.pull)return pullBox.pull
-    const gen=pullBox.gen,current=()=>pullBox.mounted&&pullBox.gen===gen
-    const p:Promise<void>=updateAllProviders(active,"rules",providers,()=>{}).then(()=>current()?reloadRules(current):undefined).then(()=>{if(pullBox.pull===p)pullBox.pull=undefined})
-    pullBox.pull=p;return p
+    if(!active||!live())return Promise.resolve()
+    if(session.pull)return session.pull
+    lock();session.read++
+    const epoch=scene.epoch
+    const p=updateAllProviders(active,"rules",providers,()=>{}).then(()=>reloadRules(()=>live()&&scene.epoch===epoch)).finally(()=>{if(session.pull===p)session.pull=undefined})
+    session.pull=p;return p
   }
-  // Optimistic toggle -> PATCH -> read back. Busy per (source,index) so repeats never run concurrently.
-  const toggleRule=async(r:Rule,disabled:boolean)=>{
-    if(!active||!ruleToggleSupported(r))return
-    const idx=r.index as number,key=rulesKey+"#"+idx
-    if(pullBox.busy.has(key))return
-    pullBox.busy.add(key);setPendingRules(xs=>[...xs,idx])
-    const gen=pullBox.gen,current=()=>pullBox.mounted&&pullBox.gen===gen,src=active
-    const put=(value:boolean)=>{
-      const map=(xs:Rule[])=>xs.map(x=>x.index===idx?{...x,disabled:value}:x)
-      pullBox.rev++;setRulesCache(rulesKey,{rules:map(rulesCache.get(rulesKey)?.rules??rules),providers:rulesCache.get(rulesKey)?.providers??[]})
-      if(current())setRules(map)
-    }
-    try{
-      put(disabled);if(current())setErr("")
-      try{await setRuleDisabled(src,idx,disabled)}catch{put(!disabled);if(current())setErr(safeError());return}
-      let verified=false
-      try{
-        const xs=await loadRules(src),got=xs.find(x=>x.index===idx)
-        pullBox.rev++;setRulesCache(rulesKey,{rules:xs,providers:rulesCache.get(rulesKey)?.providers??[]});if(current())setRules(xs)
-        verified=got?.disabled===disabled
-        if(!verified&&current())setErr("规则状态未生效，已按内核当前状态显示")
-      }catch{verified=true;if(current())setErr("已发送开关请求，但回读规则失败；显示的是未经确认的状态")}
-      if(disabled&&verified&&getPreferences().interruptOnRuleDisable){
+  const toggleRule=(r:Rule,disabled:boolean)=>{
+    if(!active||!live()||!ready||!session.ready||session.pull||!ruleToggleSupported(r)||r.disabled===disabled)return
+    const idx=r.index as number,epoch=scene.epoch,src=active
+    if(session.busy.has(idx))return
+    session.busy.add(idx);setErr("")
+    setPendingRules(prev=>new Map(prev).set(idx,{...r,disabled}))
+    const current=()=>live()&&scene.epoch===epoch
+    const change=async()=>{
+      if(!current()||!session.ready)return
+      const before=await loadRules(src)
+      if(!current()||!session.ready)return
+      const target=before.find(x=>x.index===idx)
+      if(!sameRule(target,r)||target.disabled!==r.disabled){
+        publish(before);setErr("规则已变化，已刷新列表，请重新确认");return
+      }
+      await setRuleDisabled(src,idx,disabled)
+      if(!current())return
+      let after:Rule[]
+      try{after=await loadRules(src)}catch{
+        if(current()){lock();setErr("已发送开关请求，但回读失败，请刷新确认规则状态")}
+        return
+      }
+      if(!current())return
+      publish(after)
+      const got=after.find(x=>x.index===idx)
+      if(!sameRule(got,r)||got.disabled!==disabled){setErr("规则状态未生效，已按内核当前状态显示");return}
+      if(disabled&&getPreferences().interruptOnRuleDisable){
         const res=await closeRuleConnections(src,r.type,r.payload)
         if(current()){
           if(res.readFailed)setErr("已禁用规则，但读取连接失败，未能打断相关连接")
           else if(res.failed>0)setErr(`已禁用规则，但有 ${res.failed} 条连接未能关闭`)
         }
       }
-    }finally{pullBox.busy.delete(key);if(current())setPendingRules(xs=>xs.filter(x=>x!==idx))}
+    }
+    const task=(ruleWrites.get(rulesKey)??Promise.resolve()).then(change).catch(()=>{if(current())setErr(safeError())}).finally(()=>{
+      if(ruleWrites.get(rulesKey)===task)ruleWrites.delete(rulesKey)
+      session.busy.delete(idx)
+      if(session.alive)setPendingRules(prev=>{const next=new Map(prev);next.delete(idx);return next})
+    })
+    ruleWrites.set(rulesKey,task)
   }
   const shown=useMemo(()=>{
     const needle=qRules.toLowerCase(),matches:(Rule&{no:number})[]=[]
@@ -489,7 +522,10 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
         <Button buttonStyle="plain" accessibilityLabel="搜索规则与提供者" action={()=>{if(search){setQRules("");setQProv("");setLimit(80)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
       </HStack>
       {search?listSearch(tab==="providers"?"搜索提供者...":"搜索规则...",tab==="providers"?qProv:qRules,v=>{if(tab==="providers")setQProv(v);else setQRules(v);setLimit(80)},tab==="providers"?"清除提供者搜索":"清除规则搜索"):null}
-    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>ruleListCard(r,pendingRules.includes(r.index as number),v=>{void toggleRule(r,!v)}))}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+80)}/></>}</>}</>})
+    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
+      const pending=pendingRules.get(r.index as number)
+      return ruleListCard(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,!ready||!session.ready||!!pending,v=>toggleRule(r,!v))
+    })}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+80)}/></>}</>}</>})
 }
 const pad2=(n:number)=>String(n).padStart(2,"0")
 const fmtClock=(t:number)=>{const d=new Date(t);return `${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,"0")}`}
@@ -547,8 +583,8 @@ function connectionTraffic(title:string,down:string,up:string) {
   return <HStack spacing={8}><Text font={11} foregroundStyle="secondaryLabel" frame={{width:44,alignment:"leading"}}>{title}</Text>{connectionTransfer("arrow.down","systemBlue",down)}{connectionTransfer("arrow.up","systemGreen",up)}</HStack>
 }
 export function ConnectionsPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
-  const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(()=>active?hydrateConns(sourceKey(active))??[]:[]),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[err,setErr]=useState(""),[q,setQ]=useState(""),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
-  const [detail,setDetail]=useState<{key:string;x:Conn}|null>(null)
+  const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(()=>active?hydrateConns(sourceKey(active))??[]:[]),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[err,setErr]=useState(""),[query,setQuery]=useState({text:"",exactHost:false}),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
+  const [detail,setDetail]=useState<{key:string;x:Conn;closing:boolean}|null>(null)
   const detailShown=!!active&&detail?.key===sourceKey(active)
   const visible=selected&&!detailShown
   scene.detail=detailShown
@@ -623,11 +659,22 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   },[active&&sourceKey(active),version,selected,visible,tick,foreground,resume,prefs.requestTimeout])
   const shown=useMemo(()=>{
     const source=(tab==="active"?conns:closed).filter(x=>!fresh[(tab==="active"?"a:":"c:")+x.id])
-    return [...filterConnections(source,q,client,labels)].sort(CONN_SORT_FNS[sort])
-  },[conns,closed,tab,fresh,q,client,labels,sort])
+    return [...filterConnections(source,query.text,client,labels,query.exactHost)].sort(CONN_SORT_FNS[sort])
+  },[conns,closed,tab,fresh,query,client,labels,sort])
   diagnostic.render(conns,shown.length,Object.keys(fresh).length)
   const clients=useMemo(()=>Array.from(new Set([...conns,...closed].map(x=>x.sourceIP??"").filter(Boolean))),[conns,closed])
-  async function close(x?:Conn){if(!active)return;await attempt(async()=>{if(await confirmed(active.name,x?`断开到 ${x.host} 的连接（${x.src}）。应用可能重新建立连接。`:`断开此Mihomo内核的全部活动连接（当前观察 ${conns.length} 条）。应用可能重新建立连接。`,()=>x?closeConnection(active,x.id):closeAllConnections(active)))setTick(t=>t+1)})}
+  async function close(x?:Conn,owner?:typeof detail){
+    if(!active||owner?.closing)return
+    if(owner)owner.closing=true
+    try{
+      await attempt(async()=>{
+        const effect=x?`断开到 ${x.host} 的连接（${x.src}）。应用可能重新建立连接。`:`断开此Mihomo内核的全部活动连接（当前观察 ${conns.length} 条）。应用可能重新建立连接。`
+        if(!await confirmed(active.name,effect,()=>x?closeConnection(active,x.id):closeAllConnections(active)))return
+        if(owner)setDetail(prev=>prev===owner?null:prev)
+        else setTick(t=>t+1)
+      })
+    }finally{if(owner)owner.closing=false}
+  }
   // Pull-to-refresh joins the poll owner's read (no duplicate request or publish). Hidden/background: nothing to refresh.
   const pullConnections=():Promise<void>=>{
     if(!active||!selected||!visible||!foreground||!scene.active)return Promise.resolve()
@@ -635,17 +682,17 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   }
   // ScrollView can emit disappear while its selected native tab is still visible.
   // Only the tab/scene and explicit root navigation binding own polling visibility.
-  function openDetail(x:Conn){if(!active)return;scene.detail=true;scene.stop?.();setDetail({key:sourceKey(active),x})}
-  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage x={detail!.x} onDisconnect={(y:Conn)=>void close(y)}/>:<Text/>}
+  function openDetail(x:Conn){if(!active)return;scene.detail=true;scene.stop?.();setDetail({key:sourceKey(active),x,closing:false})}
+  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
   const now=Date.now()
   return Shell({title:active?.name??"连接",refresh:pullConnections,navigationDestination:destination,onAppear:()=>{diagnostic.add("appear")},onDisappear:()=>{diagnostic.add("disappear")}, toolbar:rootToolbar("connections",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Button title="客户端标签" action={()=>setLabelsOpen(!labelsOpen)}/><Button title="清理已断开连接" action={async()=>{if(active)await confirmed(`${active.name} · 本地历史`,"清理本脚本已观察到的已断开历史，不操作远端连接。",async()=>{historyFor(active).clear();setClosed([])})}}/><Button title="打断全部连接" action={()=>close()}/></Menu>),children:<>{!active?<Empty/>:<>{listControls(<>
       <HStack spacing={6}>
         {(["active","closed"] as const).map(k=>listSegment(k,k==="active"?"活动中":"已关闭",k==="active"?conns.length:closed.length,tab===k,()=>{setTab(k);setLimit(60)},k==="active"?"systemGreen":"systemGray",k==="active"&&tab===k?"systemGreen":"tertiaryLabel"))}
         <Spacer minLength={0}/>
-        <Button buttonStyle="plain" accessibilityLabel="搜索连接" action={()=>{if(search){setQ("");setLimit(60)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
+        <Button buttonStyle="plain" accessibilityLabel="搜索连接" action={()=>{if(search){setQuery({text:"",exactHost:false});setLimit(60)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
         <Menu label={listControlIcon("arrow.up.arrow.down",sort!=="new")}><Button title={sort==="new"?"✓ 最新优先":"最新优先"} action={()=>setSort("new")}/><Button title={sort==="old"?"✓ 最早优先":"最早优先"} action={()=>setSort("old")}/><Button title={sort==="down"?"✓ 下载速率":"下载速率"} action={()=>setSort("down")}/><Button title={sort==="up"?"✓ 上传速率":"上传速率"} action={()=>setSort("up")}/><Button title={sort==="traffic"?"✓ 累计流量":"累计流量"} action={()=>setSort("traffic")}/></Menu>
       </HStack>
-      {search?listSearch("搜索连接...",q,v=>{setQ(v);setLimit(60)},"清除连接搜索"):null}
+      {search?listSearch("搜索连接...",query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
       {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
     </>)}{err?<Hint>{err}</Hint>:null}{labelsOpen?<Card>
       <HStack spacing={8}><IconBadge icon="tag" color="systemIndigo"/><Text font={15} fontWeight="semibold">客户端标签</Text></HStack>
@@ -661,7 +708,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     </Card>:null}
     {shown.slice(0,limit).map(x=>{const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
       const closeButton=x.closedAt?undefined:<Button title="" accessibilityLabel="关闭此连接" buttonStyle="plain" systemImage="xmark.circle.fill" foregroundStyle="tertiaryLabel" frame={{width:28,height:28}} padding={{top:11,trailing:13}} action={()=>close(x)}/>
-      return <VStack spacing={0} frame={{maxWidth:"infinity"}} key={x.id+(x.closedAt??"")} contextMenu={{menuItems:<>{!x.closedAt?<Button title="关闭连接" systemImage="xmark.circle" action={()=>void close(x)}/>:null}<Button title="筛选同源连接" systemImage="laptopcomputer" disabled={!x.sourceIP} action={()=>{if(x.sourceIP){setClient(x.sourceIP);setLimit(60)}}}/><Button title="筛选同域名连接" systemImage="globe" action={()=>{setQ(x.host);setSearch(true);setLimit(60)}}/><Button title="复制连接信息" systemImage="doc.on.doc" action={()=>{void Pasteboard.setString([dh+dp,x.src,x.network,chain.join(" > "),x.rule].filter(Boolean).join("\n"))}}/></>}} overlay={closeButton?{alignment:"topTrailing",content:closeButton}:undefined}>
+      return <VStack spacing={0} frame={{maxWidth:"infinity"}} key={x.id+(x.closedAt??"")} contextMenu={{menuItems:<>{!x.closedAt?<Button title="关闭连接" systemImage="xmark.circle" action={()=>void close(x)}/>:null}<Button title="筛选同源连接" systemImage="laptopcomputer" disabled={!x.sourceIP} action={()=>{if(x.sourceIP){setClient(x.sourceIP);setLimit(60)}}}/><Button title="筛选同域名连接" systemImage="globe" action={()=>{setQuery({text:x.host,exactHost:true});setSearch(true);setLimit(60)}}/><Button title="复制连接信息" systemImage="doc.on.doc" action={()=>{void Pasteboard.setString([dh+dp,x.src,x.network,chain.join(" > "),x.rule].filter(Boolean).join("\n"))}}/></>}} overlay={closeButton?{alignment:"topTrailing",content:closeButton}:undefined}>
         <Button buttonStyle="plain" accessibilityLabel="查看连接详情" contentShape="rect" action={()=>openDetail(x)}>
           <VStack spacing={0} contentShape="rect" frame={{minWidth:0,maxWidth:"infinity"}}>
             <Card compact>

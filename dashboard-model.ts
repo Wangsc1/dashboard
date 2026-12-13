@@ -70,9 +70,14 @@ export function saveClientLabel(c: Controller, ip: string, label: string) {
   const labels = clientLabels(c); if (label.trim()) labels[ip] = label.trim(); else delete labels[ip]
   if (!Storage.set("dashboard_clients_"+sourceKey(c), labels)) throw new Error("本地标签保存失败")
 }
-export function filterConnections(xs: Conn[], q: string, ip: string, labels: Record<string,string>) {
+export function filterConnections(xs: Conn[], q: string, ip: string, labels: Record<string,string>, exactHost = false) {
   const needle = q.toLowerCase()
-  return xs.filter(x => (!ip || x.sourceIP === ip) && (!needle || [x.host,x.src,x.rule,x.chain,labels[x.sourceIP ?? ""]].join(" ").toLowerCase().includes(needle)))
+  return xs.filter(x => {
+    if (ip && x.sourceIP !== ip) return false
+    if (!needle) return true
+    if (exactHost) return x.host.toLowerCase() === needle
+    return [x.host,x.src,x.rule,x.chain,labels[x.sourceIP ?? ""]].join(" ").toLowerCase().includes(needle)
+  })
 }
 export async function confirmed(target: string, effect: string, action: () => Promise<any>): Promise<boolean> {
   if (!await Dialog.confirm({ title: "确认操作", message: `目标：${target}\n影响：${effect}`, confirmLabel: "继续", cancelLabel: "取消" })) return false

@@ -124,6 +124,37 @@ const toggles=t=>nodes(t,'Toggle').filter(x=>x.props.title==='启用规则')
   const page2=owner(pages.RulesPage),props2={active:{...base,id:'rt-int-part',url:'http://rt-p.invalid'},version:0,selected:true};page2.render(props2);await settle();t=page2.render(props2);toggles(t)[0].props.onChanged(false);await settle();await settle();await settle();t=page2.render(props2)
   assert.ok(text(t).includes('1 条连接未能关闭'));page2.close();pref.savePreferences({interruptOnRuleDisable:false})
  })
+ await test('缓存只读；加载中、加载失败及同索引规则被替换均不发送错误 PATCH',async()=>{
+  const props={active:{...base,id:'cache-safety'},version:0,selected:true},k=kernelOf([mkRule(0,'Domain','a.invalid','P',false)])
+  responder=k.responder;const first=owner(pages.RulesPage);first.render(props);await settle();first.close()
+  const page=owner(pages.RulesPage),g=gate();responder=(u,i)=>({...k.responder(u,i),wait:g.promise})
+  const cached=toggles(page.render(props))[0];assert.equal(cached.props.disabled,true);cached.props.onChanged(false);await settle();assert.equal(k.patches.length,0)
+  g.resolve();await settle();let t=page.render(props);assert.equal(toggles(t)[0].props.disabled,false)
+  k.rules[0]=mkRule(0,'Domain','b.invalid','P',false);responder=k.responder;toggles(t)[0].props.onChanged(false);await settle();t=page.render(props)
+  assert.equal(k.patches.length,0);assert.ok(text(t).includes('b.invalid'));assert.ok(text(t).includes('规则已变化'))
+  k.failRead=true;await t.props.refreshable();t=page.render(props);assert.equal(toggles(t)[0].props.disabled,true);page.close()
+ })
+ await test('回读失败或索引变更不打断连接，未确认时不把乐观状态写进缓存',async()=>{
+  for(const fail of [true,false]){
+   const props={active:{...base,id:'verify-'+fail},version:0,selected:true},page=owner(pages.RulesPage)
+   const k=kernelOf([mkRule(0,'Domain','a.invalid','P',false)],[cn('hit','Domain','a.invalid')]);pref.savePreferences({interruptOnRuleDisable:true})
+   responder=(u,i)=>{const response=k.responder(u,i);if(i?.method==='PATCH'){if(fail)k.failRead=true;else k.rules[0].proxy='REPLACED'}return response}
+   page.render(props);await settle();toggles(page.render(props))[0].props.onChanged(false);await settle();const t=page.render(props)
+   assert.equal(k.patches.length,1);assert.deepEqual(k.deletes,[])
+   if(fail){assert.equal(toggles(t)[0].props.disabled,true);assert.ok(text(t).includes('回读失败'));assert.equal(toggles(t)[0].props.value,true)}
+   else assert.ok(text(t).includes('REPLACED'))
+   page.close()
+  }
+  pref.savePreferences({interruptOnRuleDisable:false})
+ })
+ await test('不同规则串行写入回读，排队中的第二条保持乐观显示，确认后两条均禁用',async()=>{
+  const k=kernelOf([mkRule(0,'Domain','one.invalid','P',false),mkRule(1,'Domain','two.invalid','P',false)]),g=gate()
+  const props={active:{...base,id:'ordered-writes'},version:0,selected:true},page=owner(pages.RulesPage)
+  responder=(u,i)=>{const response=k.responder(u,i);if(k.patches.length===1&&u.endsWith('/rules')&&!u.includes('/providers/'))response.wait=g.promise;return response}
+  page.render(props);await settle();toggles(page.render(props))[0].props.onChanged(false);await settle();toggles(page.render(props))[1].props.onChanged(false);await settle()
+  assert.equal(k.patches.length,1);assert.ok(toggles(page.render(props)).every(t=>!t.props.value&&t.props.disabled))
+  g.resolve();await settle();await settle();assert.deepEqual(k.patches,[{0:true},{1:true}]);assert.ok(toggles(page.render(props)).every(t=>!t.props.value&&!t.props.disabled));page.close()
+ })
  console.log(count+' rule-toggle groups passed; mocked, no device or router.')
 })().catch(e=>{console.error(e);process.exitCode=1})
 `
