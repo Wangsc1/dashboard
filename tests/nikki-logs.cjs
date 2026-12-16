@@ -97,7 +97,7 @@ function respond(url,init){
   t.props.onAppear();await flush();assert.ok(calls.length>n)
   for(const fn of [...sceneListeners])fn('background');n=calls.length;await button(render(logs.NikkiLogPage,{c,kind:'app'}),'刷新').props.action();await flush();assert.equal(calls.length,n)
   for(const fn of [...sceneListeners])fn('active');await flush();assert.ok(calls.length>n)
-  failure=true;await button(render(logs.NikkiLogPage,{c,kind:'app'}),'刷新').props.action();await flush();t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes('暂无日志'));assert.ok(text(t).includes(body));failure=false
+  failure=true;await button(render(logs.NikkiLogPage,{c,kind:'app'}),'刷新').props.action();await flush();t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes('读取权限'));assert.ok(text(t).includes('上次读取'));assert.ok(text(t).includes(body));failure=false
   t=render(logs.NikkiLogPage,{c:{...c,id:'unsupported',plugin:'other'},kind:'debug'});assert.ok(!text(t).includes(body));await flush();assert.ok(text(render(logs.NikkiLogPage,{c:{...c,id:'unsupported',plugin:'other'},kind:'debug'})).includes('不支持'));unmount()
  })
  await test('all three snapshots search locally by literal, case-insensitive line and restore exact text',async()=>{
@@ -147,6 +147,66 @@ function respond(url,init){
   let release;const wait=new Promise(r=>release=r);responder=(url,init)=>{const r=respond(url,init);if(url.endsWith('/ubus')&&JSON.parse(init.body).params[1]==='file')return {...r,wait};return r}
   render(logs.NikkiLogPage,{c,kind:'debug'},true);await flush();let d=downloads;for(const fn of [...sceneListeners])fn('background');release();await flush();assert.equal(downloads,d);unmount()
   assert.ok(!calls.some(x=>x.url.endsWith('/ubus')&&['debug','exec','write','remove'].includes(JSON.parse(x.init.body).params[2])))
+ })
+ const debugPage=()=>render(logs.NikkiLogPage,{c,kind:'debug'})
+ const rpcCalls=()=>calls.filter(x=>x.url.endsWith('/ubus')).map(x=>JSON.parse(x.init.body).params.slice(1))
+ const writes=()=>rpcCalls().filter(x=>x[0]==='luci.nikki'&&x[1]==='debug')
+ function debugRouter(state){
+  return (url,init)=>{
+   if(!url.endsWith('/ubus'))return state.download||respond(url,init)
+   const [,obj,method,args]=JSON.parse(init.body).params
+   if(obj==='rc'&&method==='list')return {body:{result:[0,{nikki:{running:state.running}}]}}
+   if(obj==='uci'&&method==='get')return {body:{result:[0,{value:state.enabled}]},wait:state.hold}
+   if(obj==='luci.nikki'&&method==='debug'){
+    if(state.timeout)throw Error('PRIVATE network failure')
+    if(state.reject)return {body:{result:[6]}}
+    state.exists=state.success===true;return {body:{result:[0,{success:state.success}]}}
+   }
+   if(obj==='file'&&method==='stat'&&!state.exists)return {body:{result:[state.statCode||4]}}
+   return respond(url,init)
+  }
+ }
+ await test('调试报告缺失时刷新只读，确认后运行与启用双检查、去重、生成一次并回读',async()=>{
+  const state={running:true,enabled:'1',success:true};calls.length=0;responder=debugRouter(state)
+  try{
+   debugPage();await flush();assert.ok(text(debugPage()).includes('未找到调试报告'))
+   await button(debugPage(),'刷新').props.action();assert.equal(writes().length,0)
+   const press=button(debugPage(),'生成并读取').props.action
+   context.confirmResult=false;const n=calls.length;await press();assert.equal(calls.length,n);assert.ok(confirms.at(-1).message.includes('覆盖'))
+   context.confirmResult=true;calls.length=0;await Promise.all([press(),press()]);assert.equal(writes().length,1)
+   assert.deepEqual(rpcCalls(),[['rc','list',{name:'nikki'}],['uci','get',{config:'nikki',section:'config',option:'enabled'}],['luci.nikki','debug',{}],['file','stat',{path:'/var/log/nikki/debug.log'}]])
+   assert.equal(blocks(debugPage()).join(''),body);assert.ok(!text(debugPage()).includes('未找到调试报告'))
+   await button(debugPage(),'刷新').props.action();assert.equal(writes().length,1)
+   assert.ok(!JSON.stringify([...store.values()]).includes(body));assert.ok(!pref.exportLogs().includes(body))
+   const app=render(logs.NikkiLogPage,{c,kind:'app'});await flush();assert.ok(!nodes(app,'Button').some(n=>n.props.title==='生成并读取'));await press();assert.equal(writes().length,1)
+  }finally{unmount();context.confirmResult=true;responder=respond}
+ })
+ await test('未运行、未启用、无法确认、切源及后台期间拒绝生成',async()=>{
+  for(const [running,enabled] of [[false,'1'],[undefined,'1'],[true,'0'],[true,undefined],[true,'true']]){
+   calls.length=0;responder=debugRouter({running,enabled});debugPage();await flush();await button(debugPage(),'生成并读取').props.action()
+   assert.ok(text(debugPage()).includes('未确认 Nikki'));assert.ok(!writes().length);unmount()
+  }
+  for(const change of ['source','background']){
+   let release;const hold=new Promise(r=>release=r);calls.length=0;responder=debugRouter({running:true,enabled:'1',hold});debugPage();await flush()
+   const task=button(debugPage(),'生成并读取').props.action();await flush();assert.ok(rpcCalls().some(x=>x[0]==='uci'))
+   if(change==='source')render(logs.NikkiLogPage,{c:{...c,id:'other'},kind:'debug'});else for(const fn of [...sceneListeners])fn('background')
+   release();await task;await flush();assert.ok(!writes().length);unmount()
+  }
+  responder=respond
+ })
+ await test('写请求被拒、超时或接口未确认不重发，错误不泄漏响应或显示虚假成功',async()=>{
+  for(const [overrides,expected] of [[{reject:true},'没有生成'],[{timeout:true},'不要重复生成'],[{success:false},'未确认生成成功'],[{success:true,download:{status:500,text:'PRIVATE'}},'已生成，但读取未完成']]){
+   calls.length=0;responder=debugRouter({running:true,enabled:'1',...overrides});debugPage();await flush();await button(debugPage(),'生成并读取').props.action()
+   const t=text(debugPage());assert.ok(t.includes(expected),t);assert.ok(!t.includes('PRIVATE'));assert.equal(writes().length,1);unmount()
+  }
+  responder=respond
+ })
+ await test('调试文件缺失、受限、超限与下载失败互不混淆',async()=>{
+  for(const [state,expected] of [[{statCode:4},'尚未生成'],[{statCode:6},'访问受限'],[{exists:true,download:{status:503}},'下载失败'],[{exists:true,large:true},'文件过大']]){
+   calls.length=0;responder=debugRouter(state);const prev=size;if(state.large)size=2097153
+   try{await assert.rejects(()=>api.readNikkiLog(c,'debug'),e=>e.status===expected);assert.equal(writes().length,0)}finally{size=prev}
+  }
+  responder=respond
  })
  console.log('All '+count+' Nikki log groups passed (mock IO only).')
 })().catch(e=>{console.error(e);process.exitCode=1})

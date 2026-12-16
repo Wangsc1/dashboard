@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.166"
+export const VERSION = "1.167"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -1413,29 +1413,76 @@ export async function readNikkiFile(c:Controller,key:string):Promise<string> {
   return text
 }
 export type NikkiLogKind="app"|"core"|"debug"
-// Official tools/nikki.js paths. Never invoke luci.nikki.debug: it writes a file
-// and can change UCI/restart a disabled service. Only inspect an existing log.
+export class NikkiLogError extends Error {
+  constructor(readonly status:string,message:string){super(message)}
+}
+function logAccessDenied(error:unknown){
+  if(!(error instanceof Error))return false
+  const info=rpcFailures.get(error)
+  return (info?.kind==="ubus"&&info.code===6)||(info?.kind==="http"&&(info.code===401||info.code===403))||error.message==="没有权限访问 file.stat"
+}
+// Opening and refreshing a log must never invoke the diagnostic script.
 export async function readNikkiLog(c:Controller,kind:NikkiLogKind,current:()=>boolean=()=>true):Promise<{text:string;mtime:number|null}> {
   requireNikki(c)
   if(!["app","core","debug"].includes(kind))throw new Error("不支持的日志类型")
   const path=`/var/log/nikki/${kind}.log`
+  const large=new NikkiLogError("文件过大","日志超过 2 MiB，请在 LuCI 中查看。")
+  const denied=new NikkiLogError("访问受限","请检查 LuCI 登录状态和日志读取权限。")
+  let downloading=false
   try{
     if(!current())throw new Error("stale")
     const info=await nikkiRead(c,"file","stat",{path})
     if(!current())throw new Error("stale")
-    if(info.type!=="file"||!Number.isInteger(info.size)||info.size<0)throw new Error("shape")
-    if(info.size>2*1024*1024)throw new Error("large")
-    if(!current())throw new Error("stale")
+    if(info.type!=="file"||!Number.isInteger(info.size)||info.size<0)throw new NikkiLogError("文件异常","未取得有效的日志文件信息。")
+    if(info.size>2*1024*1024)throw large
+    downloading=true
     const r=await nikkiDownload(c,path)
+    if(r.status===401||r.status===403)throw denied
     if(!r.ok)throw new Error("read")
     const text=await r.text()
-    if(utf8Length(text)>2*1024*1024)throw new Error("large")
-    if(text.includes("\u0000")||/^\s*<(?:!doctype html|html)/i.test(text))throw new Error("shape")
+    if(utf8Length(text)>2*1024*1024)throw large
+    if(text.includes("\u0000")||/^\s*<(?:!doctype html|html)/i.test(text))throw new NikkiLogError("响应异常","返回内容不是日志，请检查 LuCI 登录状态。")
     return {text,mtime:typeof info.mtime==="number"&&Number.isFinite(info.mtime)?info.mtime:null}
   }catch(error){
-    // Never surface/log remote exception bodies, URLs or session IDs.
-    throw new Error(error instanceof Error&&error.message==="large"?"日志超过2MiB，未读取；请在设备官方页面查看":"无法读取日志：文件可能不存在、无权限或响应无效；未生成或清理日志")
+    if(error instanceof NikkiLogError)throw error
+    const info=error instanceof Error?rpcFailures.get(error):undefined
+    if(!downloading&&info?.kind==="ubus"&&info.code===4){
+      if(kind==="debug")throw new NikkiLogError("尚未生成","未找到调试报告。点「生成并读取」创建报告，刷新只读取已有文件。")
+      throw new NikkiLogError("未找到文件","日志文件不存在，请检查 Nikki 运行状态。")
+    }
+    if(logAccessDenied(error))throw denied
+    if(downloading)throw new NikkiLogError("下载失败","日志下载失败，请检查连接后刷新。")
+    throw new NikkiLogError("读取失败","无法获取日志文件信息，请检查连接和 LuCI 登录状态。")
   }
+}
+export async function generateNikkiDebug(c:Controller,current:()=>boolean){
+  const source=nikkiSource(c)
+  const check=()=>{if(!current()||source!==nikkiSource(c))throw new NikkiLogError("已取消","页面或连接已改变，未生成报告。")}
+  return nikkiExclusive(c,async()=>{
+    let sid:string
+    try{
+      check()
+      if(await nikkiServiceStatus(c)!==true)throw new NikkiLogError("未生成","未确认 Nikki 正在运行，请先检查运行状态。")
+      check()
+      // debug.sh changes UCI and restarts Nikki when disabled. Fail closed even if rc says running.
+      const config=await nikkiRead(c,"uci","get",{config:"nikki",section:"config",option:"enabled"})
+      if(config.value!=="1"&&config.value!==1)throw new NikkiLogError("未生成","未确认 Nikki 已启用，已阻止生成。")
+      check()
+      sid=await nikkiSession(c)
+      check()
+    }catch(error){
+      if(error instanceof NikkiLogError)throw error
+      throw new NikkiLogError("未生成","无法核实 Nikki 状态或登录权限，未发送生成请求。")
+    }
+    // Never replay this write on ACCESS, timeout or unknown results.
+    let result
+    try{result=await ubusRaw(c,sid,"luci.nikki","debug",{},NIKKI_SERVICE_TIMEOUT)}
+    catch(error){
+      if(logAccessDenied(error))throw new NikkiLogError("访问受限","没有生成调试报告的权限，请检查 LuCI 授权。")
+      throw new NikkiLogError("结果未知","未确认生成结果，请先点「刷新」读取，不要重复生成。")
+    }
+    if(result.success!==true)throw new NikkiLogError("生成未确认","Nikki 未确认生成成功，请在 LuCI 检查调试报告。")
+  })
 }
 function utf8Length(s:string) {let n=0;for(const ch of s){const cp=ch.codePointAt(0)!;n+=cp<0x80?1:cp<0x800?2:cp<0x10000?3:4}return n}
 export async function saveNikkiFile(c:Controller,key:string,original:string,text:string) {

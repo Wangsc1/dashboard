@@ -1,5 +1,5 @@
 import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Menu, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
-import { Controller, NikkiLogKind, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
+import { Controller, NikkiLogError, NikkiLogKind, generateNikkiDebug, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
 import { useDetailPage } from "./router-details"
 import { KernelLogLevel, LogsPage } from "./settings-ui"
 import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
@@ -40,7 +40,7 @@ const BLOCKS_PER_PAGE=8
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
 const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
-const LOG_DESCRIPTIONS:Record<NikkiLogKind,string>={app:"插件启动与订阅更新记录",core:"已写入文件的内核运行记录",debug:"插件调试与排障记录"}
+const LOG_DESCRIPTIONS:Record<NikkiLogKind,string>={app:"插件启动与订阅更新记录",core:"已写入文件的内核运行记录",debug:"按需生成的排障报告"}
 function logEntry(title:string,subtitle:string,icon:string,color:string){
   return <HStack spacing={12} padding={{vertical:4}}>
     <IconBadge icon={icon} color={color} size={30}/>
@@ -75,33 +75,46 @@ export function LogCenterPage({c}:{c:Controller|null}){
 }
 export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const page=useDetailPage(),source=`${overviewSource(c)}:${kind}`
-  const [view,setView]=useState({source,text:"",status:"尚未读取",loaded:false,busy:false,mtime:null as number|null})
-  const [owner]=useState({source,refresh:()=>{}})
+  const supported=c.kind==="openwrt"&&c.plugin==="nikki"
+  const initial={source,text:"",status:supported?"尚未读取":"当前来源不支持",detail:"",loaded:false,busy:false,mtime:null as number|null}
+  const [view,setView]=useState(initial)
+  const [owner]=useState({source,refresh:async(_generate:boolean)=>{}})
   const [pageIndex,setPageIndex]=useState(0)
   owner.source=source
-  const supported=c.kind==="openwrt"&&c.plugin==="nikki"
   useEffect(()=>{
     let alive=true,foreground=true,busy=false,epoch=0,pending=false
     const valid=(at:number)=>alive&&page.alive&&page.visible&&foreground&&owner.source===source&&at===epoch
-    const refresh=async()=>{
-      if(!alive||!page.alive||!page.visible||!foreground||!supported)return
-      if(busy){pending=true;return}
+    const refresh=async(generate=false)=>{
+      if(!valid(epoch)||!supported||(generate&&kind!=="debug"))return
+      if(busy){if(!generate)pending=true;return}
       busy=true;pending=false;const at=epoch
-      setView(v=>({...v,source,busy:true,status:""}))
+      let generated=false
       try{
+        if(generate){
+          const accepted=await Dialog.confirm({title:"生成调试报告？",message:`目标：${c.name}\n将在路由器上生成或覆盖调试报告，可能包含网络、配置等敏感信息。仅限 Nikki 已启用并正在运行时操作，生成期间请勿停用服务。`,confirmLabel:"生成并读取",cancelLabel:"取消"})
+          if(!accepted||!valid(at)||`${overviewSource(c)}:${kind}`!==source)return
+          setView(v=>({...v,busy:true,status:"生成中",detail:""}))
+          await generateNikkiDebug(c,()=>valid(at))
+          if(!valid(at))return
+          generated=true
+          setPageIndex(0)
+        }
+        setView(v=>({...v,source,busy:true,status:"",detail:""}))
         const result=await readNikkiLog(c,kind,()=>valid(at))
-        if(valid(at))setView({source,text:result.text,loaded:true,busy:false,status:result.text?"":"日志文件为空",mtime:result.mtime})
-      }catch{
-        if(valid(at))setView(v=>({...v,source,busy:false,status:"暂无日志"}))
+        if(valid(at))setView({source,text:result.text,loaded:true,busy:false,status:result.text?"":"日志文件为空",detail:"",mtime:result.mtime})
+      }catch(error){
+        if(!valid(at))return
+        const failure=error instanceof NikkiLogError?error:new NikkiLogError(generate?"操作失败":"读取失败","请检查连接或稍后重试。")
+        setView(v=>({...v,source,busy:false,status:failure.status,detail:(generated?"已生成，但读取未完成。":"")+failure.message}))
       }finally{
         busy=false
-        if(alive&&owner.source===source&&page.visible&&foreground&&(pending||at!==epoch))void refresh()
+        if(valid(epoch)&&(pending||at!==epoch))void refresh()
       }
     }
     const visibility=(shown:boolean)=>{epoch++;if(shown)void refresh();else pending=false}
     const phase=(p:string)=>{foreground=p==="active";epoch++;if(foreground)void refresh();else pending=false}
-    owner.refresh=()=>{void refresh()}
-    setView({source,text:"",status:supported?"尚未读取":"仅支持 OpenWrt Nikki，当前来源不支持",loaded:false,busy:false,mtime:null})
+    owner.refresh=refresh
+    setView(initial)
     setPageIndex(0)
     page.listeners.add(visibility);AppEvents.scenePhase.addListener(phase);void refresh()
     return()=>{alive=false;epoch++;page.listeners.delete(visibility);AppEvents.scenePhase.removeListener(phase)}
@@ -125,13 +138,15 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
           </HStack>
           {shown?.mtime!==null&&shown?.mtime!==undefined?<Text font={11.5} foregroundStyle="secondaryLabel">更新时间：{new Date(shown.mtime*1000).toLocaleString()}</Text>:null}
         </VStack>
-        <Button accessibilityLabel="刷新" buttonStyle="plain" disabled={!supported||!!shown?.busy} action={()=>owner.refresh()}>
+        <Button accessibilityLabel="刷新" buttonStyle="plain" disabled={!supported||!!shown?.busy} action={()=>owner.source===source?owner.refresh(false):undefined}>
           <HStack spacing={4} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.12,0.22)}/>}>
             <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" foregroundStyle="systemBlue"/>
             <Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue">刷新</Text>
           </HStack>
         </Button>
       </HStack>
+      {supported&&kind==="debug"?<Button title="生成并读取" systemImage="doc.badge.plus" buttonStyle="borderless" disabled={!shown||shown.busy} action={()=>owner.source===source?owner.refresh(true):undefined}/>:null}
+      {shown?.detail&&shown.text?<Text font={12} foregroundStyle="secondaryLabel">{`${shown.detail} 下方仍为上次读取的内容。`}</Text>:null}
       {logSearch(query,value=>{setPageIndex(0);setSearch({source,value})},shown?.loaded?filtered.count:"")}
     </Section>
     <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
@@ -145,7 +160,7 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
       {pageCount?<VStack key={String(activePage)} alignment="leading" spacing={0} padding={{vertical:4}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
         {filtered.blocks.slice(start,start+BLOCKS_PER_PAGE).map((part,i)=><Text key={String(start+i)} font={12} foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>)}
       </VStack>:
-        <Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.text?"没有匹配的日志":shown?.busy?"正在读取日志…":shown?.loaded?"（空日志）":shown?.status==="暂无日志"?"读取失败，请检查文件或权限后重试":"尚无可显示的日志"}</Text>}
+        <Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.text?"没有匹配的日志":shown?.busy?(shown.status==="生成中"?"正在生成调试报告…":"正在读取日志…"):shown?.detail||(shown?.loaded?"（空日志）":"尚无可显示的日志")}</Text>}
     </Section>
   </Form>
 }
