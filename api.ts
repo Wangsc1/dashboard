@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.175"
+export const VERSION = "1.176"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -45,7 +45,7 @@ const K_LIST = "neko_controllers_v1"
 const K_ACTIVE = "neko_active_v1"
 
 export function listControllers(): Controller[] { return (Storage.get<Controller[]>(K_LIST) ?? []).filter(c => c.kind === "clash" || c.kind === "openwrt") }
-function saveList(l: Controller[]) { Storage.set(K_LIST, l) }
+function saveList(l: Controller[]) { if (!Storage.set(K_LIST, l)) throw new Error("控制器列表保存失败") }
 const clashCache: Record<string, { key: string; at: number; c: Controller | null }> = {}
 const controllerEpoch: Record<string, number> = {}
 export function getSecret(id: string): string { return Keychain.get("neko_secret_" + id) ?? "" }
@@ -78,12 +78,26 @@ export function saveController(c: ControllerInput, password: string, clashSecret
   const l = listControllers()
   const i = l.findIndex(x => x.id === id)
   if (i >= 0) l[i] = item; else l.push(item)
-  saveList(l)
-  Keychain.set("neko_secret_" + id, password)
-  Keychain.set("neko_csecret_" + id, clashSecret.trim())
+  // Keep the previous endpoint and credentials paired if either store rejects the edit.
+  const credentials = [["neko_secret_" + id, password], ["neko_csecret_" + id, clashSecret.trim()]]
+  const previous = credentials.map(([k]) => Keychain.get(k))
+  let written = 0
+  try {
+    for (const [k,v] of credentials) {
+      if (!Keychain.set(k,v)) throw new Error("控制器凭据保存失败")
+      written++
+    }
+    saveList(l)
+  } catch (error) {
+    for (let j = 0; j < written; j++) {
+      const k = credentials[j][0], v = previous[j]
+      if (v == null || !Keychain.set(k,v)) Keychain.remove(k)
+    }
+    throw error
+  }
   Keychain.remove("neko_secret_" + id + "~clash")
   controllerEpoch[id] = (controllerEpoch[id] ?? 0) + 1
-  delete clashCache[id]; delete sessions[id]
+  delete clashCache[id]; delete sessions[id]; delete controllerHealth[id]
   if (!getActive()) setActive(id)
   recordEvent("controller", true)
   return item
@@ -94,58 +108,77 @@ export function onControllerRemoved(fn: (id: string, removed?: Controller) => vo
   return () => { removeListeners.delete(fn) }
 }
 export function removeController(id: string) {
-  recordEvent("remove", true)
   const existing = listControllers()
   const removed = existing.find(c => c.id === id)
   saveList(existing.filter(c => c.id !== id))
-  for (const k of ["neko_secret_" + id, "neko_csecret_" + id, "neko_secret_" + id + "~clash"]) Keychain.remove(k)
-  Storage.remove("neko_prev_" + id)
+  let cleaned = true
+  for (const k of ["neko_secret_" + id, "neko_csecret_" + id, "neko_secret_" + id + "~clash"]) {
+    try { if (Keychain.remove(k) === false && Keychain.get(k) != null) cleaned = false } catch { cleaned = false }
+  }
+  try { Storage.remove("neko_prev_" + id) } catch { cleaned = false }
   if (removed) {
     const prefix = `${id}|`
-    Storage.remove(`dashboard_clients_${[removed.id, removed.url, removed.plugin, removed.auto, removed.cport].join("|")}`)
+    try { Storage.remove(`dashboard_clients_${[removed.id, removed.url, removed.plugin, removed.auto, removed.cport].join("|")}`) } catch { cleaned = false }
     for (const snapKey of ["dashboard_proxy_snapshot_v1", "dashboard_rules_snapshot_v1", "dashboard_connections_snapshot_v1"]) {
-      try { const raw = Storage.get<any>(snapKey); if (typeof raw?.key === "string" && raw.key.startsWith(prefix)) Storage.remove(snapKey) } catch {}
+      try { const raw = Storage.get<any>(snapKey); if (typeof raw?.key === "string" && raw.key.startsWith(prefix)) Storage.remove(snapKey) } catch { cleaned = false }
     }
     for (const snapKey of ["dashboard_mode_snapshot_v1", "dashboard_versions_snapshot_v1"]) {
-      try { const raw = Storage.get<any>(snapKey); if (typeof raw?.source === "string" && raw.source.includes(`"id":${JSON.stringify(id)}`)) Storage.remove(snapKey) } catch {}
+      try { const raw = Storage.get<any>(snapKey); if (typeof raw?.source === "string" && raw.source.includes(`"id":${JSON.stringify(id)}`)) Storage.remove(snapKey) } catch { cleaned = false }
     }
   }
   controllerEpoch[id] = (controllerEpoch[id] ?? 0) + 1
   delete clashCache[id]; delete sessions[id]; delete controllerHealth[id]
   sourceIds.delete(id); authTags.delete(id); secretTags.delete(id)
-  if (Storage.get<string>(K_ACTIVE) === id) Storage.remove(K_ACTIVE)
-  for (const fn of removeListeners) { try { fn(id, removed) } catch {} }
+  try { if (Storage.get<string>(K_ACTIVE) === id) Storage.remove(K_ACTIVE) } catch { cleaned = false }
+  for (const fn of removeListeners) { try { fn(id, removed) } catch { cleaned = false } }
+  recordEvent("remove", true, {warning: !cleaned})
+  return cleaned
 }
 export function getClashSecret(id: string): string { return Keychain.get("neko_csecret_" + id) ?? "" }
 export function getActive(): Controller | null {
   const l = listControllers(); const id = Storage.get<string>(K_ACTIVE)
   return l.find(c => c.id === id) ?? l[0] ?? null
 }
-export function setActive(id: string) { Storage.set(K_ACTIVE, id); recordEvent("switch", true) }
+export function setActive(id: string) {
+  const saved = listControllers().some(c => c.id === id) && Storage.set(K_ACTIVE, id)
+  recordEvent("switch", saved)
+  if (!saved) throw new Error("切换控制器失败")
+}
 
-const resolvedClashMeta = new WeakMap<Controller, { parentId: string; parentUrl: string; secret: string }>()
+class ControllerHTTPError extends Error {}
+const resolvedClashMeta = new WeakMap<Controller, { parent: Controller; key: string; url: string; secret: string }>()
+const changedSource = () => new ControllerHTTPError("控制器配置已改变，请重试")
 function assertControllerEndpointCurrent(c: Controller) {
-  const meta = resolvedClashMeta.get(c)
-  if (meta) {
-    const saved = listControllers().find(x => x.id === meta.parentId)
-    if (saved && saved.url !== meta.parentUrl) throw new Error("控制器配置已改变，请重试")
-    return
-  }
-  if (c.kind === "openwrt") {
-    const saved = listControllers().find(x => x.id === c.id)
-    if (saved && saved.url !== c.url) throw new Error("控制器配置已改变，请重试")
+  const meta = resolvedClashMeta.get(c), owner = meta?.parent ?? c
+  if (meta && (c.url !== meta.url || clashResolveKey(owner) !== meta.key)) throw changedSource()
+  const saved = listControllers().find(x => x.id === owner.id)
+  if (!saved) {
+    // Also support explicit, never-persisted controllers. Removed IDs are not such controllers.
+    if (controllerEpoch[owner.id] !== undefined) throw changedSource()
+  } else if (saved.kind !== owner.kind || saved.url !== owner.url || saved.host !== owner.host ||
+    saved.username !== owner.username || saved.plugin !== owner.plugin || saved.auto !== owner.auto || saved.cport !== owner.cport) throw changedSource()
+}
+// Check the original identity again after awaits, before using an SID or publishing data.
+function sourceGuard(c: Controller, pinnedDelay = false) {
+  const owner = resolvedClashMeta.get(c)?.parent ?? c
+  const epoch = controllerEpoch[owner.id], source = overviewSource(owner)
+  return () => {
+    if (epoch !== controllerEpoch[owner.id] || (!pinnedDelay && source !== overviewSource(owner))) throw changedSource()
+    assertControllerEndpointCurrent(c)
   }
 }
-class ControllerHTTPError extends Error {}
+const noRedirect = async () => null
+const isRecord = (x:any):boolean => !!x && typeof x === "object" && !Array.isArray(x)
 async function http(c: Controller, path: string, init: { method?: string; body?: any; timeout?: number; headers?: Record<string, string>; signal?: AbortController["signal"]; response?: "ack"|"empty"|"dns" } = {}): Promise<any> {
-  assertControllerEndpointCurrent(c)
+  // Delay reads carry their own immutable header snapshot. Endpoint edits and deletion still invalidate them.
+  const check = sourceGuard(c, !!init.headers && !init.method); check()
   const meta = resolvedClashMeta.get(c)
   const secret = meta ? meta.secret : getSecret(c.id)
   const headers: Record<string, string> = init.headers ? { ...init.headers } : customHeaders()
   if (init.body !== undefined) headers["Content-Type"] = "application/json"
   if (!init.headers && secret) headers["Authorization"] = "Bearer " + secret
   const r = await apiFetch(c.url + path, {
-    method: init.method ?? "GET", headers, allowInsecureRequest: true, timeout: init.timeout ?? getPreferences().requestTimeout,
+    method: init.method ?? "GET", headers, allowInsecureRequest: true, handleRedirect: noRedirect, timeout: init.timeout ?? getPreferences().requestTimeout,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined, signal: init.signal,
   } as any, path)
   if (!r.ok) {
@@ -156,6 +189,7 @@ async function http(c: Controller, path: string, init: { method?: string; body?:
     throw new ControllerHTTPError(`请求失败 HTTP ${r.status}`)
   }
   const text = await r.text()
+  check()
   if(init.response){
     if(init.response==="empty"){
       if(r.status!==204||text.trim())throw new ControllerHTTPError("核心操作响应不符合接口契约，尚未确认完成")
@@ -167,8 +201,15 @@ async function http(c: Controller, path: string, init: { method?: string; body?:
     if(init.response==="ack"&&value.status!=="ok")throw new ControllerHTTPError("核心操作未返回有效确认")
     return value
   }
-  if (!text) return {}
-  try { return JSON.parse(text) } catch { return {} }
+  // Legacy Clash writes may reply with 200 + JSON rather than Mihomo's 204.
+  // Neither captive HTML nor a structured failure is an acknowledgement.
+  const write = init.method !== undefined && init.method !== "GET"
+  if (write && r.status === 204 && !text.trim()) return {}
+  let value:any
+  try { value = JSON.parse(text) } catch { throw new ControllerHTTPError("控制器响应不是有效 JSON") }
+  if ((r.status !== 200 && !(write && r.status === 204)) || !isRecord(value) || "error" in value || "message" in value ||
+      value.success === false || value.status === "error" || value.status === "failed") throw new ControllerHTTPError("控制器响应结构异常，操作未确认")
+  return value
 }
 function routeOf(path: string): "configs" | "connections" | "proxies" | "rules" | "version" | "delay" | "other" {
   if (path.includes("/delay")) return "delay"
@@ -184,6 +225,10 @@ async function apiFetch(url: string, init: any, path: string): Promise<any> {
   } catch (e) { recordEvent("api", false, { operation, route, duration: Date.now() - at }); throw e }
 }
 const enc = encodeURIComponent
+function pathSegment(value:string) {
+  if (!value || value === "." || value === "..") throw new ControllerHTTPError("请求路径标识无效")
+  return enc(value)
+}
 const num = (v: any) => typeof v === "number" && Number.isFinite(v) ? v : 0
 
 // 私有内存比较完整来源/认证，向界面与缓存只暴露不含凭证的不透明代次。
@@ -199,7 +244,7 @@ export function overviewSource(c:Controller):string {
 let authTagSerial = 0
 const authTags = new Map<string,{signature:string;tag:string}[]>()
 export function controllerAuthTag(c:Controller):string {
-  const signature=JSON.stringify([getSecret(c.id),getClashSecret(c.id),customHeaders()])
+  const signature=JSON.stringify([c.kind==="openwrt"?c.username:undefined,getSecret(c.id),getClashSecret(c.id),customHeaders()])
   const entries=authTags.get(c.id)
   if(!entries){
     if(authTags.size>=32)authTags.delete(authTags.keys().next().value!)
@@ -229,7 +274,7 @@ export function controllerSecretTag(c:Controller):string {
   return tag
 }
 function clashStateKey(c:Controller):string {
-  return JSON.stringify(c)+controllerAuthTag(c)
+  return JSON.stringify(c)+controllerAuthTag(c)+"|"+overviewSource(c)
 }
 const NULL_SID = "00000000000000000000000000000000"
 const sessions: Record<string, { sid: string; at: number; source:string; auth?:string }> = {}
@@ -249,7 +294,7 @@ export function sanitizeErrorText(error: unknown, fallback = "路由器未响应
   if (!raw || /^\s*<(?:!doctype html|html)/i.test(raw)) return fallback
   const cleaned = raw
     .replace(/(?:https?|wss?):\/\/[^\s"'<>)]+/gi, "[已隐藏地址]")
-    .replace(/(?<![A-Za-z0-9])"?(ubus_rpc_session|dashboard_password|sessionid|token|secret|password|authorization|api_secret|key)"?\s*([=:])\s*(?:Bearer\s+[^\s&"',;}]+|"[^"]*"|'[^']*'|[^\s&"',;}]+)/gi, "$1$2***")
+    .replace(/(?<![A-Za-z0-9])"?(ubus_rpc_session|dashboard_password|sessionid|token|secret|password|authorization|api_secret|key)"?\s*([=:])\s*(?:(?:Bearer|Basic)\s+[^\s&"',;}]+|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s&"',;}]+)/gi, "$1$2***")
     .replace(/\bBearer\s+[^\s"',;}]+/gi, "Bearer ***")
     .replace(/(?<![\da-f:])::ffff:(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b/gi, "::ffff:$1*.*")
     .replace(/(?<![\da-f:])[\da-f]{0,4}(?::[\da-f]{0,4}){2,8}(?![\da-f:]|\.\d)/gi, address => {
@@ -263,8 +308,9 @@ export function sanitizeErrorText(error: unknown, fallback = "路由器未响应
   return (cleaned || fallback).slice(0, 120)
 }
 async function ubusRequest(c: Controller, sid: string, obj: string, method: string, params: any, timeout?: number): Promise<any> {
-  assertControllerEndpointCurrent(c)
+  const check = sourceGuard(c); check()
   const r = await fetch(c.url + "/ubus", {
+    handleRedirect: noRedirect,
     method: "POST", headers: { ...customHeaders(), "Content-Type": "application/json" }, allowInsecureRequest: true, timeout: timeout ?? getPreferences().requestTimeout,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "call", params: [sid, obj, method, params] }),
   } as any)
@@ -272,17 +318,21 @@ async function ubusRequest(c: Controller, sid: string, obj: string, method: stri
   if (!r.ok) throw rpcFailure(`请求失败 HTTP ${r.status}`,"http",r.status)
   let j: any
   try { j = JSON.parse(await r.text()) } catch { throw rpcFailure("返回内容不是 ubus 接口，请确认地址是 LuCI 后台（如 http://路由器IP）","body") }
+  check()
+  if (!isRecord(j)) throw rpcFailure("ubus 返回异常","shape")
   if (j.error) throw rpcFailure("ubus 错误：" + sanitizeErrorText(j.error.message ?? "未知", "未知"),"jsonrpc",j.error.code)
   const res = j.result
-  if (!Array.isArray(res)) throw rpcFailure("ubus 返回异常","shape")
+  if (("id" in j && j.id !== 1) || ("jsonrpc" in j && j.jsonrpc !== "2.0") ||
+      !Array.isArray(res) || !Number.isSafeInteger(res[0]) || res.length > 2 || (res[1] != null && !isRecord(res[1]))) throw rpcFailure("ubus 返回异常","shape")
+  if (res[0] === 0 && obj === "uci" && method === "changes" && !res[1]) throw rpcFailure("未能核验 UCI 暂存状态","shape")
   if (res[0] === 6) throw rpcFailure("ACCESS","ubus",6)
-  if (res[0] !== 0) throw rpcFailure("ubus 调用失败，代码 " + res[0],typeof res[0]==="number"?"ubus":"shape",res[0])
+  if (res[0] !== 0) throw rpcFailure("ubus 调用失败，代码 " + res[0],"ubus",res[0])
   recordEvent("ubus", true)
   return res[1] ?? {}
 }
 const loginPending: Record<string, Promise<string> | undefined> = {}
 async function wrtLogin(c: Controller): Promise<string> {
-  const key=overviewSource(c)
+  const key=overviewSource(c)+"|"+(controllerEpoch[c.id]??0)
   if (loginPending[key]) return loginPending[key]!
   const p = wrtLoginOnce(c)
   loginPending[key] = p
@@ -293,33 +343,49 @@ async function wrtLoginOnce(c: Controller): Promise<string> {
   try {
     const r = await ubusRaw(c, NULL_SID, "session", "login", { username: user, password: getSecret(c.id), timeout: 3600 })
     const sid = r.ubus_rpc_session
-    if (!sid) throw rpcFailure("登录失败","session")
+    if (typeof sid !== "string" || !sid.trim() || sid === NULL_SID) throw rpcFailure("登录失败","session")
+    if ((controllerEpoch[c.id] ?? 0) !== epoch || overviewSource(c) !== auth) throw changedSource()
     recordEvent("login", true)
-    if ((controllerEpoch[c.id] ?? 0) === epoch && overviewSource(c) === auth) sessions[c.id] = { sid, at: Date.now(), source, auth }
+    sessions[c.id] = { sid, at: Date.now(), source, auth }
     return sid
   } catch (e: any) {
     recordEvent("login", false)
-    if (String(e?.message) === "ACCESS") throw rpcFailure("登录失败，请检查用户名和密码","ubus",6)
+    if (ubusStatus(e,6)) throw rpcFailure("登录失败，请检查用户名和密码","ubus",6)
     throw e
   }
 }
-async function ubus(c: Controller, obj: string, method: string, params: any = {}): Promise<any> {
+function ubusStatus(error:unknown, code:number) {
+  const info = error instanceof Error ? rpcFailures.get(error) : undefined
+  return info?.kind === "ubus" && info.code === code
+}
+// Only these read operations can be retried on an actual rpcd ACCESS status.
+// Return the SID that passed preflight, not a later session installed by another read.
+async function ubusWithSession(c:Controller, obj:string, method:string, params:any) {
+  const check = sourceGuard(c)
   let sid = sessions[c.id]?.sid
   if (!sid || sessions[c.id].auth !== overviewSource(c) || Date.now() - sessions[c.id].at > 50 * 60 * 1000) sid = await wrtLogin(c)
-  try { return await ubusRaw(c, sid, obj, method, params) } catch (e: any) {
-    if (String(e?.message) !== "ACCESS") throw e
-    sid = await wrtLogin(c)
-    try { return await ubusRaw(c, sid, obj, method, params) } catch (e2: any) {
-      throw new Error(String(e2?.message) === "ACCESS" ? "没有权限访问 " + obj + "." + method : e2.message)
+  for (let attempt=0;;attempt++) {
+    check()
+    try { return {sid, value:await ubusRaw(c, sid, obj, method, params)} }
+    catch (e) {
+      if (!ubusStatus(e,6)) throw e
+      if (attempt || !["list","get","changes","dump","getDHCPLeases","getMountPoints","inspect","version","stat","lstat"].includes(method))
+        throw rpcFailure("没有权限访问 " + obj + "." + method,"ubus",6)
+      check()
+      sid = await wrtLogin(c)
     }
   }
+}
+async function ubus(c:Controller, obj:string, method:string, params:any = {}):Promise<any> {
+  return (await ubusWithSession(c,obj,method,params)).value
 }
 
 type UbusCall = [string, string, any?]
 async function ubusBatchRaw(c: Controller, sid: string, calls: UbusCall[], signal?: AbortController["signal"]): Promise<any[]> {
   if (signal?.aborted) throw new Error("来源或采样代次已改变")
-  assertControllerEndpointCurrent(c)
+  const check = sourceGuard(c); check()
   const r = await fetch(c.url + "/ubus", {
+    handleRedirect: noRedirect,
     method: "POST", headers: { ...customHeaders(), "Content-Type": "application/json" }, allowInsecureRequest: true, timeout: getPreferences().requestTimeout, signal,
     body: JSON.stringify(calls.map((x, i) => ({ jsonrpc: "2.0", id: i + 1, method: "call", params: [sid, x[0], x[1], x[2] ?? {}] }))),
   } as any)
@@ -328,26 +394,32 @@ async function ubusBatchRaw(c: Controller, sid: string, calls: UbusCall[], signa
   try {
     j=JSON.parse(await r.text())
   } catch { throw new Error("返回内容不是 ubus 接口") }
+  check()
   const arr: any[] = Array.isArray(j) ? j : [j]
   const out: any[] = calls.map(() => null)
   let denied = false
   for (const x of arr) {
-    const i = Number(x?.id) - 1
-    if (!(i >= 0 && i < calls.length)) continue
+    if (!Number.isSafeInteger(x?.id) || x.id < 1 || x.id > calls.length || x.error) continue
+    const i = x.id - 1
     const res = x.result
-    if (Array.isArray(res) && res[0] === 0) out[i] = res[1] ?? {}
+    if (Array.isArray(res) && res[0] === 0 && isRecord(res[1])) out[i] = res[1]
     else if (Array.isArray(res) && res[0] === 6) denied = true
   }
-  if (denied && out.every(v => v === null)) throw new Error("ACCESS")
+  if (denied && out.every(v => v === null)) throw rpcFailure("ACCESS","ubus",6)
   recordEvent("ubus", true)
   return out
 }
 async function ubusBatch(c: Controller, calls: UbusCall[], signal?: AbortController["signal"], auth = overviewSource(c)): Promise<any[]> {
+  const check = sourceGuard(c)
   let sid = sessions[c.id]?.sid
   if (!sid || sessions[c.id].auth !== auth || Date.now() - sessions[c.id].at > 50 * 60 * 1000) sid = await wrtLogin(c)
-  try { return await ubusBatchRaw(c, sid, calls, signal) } catch (e: any) {
-    if (String(e?.message) !== "ACCESS") throw e
-    return await ubusBatchRaw(c, await wrtLogin(c), calls, signal)
+  check()
+  try { return await ubusBatchRaw(c, sid, calls, signal) } catch (e) {
+    if (!ubusStatus(e,6) || signal?.aborted) throw e
+    check()
+    sid = await wrtLogin(c)
+    check()
+    return await ubusBatchRaw(c, sid, calls, signal)
   }
 }
 function pickWan(dump: any): { name: string; device: string } {
@@ -369,10 +441,12 @@ const overviewAbort:Record<string,AbortController|undefined>={}
 const CPUINFO_MAX_BYTES=2*1024*1024
 const cpuInfoCache:Record<string,{at:number;loaded?:boolean;ids:string;meta:ReturnType<typeof parseCpuInfo>;pending?:Promise<void>;abort?:AbortController}>={}
 async function readCompleteCpuInfo(c:Controller,ids:string[],abort:AbortController):Promise<ReturnType<typeof parseCpuInfo>> {
+  const check=sourceGuard(c)
   let sid=sessions[c.id]?.sid
   if(!sid||sessions[c.id].auth!==overviewSource(c)||Date.now()-sessions[c.id].at>50*60*1000)sid=await wrtLogin(c)
+  check()
   if(abort.signal.aborted)throw new Error("CPU读取已取消")
-  const r=await fetch(c.url+"/cgi-bin/cgi-download",{method:"POST",headers:{...customHeaders(),"Content-Type":"application/x-www-form-urlencoded"},
+  const r=await fetch(c.url+"/cgi-bin/cgi-download",{method:"POST",handleRedirect:noRedirect,headers:{...customHeaders(),"Content-Type":"application/x-www-form-urlencoded"},
     body:"sessionid="+enc(sid)+"&path="+enc("/proc/cpuinfo"),allowInsecureRequest:true,timeout:getPreferences().requestTimeout,signal:abort.signal} as any)
   if(!r.ok)throw new Error("CPU完整读取不可用")
   const reader=r.body?.getReader?.()
@@ -473,16 +547,21 @@ export async function loadWrtLeases(c: Controller): Promise<WrtLease[]> {
   return (j.dhcp_leases ?? []).map((l: any): WrtLease => ({ host: String(l.hostname ?? ""), ip: String(l.ipaddr ?? ""), mac: String(l.macaddr ?? ""), expires: num(l.expires) }))
 }
 
+function discoveryPort(raw:unknown) {
+  const text=String(raw??"").trim()
+  return /^\d+$/.test(text) ? Number(text) : NaN
+}
 const UCI: Record<Plugin, { config: string; section: string; port: (v: any) => number; secret: string }> = {
-  openclash: { config: "openclash", section: "config", port: v => parseInt(String(v.cn_port ?? ""), 10), secret: "dashboard_password" },
-  nikki: { config: "nikki", section: "mixin", port: v => parseInt(String(v.api_listen ?? "").split(":").pop() ?? "", 10), secret: "api_secret" },
-  mihomo: { config: "mihomo", section: "mixin", port: v => parseInt(String(v.api_listen ?? "").split(":").pop() ?? "", 10), secret: "api_secret" },
+  openclash: { config: "openclash", section: "config", port: v => discoveryPort(v.cn_port), secret: "dashboard_password" },
+  nikki: { config: "nikki", section: "mixin", port: v => discoveryPort(String(v.api_listen ?? "").split(":").pop()), secret: "api_secret" },
+  mihomo: { config: "mihomo", section: "mixin", port: v => discoveryPort(String(v.api_listen ?? "").split(":").pop()), secret: "api_secret" },
 }
 function clashResolveKey(c: Controller): string {
-  return `${c.id}|${overviewSource(c)}|${c.plugin ?? "openclash"}|${c.auto !== false}|${c.cport ?? 9090}|${getClashSecret(c.id)}`
+  return `${c.id}|${controllerEpoch[c.id] ?? 0}|${overviewSource(c)}|${c.plugin ?? "openclash"}|${c.auto !== false}|${c.cport ?? 9090}|${getClashSecret(c.id)}`
 }
 const resolvePending: Record<string, Promise<Controller> | undefined> = {}
 export async function resolveClash(c: Controller): Promise<Controller> {
+  assertControllerEndpointCurrent(c)
   const rKey = clashResolveKey(c)
   if (resolvePending[rKey]) return resolvePending[rKey]!
   const p = resolveClashOnce(c, rKey).catch(e => { recordEvent(c.auto !== false ? "discovery" : "manual", false); throw e })
@@ -511,7 +590,7 @@ async function resolveClashOnce(c: Controller, rKey: string): Promise<Controller
   const id = c.id + "~clash"
   Keychain.set("neko_secret_" + id, secret)
   const cc: Controller = { id, name: c.name, kind: "clash", url: `http://${formatUrlHost(host)}:${port}` }
-  resolvedClashMeta.set(cc, { parentId: c.id, parentUrl: c.url, secret })
+  resolvedClashMeta.set(cc, { parent: c, key: rKey, url: cc.url, secret })
   recordEvent(c.auto !== false ? "discovery" : "manual", true)
   clashCache[c.id] = { key: rKey, at: Date.now(), c: cc }
   return cc
@@ -519,6 +598,7 @@ async function resolveClashOnce(c: Controller, rKey: string): Promise<Controller
 async function cc(c: Controller): Promise<Controller> { return c.kind === "clash" ? c : resolveClash(c) }
 
 export async function loadOverview(c: Controller): Promise<Overview> {
+  const check=sourceGuard(c)
   try {
     let o:Overview
     if(c.kind==="openwrt"){
@@ -526,19 +606,41 @@ export async function loadOverview(c: Controller): Promise<Overview> {
       if(!overviewPending[key]){const abort=new AbortController();overviewAbort[key]=abort;const pending=wrtOverview(c,abort.signal,key);overviewPending[key]=pending;void pending.finally(()=>{if(overviewPending[key]===pending){delete overviewPending[key];delete overviewAbort[key]}}).catch(()=>{})}
       o=await overviewPending[key]!
     }else o=await loadClashOverview(c)
+    check()
     controllerHealth[c.id] = true; return o
-  } catch (e) { controllerHealth[c.id] = false; throw e }
+  } catch (e) { check(); controllerHealth[c.id] = false; throw e }
+}
+// Compare request order, not wall time: a PATCH acknowledged while a GET was
+// pending wins over that read. /configs also feeds the separate mode cache.
+const configRevisions = new Map<string,{snapshot:number;mode:number}>()
+let configSerial = 0
+function configRevision(c:Controller) {
+  const key=clashStateKey(c)
+  let revision=configRevisions.get(key)
+  if(!revision){
+    if(configRevisions.size>=32)configRevisions.delete(configRevisions.keys().next().value!)
+    configRevisions.set(key,revision={snapshot:0,mode:0})
+  }
+  return revision
+}
+function configRead(c:Controller) {
+  const revision=configRevision(c), order=++configSerial
+  return (cfg:ClashConfig, includeSnapshot:boolean) => {
+    if(configRevision(c)!==revision)return
+    if(order>revision.mode && cfg.mode){revision.mode=order;observeMode(c,cfg.mode)}
+    if(includeSnapshot && order>revision.snapshot){revision.snapshot=order;rememberKernelConfig(c,cfg)}
+  }
 }
 const observedModes=new Map<string,{mode:string;at:number}>()
 export function lastControllerMode(c:Controller):string|null {const x=observedModes.get(clashStateKey(c));return x&&Date.now()-x.at<60000?x.mode:null}
 function observeMode(c:Controller,mode:unknown){if(typeof mode!=="string"||!mode)return;if(observedModes.size>30)observedModes.clear();observedModes.set(clashStateKey(c),{mode,at:Date.now()})}
 export async function loadClashOverview(c0: Controller): Promise<Overview> {
-  const c = await cc(c0)
+  const publish = configRead(c0), c = await cc(c0)
   {
     const [ver, cfg, conns] = await Promise.all([
       http(c, "/version").catch(() => ({})), http(c, "/configs"), http(c, "/connections"),
     ])
-    observeMode(c0,cfg.mode)
+    publish(cfg,false)
     return {
       version: String(ver.version ?? ""), mode: String(cfg.mode ?? ""), traffic: { up: 0, down: 0 },
       mem: typeof conns.memory === "number" ? conns.memory : undefined,
@@ -554,7 +656,8 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
   const c = await cc(c0)
   {
     const [j, pj] = await Promise.all([http(c, "/proxies"), fetchProvidersRaw(c, "proxies").catch(() => ({}))])
-    const all: Record<string, any> = j.proxies ?? {}, providerNodes: Record<string, any> = {}, providerNames: Record<string, string> = {}
+    if (!isRecord(j.proxies) || Object.values<any>(j.proxies).some(x => !isRecord(x) || (x.all != null && (!Array.isArray(x.all) || x.all.some((n:any)=>typeof n!=="string"))))) throw new ControllerHTTPError("代理组响应无效")
+    const all: Record<string, any> = j.proxies, providerNodes: Record<string, any> = Object.create(null), providerNames: Record<string, string> = Object.create(null)
     const testableProviders = new Set<string>()
     for (const [name, provider] of Object.entries<any>(pj.providers ?? {})) {
       const testable = name !== "default" && provider.vehicleType !== "Compatible"
@@ -564,7 +667,7 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
         if (testable && !providerNames[node.name]) providerNames[node.name] = name
       }
     }
-    const nodes: Record<string, any> = { ...providerNodes }
+    const nodes: Record<string, any> = Object.assign(Object.create(null), providerNodes)
     for (const [name, node] of Object.entries<any>(all)) nodes[name] = { ...providerNodes[name], ...node }
     function targetOf(name: string): ProxyTestTarget {
       const seen = new Set<string>()
@@ -584,7 +687,7 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
     const prefs = getPreferences()
     function lastDelay(node: any): number | undefined {
       const h = node?.history
-      if (h?.length && num(h[h.length - 1].delay) > 0) return num(h[h.length - 1].delay)
+      if (h?.length && num(h[h.length - 1]?.delay) > 0) return num(h[h.length - 1]?.delay)
       let best: { t: number; d: number } | undefined
       for (const st of Object.values<any>(node?.extra ?? {})) {
         const eh = st?.history
@@ -594,7 +697,7 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
         if (!best || t > best.t) best = { t, d: num(last.delay) }
       }
       if (best && best.d > 0) return best.d
-      return h?.length ? num(h[h.length - 1].delay) : best?.d
+      return h?.length ? num(h[h.length - 1]?.delay) : best?.d
     }
     function delayOf(name: string, seen = new Set<string>()): number | undefined {
       if (seen.has(name)) return undefined
@@ -615,7 +718,7 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
     // while recursive cycle detection keeps its original per-start semantics.
     const members = new Map<string, { delay: number | undefined; type: string; target: ProxyTestTarget }>()
     return visible.map(n => {
-      const g = all[n]; const delays: Record<string, number> = {}, types: Record<string, string> = {}, testTargets: Record<string, ProxyTestTarget> = {}
+      const g = all[n]; const delays: Record<string, number> = Object.create(null), types: Record<string, string> = Object.create(null), testTargets: Record<string, ProxyTestTarget> = Object.create(null)
       for (const m of g.all as string[]) {
         let member = members.get(m)
         if (!member) { member = { delay: delayOf(m), type: protocolOf(m) || (nodes[m] ? "无type字段" : "无节点信息"), target: targetOf(m) }; members.set(m, member) }
@@ -629,7 +732,7 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
 export class ProxySwitchedDisconnectError extends Error {}
 export async function selectProxy(c0: Controller, group: string, name: string) {
   const c = await cc(c0)
-  await http(c, "/proxies/" + enc(group), { method: "PUT", body: { name } })
+  await http(c, "/proxies/" + pathSegment(group), { method: "PUT", body: { name } })
   if (getPreferences().disconnectOnSwitch) {
     try { await closeAllConnections(c) } catch { throw new ProxySwitchedDisconnectError("代理已切换，但断开旧连接失败，请手动检查连接") }
   }
@@ -649,28 +752,33 @@ function scheduleDelay(request: () => Promise<any>): Promise<any> {
   })
 }
 async function delayRequest(c: Controller, path: string, timeout: number, canStart?: () => boolean): Promise<any> {
-  const headers = customHeaders(), secret = getSecret(c.id)
+  const headers = customHeaders(), secret = resolvedClashMeta.get(c)?.secret ?? getSecret(c.id)
   if (secret) headers["Authorization"] = "Bearer " + secret
   const key = JSON.stringify([c, headers, path, timeout])
   const previous = pendingDelayRequests.get(key)
   if (previous) return previous
   // Automatic queued work may be invalidated while waiting; do not let an
   // explicit manual test attach to a cancellable queued request.
-  const request = scheduleDelay(() => canStart && !canStart() ? Promise.resolve(undefined) : http(c, path, { timeout: Math.ceil(timeout / 1000) + 2, headers }))
+  const check = sourceGuard(c,true)
+  const request = scheduleDelay(async () => {
+    if (canStart && !canStart()) return undefined
+    check()
+    return http(c, path, { timeout: Math.ceil(timeout / 1000) + 2, headers })
+  })
   if (!canStart) pendingDelayRequests.set(key, request)
   try { return await request } finally { if (pendingDelayRequests.get(key) === request) pendingDelayRequests.delete(key) }
 }
 // Global proxies and provider-owned proxies have different lookup tables/routes.
 function proxyNodePath(target: ProxyTestTarget): string {
-  return target.provider ? `/providers/proxies/${enc(target.provider)}/${enc(target.name)}` : `/proxies/${enc(target.name)}`
+  return target.provider ? `/providers/proxies/${pathSegment(target.provider)}/${pathSegment(target.name)}` : `/proxies/${pathSegment(target.name)}`
 }
 function proxyNodeDelayPath(target: ProxyTestTarget): string {
   return proxyNodePath(target) + (target.provider ? "/healthcheck" : "/delay")
 }
 async function probeNodes(c: Controller, names: string[], url: string, timeout: number, targets?: Record<string, ProxyTestTarget>, onProgress?: (name: string, delay: number) => void, canStart?: () => boolean): Promise<Record<string, number>> {
-  const res: Record<string, number> = {}
+  const res: Record<string, number> = Object.create(null)
   await Promise.all([...new Set(names)].map(async n => {
-    const target = targets?.[n] ?? { name: n }
+    const target = targets && Object.prototype.hasOwnProperty.call(targets,n) ? targets[n] : { name: n }
     if (["reject", "rejectdrop", "reject-drop", "block"].includes(target.type?.toLowerCase() ?? "")) return
     const route = proxyNodeDelayPath(target)
     let d = 0
@@ -766,10 +874,10 @@ export async function loadConnections(c0: Controller, signal?: AbortController["
   if (signal?.aborted) throw new Error("Connection read cancelled")
   if (c.kind === "clash") {
     const j = await http(c, "/connections", { signal })
-    // A wake-up/captive/proxy 200 can be empty or non-JSON; http() normalizes that
-    // to {}. Only an actual connections array (or Mihomo's null) is a real sample.
+    // Only an actual connections array (or Mihomo's null) is a real sample.
     if (!j || typeof j !== "object" || !("connections" in j) || (j.connections !== null && !Array.isArray(j.connections))) throw new ControllerHTTPError("连接响应无效")
     return (j.connections ?? []).map((x: any): Conn => {
+      if (typeof x?.id !== "string" || !x.id || (x.chains != null && !Array.isArray(x.chains))) throw new ControllerHTTPError("连接响应无效")
       const m = x.metadata ?? {}
       return {
         info: connectionInfo(m), sourceIP: String(m.sourceIP ?? ""), inboundType: String(m.type ?? ""), chains: (x.chains ?? []).slice().reverse().map(String),
@@ -792,7 +900,7 @@ export async function loadProxyNodeConnections(c: Controller, name: string): Pro
   return { name, at: Date.now(), connections,
     upload: connections.reduce((sum,x) => sum+x.up,0), download: connections.reduce((sum,x) => sum+x.down,0) }
 }
-export async function closeConnection(c: Controller, id: string) { await http(await cc(c), "/connections/" + enc(id), { method: "DELETE" }) }
+export async function closeConnection(c: Controller, id: string) { await http(await cc(c), "/connections/" + pathSegment(id), { method: "DELETE" }) }
 export async function closeAllConnections(c: Controller) {
   await http(await cc(c), "/connections", { method: "DELETE" })
 }
@@ -801,7 +909,9 @@ export async function loadRules(c0: Controller): Promise<Rule[]> {
   const c = await cc(c0)
   {
     const j = await http(c, "/rules")
-    return (j.rules ?? []).map((r: any) => {
+    if (!Array.isArray(j.rules)) throw new ControllerHTTPError("规则响应无效")
+    return j.rules.map((r: any) => {
+      if (typeof r?.type !== "string" || !r.type) throw new ControllerHTTPError("规则响应无效")
       const rule: Rule = { type: String(r.type), payload: String(r.payload ?? ""), proxy: String(r.proxy ?? "") }
       const count=r.extra?.hitCount,at=typeof r.extra?.hitAt==="string"?Date.parse(r.extra.hitAt):NaN
       if(Number.isSafeInteger(count)&&count>=0)rule.hitCount=count
@@ -847,8 +957,15 @@ function rememberKernelConfig(c: Controller, cfg: any) {
   kernelConfigSnapshots.set(key, snap)
 }
 export function cachedKernelConfig(c: Controller): ClashConfig | null { const x = kernelConfigSnapshots.get(clashStateKey(c)); return x ? { ...x, ...(x.tun ? { tun: { ...x.tun } } : {}) } : null }
-export function forgetKernelConfig(c: Controller) { kernelConfigSnapshots.delete(clashStateKey(c)) }
-export async function loadConfig(c: Controller): Promise<ClashConfig> { const cfg=await http(await cc(c), "/configs");observeMode(c,cfg.mode);rememberKernelConfig(c,cfg);return cfg }
+export function forgetKernelConfig(c: Controller) {
+  configRevision(c).snapshot=++configSerial
+  kernelConfigSnapshots.delete(clashStateKey(c))
+}
+export async function loadConfig(c: Controller): Promise<ClashConfig> {
+  const publish=configRead(c),cfg=await http(await cc(c),"/configs")
+  publish(cfg,true)
+  return cfg
+}
 export function validateConfigPatch(patch: Partial<ClashConfig>): Partial<ClashConfig> {
   const out: any = {}
   for (const [k, v] of Object.entries(patch)) {
@@ -871,7 +988,18 @@ export async function patchConfig(c: Controller, patch: Partial<ClashConfig>) {
   const flatBody = validateConfigPatch("tun.stack" in (patch as any) ? { ...flat, "tun.stack": stack } : patch)
   const knownEnable = (flat as any).tun?.enable ?? cachedKernelConfig(c)?.tun?.enable
   const body = "tun.stack" in flatBody ? { ...flatBody, "tun.stack": undefined, tun: { ...(typeof knownEnable === "boolean" ? { enable: knownEnable } : {}), stack: flatBody["tun.stack"] } } as any : flatBody
-  try { await http(await cc(c), "/configs", { method: "PATCH", body }); recordEvent("config", true);observeMode(c,body.mode);{ const known = cachedKernelConfig(c); if (known) rememberKernelConfig(c, { ...known, ...body, ...(body.tun ? { tun: { ...known.tun, enable: body.tun.enable, ...(body.tun as any).stack !== undefined ? { stack: (body.tun as any).stack } : {} } } : {}) }) } }
+  const check=sourceGuard(c)
+  try {
+    const resolved=await cc(c)
+    check()
+    await http(resolved, "/configs", { method:"PATCH", body })
+    check()
+    recordEvent("config",true)
+    const revision=configRevision(c),known=cachedKernelConfig(c)
+    revision.snapshot=++configSerial
+    if(body.mode){revision.mode=configSerial;observeMode(c,body.mode)}
+    if(known)rememberKernelConfig(c,{...known,...body,...(body.tun?{tun:{...known.tun,...body.tun}}:{})})
+  }
   catch (e) { recordEvent("config", false); throw e }
 }
 export const LOG_LEVELS = ["silent", "error", "warning", "info", "debug"]
@@ -945,10 +1073,14 @@ export function parseProviders(j: any, kind: "proxies" | "rules"): Provider[] {
 }
 const pendingProviders = new Map<string, Promise<any>>()
 async function fetchProvidersRaw(c: Controller, kind: "proxies" | "rules"): Promise<any> {
-  const key = JSON.stringify([c.id, c.url, kind, getSecret(c.id), customHeaders()])
+  const meta = resolvedClashMeta.get(c)
+  const key = JSON.stringify([c.id, c.url, kind, meta?.key, meta?.secret ?? getSecret(c.id), customHeaders()])
   const existing = pendingProviders.get(key)
   if (existing) return existing
-  const req = http(c, "/providers/" + kind)
+  const req = http(c, "/providers/" + kind).then(j=>{
+    if (!isRecord(j.providers) || Object.values<any>(j.providers).some(p=>!isRecord(p) || (p.proxies != null && !Array.isArray(p.proxies)))) throw new ControllerHTTPError("提供者响应无效")
+    return j
+  })
   pendingProviders.set(key, req)
   try { return await req } finally { if (pendingProviders.get(key) === req) pendingProviders.delete(key) }
 }
@@ -979,7 +1111,7 @@ export function providerUpdateError(error: unknown, kind: "proxies" | "rules"): 
 }
 export async function loadProviders(c: Controller, kind: "proxies" | "rules") { return parseProviders(await fetchProvidersRaw(await cc(c), kind), kind) }
 export async function updateProvider(c: Controller, kind: "proxies" | "rules", name: string) {
-  await http(await cc(c), "/providers/" + kind + "/" + enc(name), { method: "PUT", timeout: Math.max(getPreferences().requestTimeout, 30) })
+  await http(await cc(c), "/providers/" + kind + "/" + pathSegment(name), { method: "PUT", timeout: Math.max(getPreferences().requestTimeout, 30) })
 }
 function requireNikki(c: Controller) { if (c.kind !== "openwrt" || c.plugin !== "nikki") throw new Error("仅支持 Nikki 的 LuCI RPC；当前来源不是 Nikki") }
 export async function nikkiInfo(c: Controller): Promise<{ app: string; core: string }> { requireNikki(c); const j = await ubus(c,"luci.nikki","version"); return { app: String(j.app || "未提供"), core: String(j.core || "未提供") } }
@@ -1200,8 +1332,9 @@ export async function nikkiService(c: Controller, action: "start"|"stop"|"restar
   requireNikki(c); if (!["start","stop","restart","reload"].includes(action)) throw new Error("不支持的服务动作")
   let sid:string
   try {
-    const cached=sessions[c.id]
+    const check=sourceGuard(c),cached=sessions[c.id]
     sid=cached?.sid&&cached.auth===overviewSource(c)&&Date.now()-cached.at<=50*60*1000?cached.sid:await wrtLogin(c)
+    check()
   } catch(error) { throw serviceFailure(error,true) }
   // Never replay a service write, including when its response is ACCESS.
   try { await ubusRaw(c,sid,"rc","init",{name:"nikki",action},NIKKI_SERVICE_TIMEOUT) }
@@ -1254,50 +1387,53 @@ async function nikkiSession(c:Controller) {
   return sessions[c.id].sid
 }
 async function nikkiDownload(c:Controller,path:string):Promise<any> {
+  const check=sourceGuard(c)
   for(let attempt=0;attempt<2;attempt++){
+    check()
     const cachedAt=sessions[c.id]?.at??0
     const sid=await nikkiSession(c)
+    check()
     const reused=cachedAt>0&&sessions[c.id]?.at===cachedAt&&Date.now()-cachedAt>2000
-    const r=await fetch(c.url+"/cgi-bin/cgi-download",{method:"POST",headers:{...customHeaders(),"Content-Type":"application/x-www-form-urlencoded"},body:"sessionid="+enc(sid)+"&path="+enc(path),allowInsecureRequest:true,timeout:getPreferences().requestTimeout} as any)
-    if(r.status===403&&attempt===0&&reused){delete sessions[c.id];continue}
+    const r=await fetch(c.url+"/cgi-bin/cgi-download",{method:"POST",handleRedirect:noRedirect,headers:{...customHeaders(),"Content-Type":"application/x-www-form-urlencoded"},body:"sessionid="+enc(sid)+"&path="+enc(path),allowInsecureRequest:true,timeout:getPreferences().requestTimeout} as any)
+    check()
+    if(r.status===403&&attempt===0&&reused){if(sessions[c.id]?.sid===sid)delete sessions[c.id];continue}
     return r
   }
   return {ok:false,status:403}
 }
 // Read-only requests may refresh an expired shared login; writes below never replay.
-async function nikkiRead(c:Controller,obj:string,method:string,args:any) {await nikkiSession(c);return ubus(c,obj,method,args)}
+async function nikkiRead(c:Controller,obj:string,method:string,args:any) {requireNikki(c);return ubus(c,obj,method,args)}
 async function nikkiExclusive<T>(c:Controller,fn:()=>Promise<T>):Promise<T> {
   requireNikki(c);const key=nikkiSource(c);if(nikkiBusy.has(key))return nikkiFail("该来源正在执行管理操作，请稍后重试")
   nikkiBusy.add(key);try{return await fn()}finally{nikkiBusy.delete(key)}
 }
 export async function loadNikkiManagement(c:Controller):Promise<NikkiManagement> {
   requireNikki(c)
-  const call=(obj:string,method:string,args:any)=>nikkiRead(c,obj,method,args)
+  const check=sourceGuard(c),call=(obj:string,method:string,args:any)=>nikkiRead(c,obj,method,args)
   const [j,local,remote]=await Promise.all([call("uci","get",{config:"nikki"}),call("file","list",{path:"/etc/nikki/profiles"}).catch(()=>null),call("file","list",{path:"/etc/nikki/subscriptions"}).catch(()=>null)])
-  if(!j.values||typeof j.values!=="object")return nikkiFail("未能读取 Nikki 配置")
+  check()
+  if(!isRecord(j.values)||!Object.values(j.values).every(isRecord))return nikkiFail("未能读取 Nikki 配置")
   const vs:any[]=Object.entries(j.values).map(([id,v]:[string,any])=>({...v,".name":id})).sort((a,b)=>(a[".index"]??0)-(b[".index"]??0))
   const subscriptions:NikkiSubscription[]=vs.filter(x=>x[".type"]==="subscription").map(x=>({id:x[".name"],name:String(x.name||x[".name"]),url:String(x.url??""),userAgent:String(x.user_agent??"clash"),prefer:String(x.prefer??"remote"),updated:String(x.update||"未提供"),used:String(x.used??"未提供"),total:String(x.total??"未提供"),expire:String(x.expire??"未提供"),available:String(x.avaliable??x.available??"")}))
-  const safeEntries=(j:any)=>(j?.entries??[]).filter((x:any)=>{try{nikkiFilename(x.name);return x.type==="file"}catch{return false}})
+  const safeEntries=(j:any)=>(Array.isArray(j?.entries)?j.entries:[]).filter((x:any)=>{try{nikkiFilename(x.name);return x.type==="file"}catch{return false}})
   const localFiles:NikkiFile[]=safeEntries(local).map((x:any)=>({key:"file:"+x.name,name:String(x.name),filename:String(x.name),origin:"file",size:typeof x.size==="number"?x.size:null,mtime:typeof x.mtime==="number"?x.mtime:null}))
   const remoteEntries=safeEntries(remote)
   const files=[...localFiles,...subscriptions.map(s=>{const x=remoteEntries.find((f:any)=>f.name===s.id+".yaml");return {key:"subscription:"+s.id,name:s.name,filename:s.id+".yaml",origin:"subscription" as const,size:x?.size??null,mtime:x?.mtime??null}})]
-  const result:NikkiManagement={profile:String(j.values.config?.profile??""),appendRules:j.values.mixin?.rule==="1",files,subscriptions,rules:vs.filter(x=>x[".type"]==="rule").map(x=>({id:x[".name"],type:String(x.type??""),matcher:String(x.matcher??""),node:String(x.node??""),enabled:x.enabled==="1",noResolve:x.no_resolve==="1"})),filesError:!local||!remote}
+  const result:NikkiManagement={profile:String(j.values.config?.profile??""),appendRules:j.values.mixin?.rule==="1",files,subscriptions,rules:vs.filter(x=>x[".type"]==="rule").map(x=>({id:x[".name"],type:String(x.type??""),matcher:String(x.matcher??""),node:String(x.node??""),enabled:x.enabled==="1",noResolve:x.no_resolve==="1"})),filesError:!Array.isArray(local?.entries)||!Array.isArray(remote?.entries)}
   nikkiSnapshots.set(result,{source:nikkiSource(c),values:j.values});return result
 }
 // A get alone can echo session staging. Only a matching full target bracketed by
 // clean changes reads on the SAME pinned session can confirm a lost commit reply.
-async function verifyNikkiCommit(c:Controller,sid:string,expected:string):Promise<boolean> {
-  const source=nikkiSource(c)
+async function verifyNikkiCommit(c:Controller,sid:string,expected:string,check:()=>void):Promise<boolean> {
   for(let attempt=0;attempt<3;attempt++){
     if(attempt)await new Promise<void>(resolve=>setTimeout(resolve,500))
-    if(nikkiSource(c)!==source)return false
     try {
-      const read=(method:string)=>ubusRaw(c,sid,"uci",method,{config:"nikki"},2)
+      const read=(method:string)=>{check();return ubusRaw(c,sid,"uci",method,{config:"nikki"},2)}
       const before=await read("changes")
       if(!Array.isArray(before.changes))return false
       if(before.changes.length)continue
       const actual=await read("get"),after=await read("changes")
-      if(nikkiSource(c)!==source)return false
+      check()
       if(Array.isArray(after.changes)&&after.changes.length===0&&actual.values&&canonical(actual.values)===expected)return true
     } catch { /* Read-only retries only; never re-login into another session's staging. */ }
   }
@@ -1308,11 +1444,15 @@ async function verifyNikkiCommit(c:Controller,sid:string,expected:string):Promis
 async function nikkiTransaction(c:Controller,base:NikkiManagement,mutate:(call:(method:string,args?:any)=>Promise<any>,values:any)=>Promise<void>) {
   return nikkiExclusive(c,async()=>{
     const snap=nikkiSnapshots.get(base);if(!snap||snap.source!==nikkiSource(c))return nikkiFail("来源已改变，请返回并刷新")
-    const changes=await nikkiRead(c,"uci","changes",{config:"nikki"})
+    const check=sourceGuard(c),{sid,value:changes}=await ubusWithSession(c,"uci","changes",{config:"nikki"})
     if(!Array.isArray(changes.changes))return nikkiFail("无法核验当前会话的 Nikki 暂存状态（uci.changes 返回结构异常），未写入；草稿仍保留")
     if(changes.changes.length>0)return nikkiFail("当前会话有未提交的 Nikki 改动，未写入；请先处理暂存改动后刷新，草稿仍保留")
     let staged=false,committing=false
-    const sid=await nikkiSession(c),call=(method:string,args:any={})=>{if(["set","add","delete","order"].includes(method))staged=true;return ubusRaw(c,sid,"uci",method,{config:"nikki",...args})}
+    const call=(method:string,args:any={})=>{
+      check()
+      if(["set","add","delete","order"].includes(method))staged=true
+      return ubusRaw(c,sid,"uci",method,{config:"nikki",...args})
+    }
     const current=(await call("get")).values
     if(canonical(current)!==canonical(snap.values))return nikkiFail("设备配置已改变，请刷新后重新编辑；当前草稿未丢弃")
     // rpcd commit emits config.change; Nikki registers procd_add_reload_trigger("nikki").
@@ -1322,13 +1462,13 @@ async function nikkiTransaction(c:Controller,base:NikkiManagement,mutate:(call:(
       await mutate(call,current)
       // Capture rpcd's complete staged target, including generated section ids/order.
       const target=(await call("get")).values
-      if(!target||typeof target!=="object")return nikkiFail("未能读取本次暂存目标，未提交；草稿仍保留")
+      if(!isRecord(target))return nikkiFail("未能读取本次暂存目标，未提交；草稿仍保留")
       expected=canonical(target)
       committing=true;await call("commit")
     }
     catch(e) {
       if(!committing&&staged){try{await call("revert")}catch{return nikkiFail("保存未完成且清理暂存失败，请检查设备；草稿仍保留")}}
-      if(committing&&await verifyNikkiCommit(c,sid,expected))return
+      if(committing&&await verifyNikkiCommit(c,sid,expected,check))return
       if(e instanceof NikkiManagementError)throw e
       // Keep only protocol status, never arbitrary transport text (which may contain private URLs).
       const message=e instanceof Error?e.message:"",status=message==="ACCESS"?"ubus状态6（权限拒绝）":/^ubus 调用失败，代码 \d+$/.test(message)?message:/^请求失败 HTTP \d+$/.test(message)?message:"未取得有效提交响应"
@@ -1396,7 +1536,7 @@ async function nikkiRegularFile(c:Controller,key:string) {
   const parts=path.split("/").filter(Boolean),paths=parts.map((_,i)=>"/"+parts.slice(0,i+1).join("/"))
   const [list,checks]=await Promise.all([
     nikkiRead(c,"file","list",{path:path.slice(0,slash)}),
-    Promise.all(paths.map(async p=>{try{return {value:await nikkiRead(c,"file","lstat",{path:p}),error:""}}catch(e:any){return {value:null,error:String(e?.message??"")}}}))
+    Promise.all(paths.map(async p=>{try{return {value:await nikkiRead(c,"file","lstat",{path:p}),error:false,unsupported:false}}catch(e){return {value:null,error:true,unsupported:ubusStatus(e,3)}}}))
   ])
   const entry=list.entries?.find((x:any)=>x.name===path.slice(slash+1))
   if(!entry||entry.type!=="file"||typeof entry.size!=="number")return nikkiFail("配置文件不存在、不是普通文件或无读取权限；订阅请先更新")
@@ -1404,7 +1544,7 @@ async function nikkiRegularFile(c:Controller,key:string) {
   if(checks.every(x=>!x.error))return entry
   // Only METHOD_NOT_FOUND for every path proves an old rpcd without lstat. Permission
   // errors, missing paths, malformed metadata, and mixed results never authorize fallback.
-  if(!checks.every(x=>x.error==="ubus 调用失败，代码 3"))return nikkiFail("file.lstat 路径核验未完成，请检查读取权限或文件状态；已拒绝文件操作")
+  if(!checks.every(x=>x.unsupported))return nikkiFail("file.lstat 路径核验未完成，请检查读取权限或文件状态；已拒绝文件操作")
   let resolved:any
   try{resolved=await nikkiRead(c,"file","exec",{command:"/bin/busybox",params:["readlink","-f",path]})}
   catch{return nikkiFail("旧设备不支持 file.lstat 且缺少只读路径核验权限（BusyBox readlink），已拒绝文件操作")}
@@ -1414,9 +1554,14 @@ async function nikkiRegularFile(c:Controller,key:string) {
 // LuCI fs.read_direct -> cgi-io download streams to EOF. file.read is NOT a full-file API:
 // rpcd file.c uses a single read(st_size), 4096 for size=0, and rejects >=256KiB.
 export async function readNikkiFile(c:Controller,key:string):Promise<string> {
-  requireNikki(c);const path=nikkiFilePath(key),before=await nikkiRegularFile(c,key),r=await nikkiDownload(c,path)
+  requireNikki(c);const check=sourceGuard(c),path=nikkiFilePath(key),before=await nikkiRegularFile(c,key)
+  check()
+  const r=await nikkiDownload(c,path)
   if(!r.ok)return nikkiFail("完整文件读取失败：需要 LuCI cgi-download 及该路径的读取权限；不回退到截断读取")
-  const text=await r.text(),after=await nikkiRegularFile(c,key)
+  const text=await r.text()
+  check()
+  const after=await nikkiRegularFile(c,key)
+  check()
   if(utf8Length(text)!==before.size||before.size!==after.size||before.mtime!==after.mtime)return nikkiFail("文件未完整读取、编码不是UTF-8或读取期间已改变，请重试")
   if(text.includes("\u0000"))return nikkiFail("文件不是可编辑的UTF-8文本")
   return text
@@ -1439,6 +1584,7 @@ export async function readNikkiLog(c:Controller,kind:NikkiLogKind,current:()=>bo
   const denied=new NikkiLogError("访问受限","请检查 LuCI 登录状态和日志读取权限。")
   let downloading=false
   try{
+    const check=sourceGuard(c)
     if(!current())throw new Error("stale")
     const info=await nikkiRead(c,"file","stat",{path})
     if(!current())throw new Error("stale")
@@ -1449,6 +1595,7 @@ export async function readNikkiLog(c:Controller,kind:NikkiLogKind,current:()=>bo
     if(r.status===401||r.status===403)throw denied
     if(!r.ok)throw new Error("read")
     const text=await r.text()
+    check()
     if(utf8Length(text)>2*1024*1024)throw large
     if(text.includes("\u0000")||/^\s*<(?:!doctype html|html)/i.test(text))throw new NikkiLogError("响应异常","返回内容不是日志，请检查 LuCI 登录状态。")
     return {text,mtime:typeof info.mtime==="number"&&Number.isFinite(info.mtime)?info.mtime:null}
@@ -1497,13 +1644,14 @@ function utf8Length(s:string) {let n=0;for(const ch of s){const cp=ch.codePointA
 export async function saveNikkiFile(c:Controller,key:string,original:string,text:string) {
   requireNikki(c);const path=nikkiFilePath(key);if(text.includes("\u0000"))return nikkiFail("配置不能包含NUL字符")
   await nikkiExclusive(c,async()=>{
+    const check=sourceGuard(c)
     if(await readNikkiFile(c,key)!==original)return nikkiFail("设备文件已改变，未覆盖；请保留草稿并重新打开文件核对")
     const stat=await nikkiRegularFile(c,key),sid=await nikkiSession(c)
     if(!Number.isInteger(stat.mode))return nikkiFail("文件权限元信息缺失，未写入；请检查设备文件接口")
     // Same chunked protocol as Nikki.writefile, but split by Unicode code point to preserve UTF-8.
     let chunk="",bytes=0,append=false
-    const write=async()=>{await ubusRaw(c,sid,"file","write",{path,data:chunk,append,mode:stat.mode&0o777});append=true;chunk="";bytes=0}
-    try{for(const ch of text){const n=utf8Length(ch);if(bytes+n>8192)await write();chunk+=ch;bytes+=n}if(chunk||!append)await write();if(await readNikkiFile(c,key)!==text)throw new Error("verify")}
+    const write=async()=>{check();await ubusRaw(c,sid,"file","write",{path,data:chunk,append,mode:stat.mode&0o777});append=true;chunk="";bytes=0}
+    try{for(const ch of text){const n=utf8Length(ch);if(bytes+n>8192)await write();chunk+=ch;bytes+=n}if(chunk||!append)await write();check();if(await readNikkiFile(c,key)!==text)throw new Error("verify")}
     catch{return nikkiFail("文件保存或完整性核验失败，设备可能只写入部分内容。草稿仍保留，请勿重载服务；核对设备文件后恢复/重试")}
   })
 }
@@ -1511,28 +1659,35 @@ export async function updateNikkiSubscription(c:Controller,id:string,base?:Nikki
   requireNikki(c);nikkiID(id);await nikkiExclusive(c,async()=>{
     const snap=base?nikkiSnapshots.get(base):undefined
     if(base&&(!snap||snap.source!==nikkiSource(c)))return nikkiFail("来源已改变，请刷新后更新")
-    const changes=await nikkiRead(c,"uci","changes",{config:"nikki"})
+    const check=sourceGuard(c),{sid,value:changes}=await ubusWithSession(c,"uci","changes",{config:"nikki"})
     if(!Array.isArray(changes.changes)||changes.changes.length)return nikkiFail("存在未提交的 Nikki 改动或无法核验，请先处理后再更新订阅")
-    const current=await nikkiRead(c,"uci","get",{config:"nikki",section:id})
+    check()
+    const current=await ubusRaw(c,sid,"uci","get",{config:"nikki",section:id})
     if(current.values?.[".type"]!=="subscription")return nikkiFail("订阅已不存在或类型不符")
     const options=(v:any)=>Object.fromEntries(Object.entries(v??{}).filter(([k])=>!k.startsWith(".")))
     if(snap&&canonical(options(snap.values[id]))!==canonical(options(current.values)))return nikkiFail("订阅设置已改变，请刷新后更新")
-    const sid=await nikkiSession(c),j=await ubusRaw(c,sid,"luci.nikki","update_subscription",{section_id:id},Math.max(getPreferences().requestTimeout,30))
+    check()
+    const j=await ubusRaw(c,sid,"luci.nikki","update_subscription",{section_id:id},Math.max(getPreferences().requestTimeout,30))
     if(j.success!==true)return nikkiFail("Nikki报告订阅更新失败，请核对下载文件；不会自动重试")
   })
 }
 export async function nikkiServiceStatus(c: Controller): Promise<boolean | null> { requireNikki(c); const j = await ubus(c,"rc","list",{name:"nikki"}); return typeof j.nikki?.running === "boolean" ? j.nikki.running : null }
 
-const dockerBody = (j: any) => { if (!j || typeof j.code !== "number" || j.code >= 400) throw new Error("Docker 请求失败（" + String(j?.code ?? "无响应") + "）"); return j.body }
+const dockerBody = (j: any) => {
+  if (!Number.isInteger(j?.code) || j.code < 200 || j.code >= 300) throw new Error("Docker 请求失败（" + (Number.isInteger(j?.code) ? j.code : "无响应") + "）")
+  return j.body
+}
 export async function loadDockerContainers(c: Controller): Promise<DockerContainer[]> {
   const body = dockerBody(await ubus(c, "docker.container", "list", { query: { all: "true" } }))
-  return (Array.isArray(body) ? body : []).map((x: any): DockerContainer => ({
+  if (!Array.isArray(body)) throw new Error("Docker 容器列表响应无效")
+  return body.map((x: any): DockerContainer => ({
     id: String(x.Id ?? ""), name: String((x.Names?.[0] ?? "").replace(/^\//, "") || String(x.Id ?? "").slice(0, 12)),
     image: String(x.Image ?? ""), state: String(x.State ?? ""), status: String(x.Status ?? ""),
   })).filter(x => /^[0-9a-f]{12,64}$/.test(x.id))
 }
 export async function dockerAction(c: Controller, id: string, action: "start" | "stop" | "restart") {
   if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error("容器标识无效")
+  if (!["start","stop","restart"].includes(action)) throw new Error("容器动作无效")
   dockerBody(await ubus(c, "docker.container", action, { id, query: {} }))
 }
 export async function loadFrp(c: Controller): Promise<FrpInfo> {
@@ -1546,6 +1701,7 @@ export async function loadFrp(c: Controller): Promise<FrpInfo> {
     common: { addr: String(common.server_addr ?? ""), port: String(common.server_port ?? ""), tls: common.tls_enable === "true" || common.tls_enable === "1", token: String(common.token ?? "") } }
 }
 export async function frpAction(c: Controller, action: "start" | "stop" | "restart") {
+  if (!["start","stop","restart"].includes(action)) throw new Error("服务动作无效")
   await ubus(c, "rc", "init", { name: "frpc", action })
 }
 
@@ -1556,37 +1712,62 @@ const okHost = (v: string) => {
   return /^[A-Za-z0-9._-]+$/.test(v)
 }
 const okPort = (v: string) => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535
-async function uciCommit(c: Controller, config: string, steps: (() => Promise<any>)[]) {
-  const ch = await ubus(c, "uci", "changes", { config }).catch(() => null)
-  if (Array.isArray(ch?.changes) && ch.changes.length > 0) throw new Error(`存在未提交的 ${config} 改动，请先处理暂存改动后再保存`)
-  try { for (const f of steps) await f(); await ubus(c, "uci", "commit", { config }) }
-  catch (e) { try { await ubus(c, "uci", "revert", { config }) } catch {} throw e }
+type UciCall = (method:string, args?:any)=>Promise<any>
+const uciBusy = new Set<string>()
+async function uciSection(call:UciCall,section:string) {
+  try { return await call("get",{section}) }
+  catch(e) { if (ubusStatus(e,4)) return null; throw e }
+}
+async function uciCommit(c:Controller, config:"frpc"|"dockerd", mutate:(call:UciCall)=>Promise<void>) {
+  const key=overviewSource(c)+"|"+config, check=sourceGuard(c)
+  if(uciBusy.has(key))throw new Error(`正在保存 ${config}，请稍后重试`)
+  uciBusy.add(key)
+  try {
+    const {sid,value:ch}=await ubusWithSession(c,"uci","changes",{config})
+    // Legacy detail endpoints also return [0,{}] for an empty change set.
+    if (!Array.isArray(ch.changes) && Object.keys(ch).length) throw new Error(`无法核验 ${config} 暂存状态，未写入`)
+    if (ch.changes?.length) throw new Error(`存在未提交的 ${config} 改动，请先处理暂存改动后再保存`)
+    let staged=false
+    const call:UciCall=(method,args={})=>{
+      check()
+      if(["set","add","delete"].includes(method))staged=true
+      return ubusRaw(c,sid,"uci",method,{config,...args})
+    }
+    try { await mutate(call) }
+    catch(e) {
+      if(staged){try{await call("revert")}catch{throw new Error("保存未完成且清理暂存失败，请检查设备")}}
+      throw e
+    }
+    // A lost commit reply may mean success: do not revert, replay, or restart.
+    await call("commit")
+    check()
+    await ubusRaw(c,sid,"rc","init",{name:config,action:"restart"})
+  } finally { uciBusy.delete(key) }
 }
 export async function saveFrpCommon(c: Controller, v: { addr: string; port: string; tls: boolean; token?: string }) {
   if (!okHost(v.addr)) throw new Error("服务器地址无效"); if (!okPort(v.port)) throw new Error("服务器端口无效（1-65535）")
   if (v.token !== undefined && !/^[\x21-\x7e]{0,128}$/.test(v.token)) throw new Error("Token 含非法字符")
   const values: Record<string, string> = { server_addr: v.addr, server_port: v.port, tls_enable: v.tls ? "true" : "false" }
   if (v.token) values.token = v.token
-  let hasCommon = true
-  try { const got = await ubus(c, "uci", "get", { config: "frpc", section: "common" }); if (got && "values" in got && !got.values) hasCommon = false } catch { hasCommon = false }
-  const steps: (() => Promise<any>)[] = [() => hasCommon
-    ? ubus(c, "uci", "set", { config: "frpc", section: "common", values })
-    : ubus(c, "uci", "add", { config: "frpc", type: "conf", name: "common", values })]
-  if (v.token === "" && hasCommon) steps.push(() => ubus(c, "uci", "delete", { config: "frpc", section: "common", options: ["token"] }).catch(() => {}))
-  await uciCommit(c, "frpc", steps)
-  await frpAction(c, "restart")
+  await uciCommit(c,"frpc",async call=>{
+    const common=await uciSection(call,"common")
+    if (!common) await call("add",{type:"conf",name:"common",values})
+    else {
+      await call("set",{section:"common",values})
+      if(v.token==="" && (!common.values || "token" in common.values))await call("delete",{section:"common",options:["token"]})
+    }
+  })
 }
 export async function saveFrpProxy(c: Controller, p: { id?: string; name: string; type: string; local_ip: string; local_port: string; remote_port: string }) {
   if (!okName(p.name)) throw new Error("规则名只能含字母数字._-"); if (!["tcp", "udp"].includes(p.type)) throw new Error("类型仅支持 tcp/udp")
   if (!okHost(p.local_ip)) throw new Error("本地 IP 无效"); if (!okPort(p.local_port) || !okPort(p.remote_port)) throw new Error("端口无效（1-65535）")
   const values = { name: p.name, type: p.type, local_ip: p.local_ip, local_port: p.local_port, remote_port: p.remote_port }
-  await uciCommit(c, "frpc", [() => p.id ? ubus(c, "uci", "set", { config: "frpc", section: p.id, values }) : ubus(c, "uci", "add", { config: "frpc", type: "conf", values })])
-  await frpAction(c, "restart")
+  if (p.id !== undefined && (!okName(p.id) || p.id === "common")) throw new Error("规则标识无效")
+  await uciCommit(c,"frpc",call=>p.id ? call("set",{section:p.id,values}) : call("add",{type:"conf",values}))
 }
 export async function deleteFrpProxy(c: Controller, id: string) {
-  if (!okName(id)) throw new Error("规则标识无效")
-  await uciCommit(c, "frpc", [() => ubus(c, "uci", "delete", { config: "frpc", section: id })])
-  await frpAction(c, "restart")
+  if (!okName(id) || id === "common") throw new Error("规则标识无效")
+  await uciCommit(c,"frpc",call=>call("delete",{section:id}))
 }
 export async function loadDockerSettings(c: Controller): Promise<DockerSettings> {
   const v = (await ubus(c, "uci", "get", { config: "dockerd" })).values ?? {}, g = v.globals ?? {}, p = v.proxies ?? {}
@@ -1599,13 +1780,15 @@ export async function saveDockerSettings(c: Controller, s: { logLevel: string; h
   if (!/^[A-Za-z0-9.,:/_-]*$/.test(s.noProxy)) throw new Error("no_proxy 含非法字符")
   const proxies: Record<string, string> = {}, drop: string[] = []
   for (const [k, v] of [["http_proxy", s.httpProxy], ["https_proxy", s.httpsProxy], ["no_proxy", s.noProxy]]) v ? proxies[k] = v : drop.push(k)
-  const find = async (name: string) => (await ubus(c, "uci", "get", { config: "dockerd", section: name }).catch(() => null)) != null
-  await uciCommit(c, "dockerd", [
-    () => ubus(c, "uci", "set", { config: "dockerd", section: "globals", values: { log_level: s.logLevel } }),
-    async () => { if (Object.keys(proxies).length) { if (await find("proxies")) await ubus(c, "uci", "set", { config: "dockerd", section: "proxies", values: proxies }); else await ubus(c, "uci", "add", { config: "dockerd", type: "proxies", name: "proxies", values: proxies }) } },
-    async () => { if (drop.length && await find("proxies")) await ubus(c, "uci", "delete", { config: "dockerd", section: "proxies", options: drop }) },
-  ])
-  await ubus(c, "rc", "init", { name: "dockerd", action: "restart" })
+  await uciCommit(c,"dockerd",async call=>{
+    const existing=await uciSection(call,"proxies")
+    await call("set",{section:"globals",values:{log_level:s.logLevel}})
+    if (Object.keys(proxies).length) {
+      if(existing)await call("set",{section:"proxies",values:proxies})
+      else await call("add",{type:"proxies",name:"proxies",values:proxies})
+    }
+    if(drop.length && existing)await call("delete",{section:"proxies",options:drop})
+  })
 }
 export async function saveContainerPolicy(c: Controller, id: string, name: string) {
   if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error("容器标识无效")
@@ -1615,7 +1798,8 @@ export async function saveContainerPolicy(c: Controller, id: string, name: strin
 
 export async function loadDockerOverview(c: Controller): Promise<DockerOverview> {
   const [info, ver, imgs] = await ubusBatch(c, [["docker", "info"], ["docker", "version"], ["docker.image", "list", { query: {} }]])
-  const i = dockerBody(info), v = dockerBody(ver), im = imgs ? dockerBody(imgs) : []
+  const i = dockerBody(info), v = dockerBody(ver), im = imgs ? dockerBody(imgs) : undefined
+  if (!isRecord(i) || !isRecord(v)) throw new Error("Docker 概览响应无效")
   const mirrors = Array.isArray(i?.RegistryConfig?.Mirrors) ? i.RegistryConfig.Mirrors.map(String) : []
   return {
     version: String(v?.Version ?? i?.ServerVersion ?? ""), api: String(v?.ApiVersion ?? ""), threads: num(i?.NGoroutines), memTotal: num(i?.MemTotal),
@@ -1626,7 +1810,8 @@ export async function loadDockerOverview(c: Controller): Promise<DockerOverview>
 
 export async function loadContainerDetail(c: Controller, id: string): Promise<DockerContainerDetail> {
   if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error("容器标识无效")
-  const b = dockerBody(await ubus(c, "docker.container", "inspect", { id, query: {} })) ?? {}
+  const b = dockerBody(await ubus(c, "docker.container", "inspect", { id, query: {} }))
+  if (!isRecord(b)) throw new Error("Docker 容器详情响应无效")
   const ports = Object.entries(b.NetworkSettings?.Ports ?? {}).map(([k, v]: [string, any]) => v?.[0]?.HostPort ? `${v[0].HostPort}→${k}` : k).join(", ")
   const cmd = [b.Path, ...(Array.isArray(b.Args) ? b.Args : [])].filter(Boolean).join(" ")
   return {
@@ -1636,14 +1821,16 @@ export async function loadContainerDetail(c: Controller, id: string): Promise<Do
 }
 export async function dockerContainerOp(c: Controller, id: string, op: "pause" | "unpause" | "kill" | "remove" | "force-remove") {
   if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error("容器标识无效")
+  if (!["pause","unpause","kill","remove","force-remove"].includes(op)) throw new Error("容器动作无效")
   if (op === "pause" || op === "unpause") dockerBody(await ubus(c, "docker.container", op, { id }))
   else if (op === "kill") dockerBody(await ubus(c, "docker.container", "kill", { id, query: {} }))
   else dockerBody(await ubus(c, "docker.container", "remove", { id, query: op === "force-remove" ? { force: "true" } : {} }))
 }
 export async function loadDockerImages(c: Controller): Promise<DockerImage[]> {
   const [imgs, ctrs] = await ubusBatch(c, [["docker.image", "list", { query: {} }], ["docker.container", "list", { query: { all: "true" } }]])
-  const list = dockerBody(imgs), cs = ctrs ? dockerBody(ctrs) : []
-  return (Array.isArray(list) ? list : []).map((x: any): DockerImage => ({
+  const list = dockerBody(imgs), cs = dockerBody(ctrs)
+  if (!Array.isArray(list) || !Array.isArray(cs)) throw new Error("Docker 镜像或容器列表响应无效")
+  return list.map((x: any): DockerImage => ({
     id: String(x.Id ?? ""), tags: Array.isArray(x.RepoTags) ? x.RepoTags.map(String) : [], size: num(x.Size), created: num(x.Created) * 1000,
     containers: (Array.isArray(cs) ? cs : []).filter((k: any) => k.ImageID === x.Id).map((k: any) => String((k.Names?.[0] ?? "").replace(/^\//, ""))),
   })).filter(x => x.id)
@@ -1657,25 +1844,34 @@ export interface Pkg { name: string; version: string; size: number; desc: string
 const PKG = "/usr/libexec/package-manager-call"
 const okPkg = (n: string) => /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/.test(n)
 async function pkgExec(c: Controller, args: string[], timeoutSec = 60): Promise<string> {
-  assertControllerEndpointCurrent(c)
+  const check=sourceGuard(c), read=args[0]==="list-installed"||args[0]==="list-available"
   for (let attempt = 0; attempt < 2; attempt++) {
+    check()
     let sid = sessions[c.id]?.sid
     if (!sid || sessions[c.id].auth !== overviewSource(c) || Date.now() - sessions[c.id].at > 50 * 60 * 1000) sid = await wrtLogin(c)
+    check()
     const body = `sessionid=${enc(sid)}&command=${enc([PKG, ...args].join(" "))}&stderr=1`
     const r = await fetch(c.url + "/cgi-bin/cgi-exec", {
-      method: "POST", headers: { ...customHeaders(), "Content-Type": "application/x-www-form-urlencoded" }, body, allowInsecureRequest: true, timeout: timeoutSec,
+      method: "POST", handleRedirect:noRedirect, headers: { ...customHeaders(), "Content-Type": "application/x-www-form-urlencoded" }, body, allowInsecureRequest: true, timeout: timeoutSec,
     } as any)
-    if (r.status === 403 && attempt === 0) { delete sessions[c.id]; continue }
-    if (r.status === 403) throw new Error("没有权限执行软件包命令")
+    check()
+    if (r.status === 403) {
+      if(sessions[c.id]?.sid===sid) delete sessions[c.id]
+      if(read && attempt===0) continue
+      throw new Error("没有权限执行软件包命令")
+    }
     if (!r.ok) throw new Error(`请求失败 HTTP ${r.status}`)
-    return await r.text()
+    const text=await r.text()
+    check()
+    return text
   }
   throw new Error("请求失败")
 }
 function parsePkgs(text: string, installed: boolean): Pkg[] {
   let arr: any[]
   try { arr = JSON.parse(text) } catch { throw new Error("软件包列表格式无法识别") }
-  return (Array.isArray(arr) ? arr : []).map((x: any): Pkg => ({
+  if (!Array.isArray(arr) || arr.some(x=>typeof x?.name!=="string"||!x.name)) throw new Error("软件包列表格式无法识别")
+  return arr.map((x: any): Pkg => ({
     name: String(x.name ?? ""), version: String(x.version ?? ""), size: num(installed ? x["installed-size"] : x["file-size"]),
     desc: String(x.description ?? "").slice(0, 400), installed,
   })).filter(x => x.name)
@@ -1685,13 +1881,21 @@ export async function loadInstalledPkgs(c: Controller): Promise<Pkg[]> {
   list.sort((a, b) => a.name.localeCompare(b.name))
   return list
 }
-let availableCache: Record<string, { at: number; list: Pkg[] }> = {}
+const availableCache: Record<string, { at: number; list: Pkg[] }> = {}
+const availableReads=new Map<string,object>()
+function invalidateAvailable(key:string){availableReads.delete(key);delete availableCache[key]}
 export async function loadAvailablePkgs(c: Controller, force = false): Promise<Pkg[]> {
   const key=overviewSource(c), hit = availableCache[key]
   if (!force && hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.list
-  const list = parsePkgs(await pkgExec(c, ["list-available"], 120), false)
-  list.sort((a, b) => a.name.localeCompare(b.name))
-  if(overviewSource(c)!==key)throw new Error("来源或读取代次已改变")
+  const read={}
+  availableReads.set(key,read)
+  let list:Pkg[]
+  try {
+    list=parsePkgs(await pkgExec(c, ["list-available"], 120), false)
+    list.sort((a, b) => a.name.localeCompare(b.name))
+    if(overviewSource(c)!==key)throw changedSource()
+    if(availableReads.get(key)!==read)return list
+  } finally { if(availableReads.get(key)===read)availableReads.delete(key) }
   const keys = Object.keys(availableCache)
   if (!availableCache[key] && keys.length >= 8) { const oldest = keys.find(k => k !== key); if (oldest) delete availableCache[oldest] }
   availableCache[key] = { at: Date.now(), list }
@@ -1720,14 +1924,20 @@ export function filterPkgs(list: Pkg[], q: string, limit = 100, offset = 0): { i
 }
 export interface PkgResult { code: number; out: string }
 async function pkgOp(c: Controller, args: string[]): Promise<PkgResult> {
-  const text = await pkgExec(c, args, 300)
-  try { const j = JSON.parse(text); return { code: num(j.code), out: [j.stdout, j.stderr].filter(Boolean).join("\n").slice(0, 3000) } }
-  catch { return { code: 255, out: text.slice(0, 500) } }
+  const key=overviewSource(c)
+  invalidateAvailable(key)
+  let text:string
+  try { text=await pkgExec(c, args, 300) } finally { invalidateAvailable(key) }
+  try {
+    const j=JSON.parse(text)
+    if(Number.isSafeInteger(j?.code))return {code:j.code,out:[j.stdout,j.stderr].filter(Boolean).join("\n").slice(0,3000)}
+  } catch {}
+  return {code:255,out:"软件包操作未返回有效结果，请刷新核实"}
 }
-export async function pkgUpdateLists(c: Controller) { delete availableCache[overviewSource(c)]; return pkgOp(c, ["update"]) }
-export async function pkgInstall(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); delete availableCache[overviewSource(c)]; return pkgOp(c, ["install", ...names]) }
+export async function pkgUpdateLists(c: Controller) { return pkgOp(c, ["update"]) }
+export async function pkgInstall(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); return pkgOp(c, ["install", ...names]) }
 export async function pkgRemove(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); return pkgOp(c, ["remove", ...names]) }
-export async function pkgUpgrade(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); delete availableCache[overviewSource(c)]; return pkgOp(c, ["upgrade", ...names]) }
+export async function pkgUpgrade(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); return pkgOp(c, ["upgrade", ...names]) }
 
 export async function loadDiskUsage(c: Controller): Promise<DiskUsage | null> {
   return mountUsage(await ubus(c,"luci","getMountPoints"))

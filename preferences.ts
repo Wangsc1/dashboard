@@ -90,12 +90,25 @@ const EVENTS = {
   start: "脚本启动", fallback: "组测速回退逐节点测速", config: "内核配置更新", controller: "控制器保存", remove: "控制器删除", switch: "切换控制器", cache: "清除图片缓存",
 } as const
 export type LogEvent = keyof typeof EVENTS
-export function getLogs(): AppLog[] { return Storage.get<AppLog[]>(LOG_KEY) ?? [] }
+function readLogs(): AppLog[] {
+  const logs = Storage.get<AppLog[]>(LOG_KEY)
+  if (!Array.isArray(logs)) return []
+  return logs.filter(l => l && typeof l.id === "string" && typeof l.title === "string" && typeof l.detail === "string" &&
+    Number.isFinite(l.at) && Math.abs(l.at) <= 8640000000000000 && Number.isSafeInteger(l.count) && l.count > 0 &&
+    ["info", "success", "warning", "error"].includes(l.level) && ["NETWORK", "CONFIG", "APP"].includes(l.category))
+}
+export function getLogs(): AppLog[] {
+  try { return readLogs() } catch { return [] }
+}
 export function trimLogs(limit = getPreferences().logLimit) {
   const logs = getLogs(); if (logs.length > limit) Storage.set(LOG_KEY, logs.slice(-limit))
 }
 export function clearLogs() { Storage.remove(LOG_KEY) }
 export function recordEvent(event: LogEvent, ok: boolean, options: { status?: number; duration?: number; operation?: "GET" | "PATCH" | "PUT" | "DELETE" | "POST"; route?: "configs" | "connections" | "proxies" | "rules" | "version" | "delay" | "other"; warning?: boolean } = {}) {
+  // Diagnostic storage must never change the result of a controller operation.
+  try { appendEvent(event, ok, options) } catch {}
+}
+function appendEvent(event: LogEvent, ok: boolean, options: NonNullable<Parameters<typeof recordEvent>[2]>) {
   if (!Object.prototype.hasOwnProperty.call(EVENTS, event)) return
   const p = getPreferences()
 
@@ -106,7 +119,7 @@ export function recordEvent(event: LogEvent, ok: boolean, options: { status?: nu
     Number.isFinite(options.duration) ? `${Math.max(0, Math.round(options.duration!))} ms` : ""].filter(Boolean).join(" · ")
   const title = EVENTS[event] + (event === "start" || event === "fallback" ? "" : ok ? "成功" : "失败")
   const category = event === "config" ? "CONFIG" : ["api", "ubus", "login", "discovery", "manual", "test"].includes(event) ? "NETWORK" : "APP"
-  const logs = getLogs(), now = Date.now()
+  const logs = readLogs(), now = Date.now()
   const prior = logs.slice().reverse().find(x => x.title === title && x.level === level && x.detail.replace(/\d+ ms/g, "") === detail.replace(/\d+ ms/g, "") && now - x.at < 60000)
   if (prior) { prior.at = now; prior.count++; prior.detail = detail; logs.splice(logs.indexOf(prior), 1); logs.push(prior) }
   else logs.push({ id: now.toString(36) + Math.random().toString(36).slice(2, 7), at: now, level, category, title, detail, count: 1 })
@@ -121,10 +134,13 @@ export function parseHeaders(text: string): Record<string, string> {
   let obj: any
   try { obj = JSON.parse(text) } catch { throw new Error("请输入 JSON 对象，例如 {\"X-Client\":\"dashboard\"}") }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("请求头必须是 JSON 对象")
-  const out: Record<string, string> = {}
+  const out: Record<string, string> = Object.create(null)
+  const seen = new Set<string>()
   for (const [k, v] of Object.entries(obj)) {
-    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(k) || typeof v !== "string" || /[\r\n]/.test(v)) throw new Error("请求头名称或值无效")
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(k) || typeof v !== "string" || /[\x00-\x08\x0a-\x1f\x7f]/.test(v)) throw new Error("请求头名称或值无效")
     if (["authorization", "cookie", "host", "content-type", "content-length", "connection", "proxy-authorization"].includes(k.toLowerCase())) throw new Error("认证及传输请求头由脚本管理，不可覆盖")
+    if (seen.has(k.toLowerCase())) throw new Error("Key 不能重复")
+    seen.add(k.toLowerCase())
     out[k] = v
   }
   return out
@@ -146,6 +162,11 @@ export function saveHeaders(text: string) {
 export const controllerHealth: Record<string, boolean | undefined> = {}
 
 const IMAGE_INDEX = "dashboard_image_index_v140"
+function imageKeys(): string[] {
+  const keys = Storage.get<string[]>(IMAGE_INDEX)
+  if (!Array.isArray(keys)) return []
+  return [...new Set(keys.filter(k => typeof k === "string" && k.startsWith("dashboard_image_v140_")))]
+}
 let imageGeneration = 0
 const pendingIcons = new Map<string, Promise<any>>()
 const decodedIcons = new Map<string, any>()
@@ -190,9 +211,16 @@ async function loadIcon(url: string, key: string, generation: number): Promise<a
   const image = UIImage.fromData(bytes)
   if (image && generation === imageGeneration) {
     rememberIcon(key, image)
-    let keys = Storage.get<string[]>(IMAGE_INDEX) ?? []
-    if (keys.length >= 100) { Storage.remove(keys[0]); decodedIcons.delete(keys[0]); keys = keys.slice(1) }
-    if (Storage.set(IMAGE_INDEX, [...keys.filter(k => k !== key), key])) Storage.setData(key, bytes)
+    try {
+      const keys = imageKeys().filter(k => k !== key)
+      const retained = keys.slice(-99)
+      if (Storage.set(IMAGE_INDEX, [...retained, key])) {
+        Storage.setData(key, bytes)
+        for (const old of keys.slice(0, keys.length - retained.length)) {
+          Storage.remove(old); decodedIcons.delete(old)
+        }
+      }
+    } catch { /* The decoded image is still usable in memory. */ }
   }
   return image
 }
@@ -202,8 +230,8 @@ export function clearImageCache() {
   // stale bytes from being persisted when that download eventually completes.
   pendingIcons.clear()
   decodedIcons.clear()
-  const keys = Storage.get<string[]>(IMAGE_INDEX) ?? []
-  for (const k of keys) if (k.startsWith("dashboard_image_v140_")) Storage.remove(k)
+  const keys = imageKeys()
+  for (const k of keys) Storage.remove(k)
   Storage.remove(IMAGE_INDEX); recordEvent("cache", true)
   return keys.length
 }

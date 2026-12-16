@@ -71,6 +71,7 @@ function classify(status:number,body:string,read:boolean):Pick<ServiceCheck,"sta
   if(status>=300&&status<400)return {state:"未知",reason:"重定向未完成"}
   if(status<200||status>=400)return {state:"失败",reason:"请求失败"}
   if(!read)return {state:"未知",reason:"正文读取失败"}
+  if(!body.trim())return {state:"未知",reason:"响应为空"}
   const page=body.slice(0,200000)
   if(/cf-chl-|challenge-platform|<title>\s*(just a moment|attention required)|unusual traffic|verify (that )?you are human|(?:complete|solve|enter|verify) (?:the |this |a )?captcha|not available in your (country|region)|unsupported_country|access denied/i.test(page))return {state:"受限",reason:"验证或地区限制"}
   return {state:"可用",reason:""}
@@ -78,17 +79,22 @@ function classify(status:number,body:string,read:boolean):Pick<ServiceCheck,"sta
 async function sample(response:any,limit:number) {
   let text="",read=false
   try{
-    const reader=response.body.getReader(),decoder=new TextDecoder()
+    const reader=response.body.getReader()
     try{
+      const decoder=new TextDecoder()
       while(limit>0){
         const part=await reader.read()
         if(part.done)break
-        if(!part.value?.length)throw new Error("读取中断")
-        const bytes=part.value.subarray(0,limit)
+        const chunk=part.value?.toUint8Array?.()??part.value
+        if(!chunk?.length)throw new Error("读取中断")
+        const bytes=chunk.subarray(0,limit)
         text+=decoder.decode(bytes,{stream:true});limit-=bytes.length
       }
       text+=decoder.decode(new Uint8Array(0));read=true
-    }finally{try{await reader.cancel()}catch{}}
+    }finally{
+      try{await reader.cancel()}catch{}
+      try{reader.releaseLock?.()}catch{}
+    }
   }catch{}
   return {text,read}
 }

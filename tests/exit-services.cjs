@@ -73,6 +73,17 @@ function mock(pages,extras={}){
    gate.aborted=true;resume();await task;assert.equal(attempts('gemini').length,1)
   }finally{context.setTimeout=timer}
  })
+ await test('空白的 200 不是可用，Data 块和原生流按限制解码并释放',async()=>{
+  let released=0,opened=0
+  context.fetch=async url=>{
+   let done=false;opened++
+   return {url,status:200,ok:true,headers:{get:()=>null},body:{getReader:()=>({
+    async read(){if(done||url.includes('grok'))return {done:true};done=true;return {done:false,value:{toUint8Array:()=>new Uint8Array([79,75])}}},
+    async cancel(){},releaseLock(){released++}
+   })}}
+  }
+  const r=await probe('ai');assert.equal(r.grok.state,'未知');assert.equal(r.grok.reason,'响应为空');assert.equal(r.gemini.state,'可用');assert.equal(released,opened)
+ })
  await test('出口 IP 页面整合：初始零请求、分组、全部、计数、失败隔离和取消',async()=>{
   const draw=()=>render(pages.PhoneExitPage,{}),go=(t,title)=>button(t,title).props.action(),tool=(t,title)=>button(t.props.toolbar.topBarTrailing,title).props.action()
   calls.length=0;mock(demo);const first=render(pages.PhoneExitPage,{},true);await flush();first.props.onAppear();assert.equal(calls.length,0)
@@ -92,8 +103,8 @@ function mock(pages,extras={}){
   for(const mode of ['cancel','background','leave']){
    let release;const wait=new Promise(r=>release=r);mock(Object.fromEntries(list.map(s=>[s.id,{wait}])));calls.length=0
    const old=draw(),task=go(old,'检测流媒体连通性');await flush();assert.equal(calls.length,6);await go(old,'检测AI 服务连通性');assert.equal(calls.length,6)
-   if(mode==='cancel')tool(draw(),'取消');else if(mode==='background'){emitScene('background');emitScene('active')}else{old.props.onDisappear();old.props.onAppear()}
-   mock(demo);await go(draw(),'检测流媒体连通性');assert.ok(text(draw()).includes('匿名配置'));release();await task;assert.ok(text(draw()).includes('匿名配置'));assert.equal(calls.length,13)
+   const stale=draw();if(mode==='cancel')tool(stale,'取消');else if(mode==='background'){emitScene('background');emitScene('active')}else{old.props.onDisappear();old.props.onAppear()}
+   mock(demo);const retry=go(draw(),'检测流媒体连通性');tool(stale,'取消');await retry;assert.ok(text(draw()).includes('匿名配置'));release();await task;assert.ok(text(draw()).includes('匿名配置'));assert.equal(calls.length,13)
   }
   unmount();assert.equal(sceneListeners.size,0)
  })

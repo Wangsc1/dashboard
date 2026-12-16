@@ -26,12 +26,12 @@ export function usePreferences(keys?: (keyof Preferences)[], enabled = true) {
   }, [signature, enabled])
   return p
 }
-function update(patch: Partial<Preferences>) { try { savePreferences(patch) } catch { void Dialog.alert({ message: "本地设置保存失败，请重试" }) } }
+function update(patch: Partial<Preferences>) { try { savePreferences(patch); return true } catch { void Dialog.alert({ message: "本地设置保存失败，请重试" }); return false } }
 export { update as updatePreference, Choice }
 function Choice({ title, value, values, onChanged, disabled = false }: { title: string; value: string; values: string[][]; onChanged: (v: string) => void; disabled?: boolean }) {
   return <Picker title={title} pickerStyle="menu" value={value} onChanged={onChanged} disabled={disabled} frame={{ height: 34 }}>{values.map(([v, l]) => <Text key={v} tag={v}>{l}</Text>)}</Picker>
 }
-export function Range({ title, value, min, max, step = 1, suffix = "", divider = false, onChanged }: { title: string; value: number; min: number; max: number; step?: number; suffix?: string; divider?: boolean; onChanged: (n: number) => void }) {
+export function Range({ title, value, min, max, step = 1, suffix = "", divider = false, onChanged }: { title: string; value: number; min: number; max: number; step?: number; suffix?: string; divider?: boolean; onChanged: (n: number) => boolean | void }) {
   const [draft, setDraft] = useState(value)
   const snap = (n: number) => Math.max(min, Math.min(max, min + Math.round((n - min) / step) * step))
   const [drag] = useState(() => {
@@ -48,7 +48,7 @@ export function Range({ title, value, min, max, step = 1, suffix = "", divider =
       move(e, true)
       const next = state.latest
       state.active = false; state.lastPaint = -Infinity
-      if (next !== state.value) state.onChanged(next)
+      if (next !== state.value && state.onChanged(next) === false) setDraft(state.value)
     } }
     return state
   })
@@ -199,11 +199,13 @@ function HeaderFields({ icon }: { icon: any }) {
     catch { return [{ key: "", value: "" }] }
   })
   const [error, setError] = useState("")
+  const [draft] = useState({ rows })
   function edit(i: number, field: "key" | "value", value: string) {
-    const next = rows.map((r, j) => j === i ? { ...r, [field]: value } : r)
+    const next = draft.rows.map((r, j) => j === i ? { ...r, [field]: value } : r)
+    draft.rows = next
     setRows(next)
     if (next.some(r => !r.key.trim() && r.value)) { setError("请输入 Key"); return }
-    const obj: Record<string, string> = {}
+    const obj: Record<string, string> = Object.create(null)
     for (const r of next) {
       if (!r.key.trim()) continue
       if (Object.keys(obj).some(k => k.toLowerCase() === r.key.trim().toLowerCase())) { setError("Key 不能重复"); return }
@@ -229,11 +231,11 @@ function useKernelConfigSession(c: Controller) {
   // One source-scoped session owns drafts and a serial, latest-value queue.
   // Native callbacks may outlive their render; never read their captured state.
   type Edit = { value: any; revision: number }
-  type Session = { source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
+  type Session = { refreshId: number; source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
   const [holder] = useState<{ current: Session | null }>({ current: null })
   const [, redraw] = useState(0)
   const source = JSON.stringify(c) + controllerSecretTag(c)
-  if (holder.current?.source !== source) holder.current = { source, controller: { ...c }, active: true, cfg: cachedKernelConfig(c), dirty: {}, revisions: {}, pending: new Map(), errors: {}, loading: true, saving: false }
+  if (holder.current?.source !== source) holder.current = { refreshId: 0, source, controller: { ...c }, active: true, cfg: cachedKernelConfig(c), dirty: {}, revisions: {}, pending: new Map(), errors: {}, loading: true, saving: false }
   const session = holder.current!
   const current = () => session.active && holder.current === session
   const paint = () => { if (current()) redraw(n => n + 1) }
@@ -254,12 +256,18 @@ function useKernelConfigSession(c: Controller) {
   const provided = (key: string) => key === "tun" ? typeof session.cfg?.tun?.enable === "boolean" : key === "tun.stack" ? typeof (session.cfg as any)?.tun?.stack === "string" : (session.cfg as any)?.[key] !== undefined
   async function drain() {
     if (!current() || session.loading || session.saving) return
+    session.refreshId++
     session.saving = true; session.tunSaving = false; paint()
     try {
       while (current() && session.pending.size) {
         const batch = new Map(session.pending); session.pending.clear()
         const patch: any = {}
         for (const [key, edit] of batch) {
+          if (!provided(key)) {
+            batch.delete(key); delete session.dirty[key]
+            session.errors[key] = "当前内核未提供此配置，未写入"
+            continue
+          }
           const previous = key === "tun" ? session.cfg?.tun?.enable : key === "tun.stack" ? (session.cfg as any)?.tun?.stack : (session.cfg as any)?.[key]
           const next = key === "tun" ? edit.value.enable : edit.value
           if (next !== previous) patch[key] = edit.value
@@ -332,9 +340,14 @@ function useKernelConfigSession(c: Controller) {
   // and an in-flight or failing load keeps the previous visible values.
   const silentRefresh = () => {
     if (!current() || session.loading || session.saving || session.pending.size) return
+    const request = ++session.refreshId
     void (async () => {
-      try { const result = await loadConfig(session.controller); if (current()) { session.cfg = result; paint() } }
-      catch { if (current()) paint() }
+      try {
+        const result = await loadConfig(session.controller)
+        if (current() && session.refreshId === request) {
+          session.cfg = result; delete session.errors.load; paint()
+        }
+      } catch { /* Keep the last confirmed settings on a failed background read. */ }
     })()
   }
   const cfg = session.cfg, dirty = session.dirty, busy = session.loading && !session.cfg
@@ -473,7 +486,10 @@ export function panelRowBackground() { return <RoundedRectangle cornerRadius={0}
 export function PanelSettingsSections() {
   async function clear() {
     if (!await Dialog.confirm({ title: "清除缓存", message: "仅删除本脚本缓存的代理组图片；不会删除账号、密码、密钥、设置或日志。", confirmLabel: "清除" })) return
-    const n = clearImageCache(); await Dialog.alert({ message: `已清除 ${n} 项脚本图片缓存；已显示图片在重新进入代理页后重载。` })
+    let n: number
+    try { n = clearImageCache() }
+    catch { await Dialog.alert({ message: "图片缓存未能全部清除，请重试" }); return }
+    await Dialog.alert({ message: `已清除 ${n} 项脚本图片缓存；已显示图片在重新进入代理页后重载。` })
   }
   return <>
     <Section listRowBackground={panelRowBackground()} header={<Text>缓存管理</Text>}>
@@ -502,11 +518,15 @@ export function LogsPage() {
     return()=>{page.listeners.delete(visible);visible(false)}
   },[page])
   const shown = logs.filter(l => levels.includes(l.level) && (!query || (l.title + l.detail + l.category).toLowerCase().includes(query.toLowerCase()))).slice().reverse()
-  async function clear() { if (await Dialog.confirm({ title: "清空面板日志", message: "仅删除本机的面板日志，无法撤销。不会清空路由器日志。", confirmLabel: "清空" })) { clearLogs(); setLogs([]) } }
+  async function clear() {
+    if (!await Dialog.confirm({ title: "清空面板日志", message: "仅删除本机的面板日志，无法撤销。不会清空路由器日志。", confirmLabel: "清空" })) return
+    try { clearLogs(); setLogs([]) }
+    catch { await Dialog.alert({ message: "面板日志清空失败，请重试" }) }
+  }
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板日志" navigationBarTitleDisplayMode="inline" toolbar={{ topBarTrailing: <Menu label={<Image systemName="ellipsis.circle" />}>
-    <Button title={search ? "隐藏搜索" : "搜索日志"} systemImage="magnifyingglass" action={() => setSearch(!search)} />
+    <Button title={search ? "隐藏搜索" : "搜索日志"} systemImage="magnifyingglass" action={() => { if (search) setQuery(""); setSearch(!search) }} />
     {LEVELS.map(([v, title]) => <Button key={v} title={`${levels.includes(v) ? "✓ " : ""}${title}`} action={() => setLevels(s => s.includes(v) ? s.filter(x => x !== v) : [...s, v])} />)}
     <Button title="刷新" systemImage="arrow.clockwise" action={() => setLogs(getLogs())} />
     <Button title="复制全部" systemImage="doc.on.doc" action={async () => { try { await Pasteboard.setString(exportLogs()); await Dialog.alert({ message: "已复制全部日志（不受筛选影响）" }) } catch { await Dialog.alert({ message: "复制失败" }) } }} />

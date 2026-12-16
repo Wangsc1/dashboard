@@ -37,7 +37,7 @@ const context = {
   AbortController:class {constructor(){this.signal={aborted:false}} abort(){this.signal.aborted=true}},
   Data:{fromUint8Array:bytes=>({toRawString:()=>{try{return new (require('node:util').TextDecoder)('utf-8',{fatal:true}).decode(bytes)}catch{return null}}})},
   h, React: { Fragment: 'Fragment' }, console, Date: class extends Date { static now() { return now } },
-  Storage: { get: k => clone(store.get(k) ?? null), set: (k, v) => { if (failStorage) return false; store.set(k, clone(v)); return true }, remove: k => store.delete(k), getData: k => store.get(k), setData: (k, v) => store.set(k, v) },
+  Storage: { keys: () => [...store.keys()], get: k => clone(store.get(k) ?? null), set: (k, v) => { if (failStorage) return false; store.set(k, clone(v)); return true }, remove: k => store.delete(k), getData: k => store.get(k), setData: (k, v) => store.set(k, v) },
   Keychain: { get: k => secrets.get(k) ?? null, set: (k, v) => { secrets.set(k, v); return true }, remove: k => secrets.delete(k) },
   HapticFeedback: { selection() { haptics++ } }, Pasteboard: { async setString(s) { clipboard = s } },
   UIImage: { fromData: d => d ? { image: true } : null, fromBase64String: s => s ? { image: true } : null },
@@ -830,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.175'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.176'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1249,9 +1249,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   await test('1.5.46 控制器左滑删除按钮（trailingSwipeActions）与右对齐版本', () => {
     const source = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     const body = source.match(/function remove\(id: string\) \{([\s\S]*?)\n  \}/)[1].trim()
-    assert.equal(body, `removeController(id)
-    setList(listControllers())
-    setTimeout(onChanged, 500)`)
+    assert.match(body,/removeController\(id\)[\s\S]*setList\(listControllers\(\)\)[\s\S]*setTimeout\(onChanged, 500\)/)
     assert.ok(source.includes('trailingSwipeActions={{ allowsFullSwipe: false')); assert.ok(source.includes('title="删除" tint="systemRed" action={() => remove(c.id)}')); assert.ok(!source.includes('onDelete={onDelete}'))
     assert.ok(source.includes('<Spacer /><Text font={11} fontWeight="medium" foregroundStyle="secondaryLabel"') && source.includes('{`v${VERSION}`}')); assert.ok(!source.includes('非官方实现'))
   })

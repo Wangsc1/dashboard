@@ -79,12 +79,12 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const supported=c.kind==="openwrt"&&c.plugin==="nikki"
   const initial={source,text:"",status:supported?"尚未读取":"当前来源不支持",detail:"",loaded:false,busy:false,mtime:null as number|null}
   const [view,setView]=useState(initial)
-  const [owner]=useState({source,refresh:async(_generate:boolean)=>{}})
+  const [owner]=useState({source,foreground:true,refresh:async(_generate:boolean)=>{}})
   const [pageIndex,setPageIndex]=useState(0)
   owner.source=source
   useEffect(()=>{
-    let alive=true,foreground=true,busy=false,epoch=0,pending=false
-    const valid=(at:number)=>alive&&page.alive&&page.visible&&foreground&&owner.source===source&&at===epoch
+    let alive=true,busy=false,epoch=0,pending=false
+    const valid=(at:number)=>alive&&page.alive&&page.visible&&owner.foreground&&owner.source===source&&at===epoch
     const refresh=async(generate=false)=>{
       if(!valid(epoch)||!supported||(generate&&kind!=="debug"))return
       if(busy){if(!generate)pending=true;return}
@@ -113,7 +113,11 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
       }
     }
     const visibility=(shown:boolean)=>{epoch++;if(shown)void refresh();else pending=false}
-    const phase=(p:string)=>{foreground=p==="active";epoch++;if(foreground)void refresh();else pending=false}
+    const phase=(p:string)=>{
+      const active=p==="active"
+      if(owner.foreground===active)return
+      owner.foreground=active;epoch++;if(active)void refresh();else pending=false
+    }
     owner.refresh=refresh
     setView(initial)
     setPageIndex(0)
@@ -123,6 +127,7 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const shown=view.source===source?view:null
   const [search,setSearch]=useState({source,value:""})
   const query=search.source===source?search.value:""
+  const selectPage=(index:number)=>{if(owner.source===source)setPageIndex(index)}
   const filtered=useMemo(()=>filterSnapshot(shown?.text??"",query),[shown?.text,query])
   const pageCount=Math.ceil(filtered.blocks.length/BLOCKS_PER_PAGE)
   const activePage=Math.max(0,Math.min(pageIndex,pageCount-1)),start=activePage*BLOCKS_PER_PAGE
@@ -148,15 +153,15 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
       </HStack>
       {supported&&kind==="debug"?<Button title="生成并读取" systemImage="doc.badge.plus" buttonStyle="borderless" disabled={!shown||shown.busy} action={()=>owner.source===source?owner.refresh(true):undefined}/>:null}
       {shown?.detail&&shown.text?<Text font={12} foregroundStyle="secondaryLabel">{`${shown.detail} 下方仍为上次读取的内容。`}</Text>:null}
-      {logSearch(query,value=>{setPageIndex(0);setSearch({source,value})},shown?.loaded?filtered.count:"")}
+      {logSearch(query,value=>{if(owner.source===source){setPageIndex(0);setSearch({source,value})}},shown?.loaded?filtered.count:"")}
     </Section>
     <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
       {pageCount>1?<HStack spacing={10}>
-        <Button buttonStyle="borderless" accessibilityLabel="日志首页" systemImage="backward.end" disabled={activePage===0} action={()=>setPageIndex(0)}/>
-        <Button buttonStyle="borderless" title="上一页" disabled={activePage===0} action={()=>setPageIndex(activePage-1)}/>
+        <Button buttonStyle="borderless" accessibilityLabel="日志首页" systemImage="backward.end" disabled={activePage===0} action={()=>selectPage(0)}/>
+        <Button buttonStyle="borderless" title="上一页" disabled={activePage===0} action={()=>selectPage(activePage-1)}/>
         <Text font={12} foregroundStyle="secondaryLabel" monospacedDigit frame={{minWidth:0,maxWidth:"infinity"}}>{`${activePage+1} / ${pageCount}`}</Text>
-        <Button buttonStyle="borderless" title="下一页" disabled={activePage===pageCount-1} action={()=>setPageIndex(activePage+1)}/>
-        <Button buttonStyle="borderless" accessibilityLabel="日志末页" systemImage="forward.end" disabled={activePage===pageCount-1} action={()=>setPageIndex(pageCount-1)}/>
+        <Button buttonStyle="borderless" title="下一页" disabled={activePage===pageCount-1} action={()=>selectPage(activePage+1)}/>
+        <Button buttonStyle="borderless" accessibilityLabel="日志末页" systemImage="forward.end" disabled={activePage===pageCount-1} action={()=>selectPage(pageCount-1)}/>
       </HStack>:null}
       {pageCount?<VStack key={String(activePage)} alignment="leading" spacing={0} padding={{vertical:4}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
         {filtered.blocks.slice(start,start+BLOCKS_PER_PAGE).map((part,i)=><Text key={String(start+i)} font={12} foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>)}
@@ -310,6 +315,10 @@ export function LiveLogsPage({c}:{c:Controller}){
   },[source,page])
 
   const {query,level}=filter.source===source?filter:{query:"",level:"all"}
+  const updateFilter=(patch:{query?:string;level?:string})=>{
+    if(owner.source!==source)return
+    setFilter(previous=>({...(previous.source===source?previous:{source,query:"",level:"all"}),...patch}))
+  }
   const rows=view.source===source?view.rows:[],keyword=query.trim().toLowerCase()
   const matches=rows.filter(row=>(level==="all"||row.type===level)&&(!keyword||row.payload.toLowerCase().includes(keyword)))
   const status=view.source===source?view.status:"连接中",failed=status==="连接中断",paused=status==="已暂停"
@@ -319,10 +328,10 @@ export function LiveLogsPage({c}:{c:Controller}){
   const last=rows[0]?.receivedAt
   const count=keyword||level!=="all"?`匹配 ${matches.length} / ${rows.length} 条`:`共 ${rows.length} 条`
   const toolbar={topBarTrailing:<Menu accessibilityLabel="实时日志选项" label={<Image systemName="ellipsis.circle"/>}>
-    <Picker title="日志等级" pickerStyle="menu" value={level} onChanged={(value:string)=>setFilter({source,query,level:value})}>
+    <Picker title="日志等级" pickerStyle="menu" value={level} onChanged={(value:string)=>updateFilter({level:value})}>
       {LEVELS.map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
     </Picker>
-    <Button title="清空" accessibilityLabel="清空本地日志" systemImage="trash" action={()=>owner.clear()}/>
+    <Button title="清空" accessibilityLabel="清空本地日志" systemImage="trash" action={()=>{if(owner.source===source)owner.clear()}}/>
   </Menu>}
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="实时日志" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={disappear}>
     <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
@@ -335,14 +344,14 @@ export function LiveLogsPage({c}:{c:Controller}){
           </HStack>
           <Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.75}>{last!==undefined?`更新时间：${new Date(last).toLocaleString()}`:status==="已连接"?"已连接 · 等待日志":"尚未收到日志"}</Text>
         </VStack>
-        <Button accessibilityLabel={action} buttonStyle="plain" action={()=>{owner.paused=action==="暂停";owner.sync()}}>
+        <Button accessibilityLabel={action} buttonStyle="plain" action={()=>{if(owner.source===source){owner.paused=action==="暂停";owner.sync()}}}>
           <HStack spacing={4} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.12,0.22)}/>}>
             <Image systemName={failed?"arrow.clockwise":paused?"play.fill":"pause.fill"} font={12} fontWeight="semibold" foregroundStyle="systemBlue"/>
             <Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue">{action}</Text>
           </HStack>
         </Button>
       </HStack>
-      {logSearch(query,value=>setFilter({source,level,query:value}),level==="all"?count:`${LEVELS.find(([id])=>id===level)?.[1]} · ${count}`)}
+      {logSearch(query,value=>updateFilter({query:value}),level==="all"?count:`${LEVELS.find(([id])=>id===level)?.[1]} · ${count}`)}
       {view.source===source&&view.skipped?<Text font={12} foregroundStyle="systemOrange">{`已跳过 ${view.skipped} 条无效或过长的日志`}</Text>:null}
     </Section>
     <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>

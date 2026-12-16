@@ -111,8 +111,8 @@ export function prefetchRouterDetails(c:Controller){
 export function useDetailPage(){
   const [page]=useState(()=>{
     const listeners=new Set<(visible:boolean)=>void>()
-    const state={visible:true,alive:true,listeners,onAppear:()=>{},onDisappear:()=>{}}
-    const change=(visible:boolean)=>{if(!state.alive||state.visible===visible)return;state.visible=visible;for(const fn of listeners)fn(visible)}
+    const state={visible:true,alive:true,visit:0,listeners,onAppear:()=>{},onDisappear:()=>{}}
+    const change=(visible:boolean)=>{if(!state.alive||state.visible===visible)return;state.visible=visible;state.visit++;for(const fn of listeners)fn(visible)}
     state.onAppear=()=>change(true);state.onDisappear=()=>change(false)
     return state
   })
@@ -134,13 +134,17 @@ export function useRouterDetail<T>(c:Controller,key:DetailKey,read:()=>Promise<T
       const release=own(c),resource=entry(c,key);let alive=true,busy=false
       const valid=()=>alive
       setState({source,key,value:peekDetail<T>(c,key),error:''})
+      const current=()=>alive&&foreground&&selectedSource===source&&api.overviewSource(c)===source
       const refresh=async()=>{
-        if(!alive||busy||!foreground)return
+        if(busy||!current())return
         busy=true
+        // The promise can settle immediately before a write or a phase change.
+        // Check the generation again at UI publication, including error paths.
         const began=phaseEpoch,version=resource.epoch
-        try{const value=await readDetail(c,key,read,valid);if(alive&&api.overviewSource(c)===source)setState({source,key,value,error:''})}
-        catch(error){if(alive&&api.overviewSource(c)===source)setState(s=>({...s,error:api.sanitizeErrorText(error)}))}
-        finally{busy=false;if(alive&&foreground&&(began!==phaseEpoch||version!==resource.epoch))void refresh()}
+        const changed=()=>began!==phaseEpoch||version!==resource.epoch
+        try{const value=await readDetail(c,key,read,valid);if(current()&&!changed())setState({source,key,value,error:''})}
+        catch(error){if(current()&&!changed())setState(s=>({...s,error:api.sanitizeErrorText(error)}))}
+        finally{busy=false;if(changed()&&current())void refresh()}
       }
       const changed=(phase:'active'|'inactive'|'background')=>{if(phase==='active')void refresh()}
       const invalidated=(changedSource:string,changedKey:string)=>{

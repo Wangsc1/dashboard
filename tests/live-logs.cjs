@@ -119,6 +119,15 @@ async function mount(next='ok'){
   stopped(last());assert.ok(text(page()).includes('连接中断'));assert.equal(rows(page())[0],'[INFO] end');assert.equal(streams.length,5)
   unmount();assert.equal(sceneListeners.size,0);assert.equal(timers.size,0)
  })
+ await test('同帧筛选合并，旧来源的暂停、清空和搜索不影响新流',async()=>{
+  const s=await mount();await s.send(line('one')+line('two','error')+line('one','error'));tick()
+  const first=page(),menu=first.props.toolbar.topBarTrailing
+  nodes(first,'TextField')[0].props.onChanged('one');nodes(menu,'Picker')[0].props.onChanged('error')
+  assert.deepEqual(rows(page()),['[ERROR] one'])
+  const other={...c,id:'second'};page(other);await flush();const next=last();await next.send(line('new'));tick()
+  button(first,'暂停').props.action();button(menu,'清空').props.action();nodes(first,'TextField')[0].props.onChanged('old')
+  assert.ok(!next.signal.aborted);assert.deepEqual(rows(page(other)),['[INFO] new']);unmount()
+ })
  await test('no external calls, local persistence, clipboard or diagnostic log output',()=>{
   assert.equal(calls.length+files.size+store.size+secrets.size+output.length+openedURLs.length,0)
   assert.equal(clipboard,'');assert.ok(!pref.exportLogs().includes('Private_A'))

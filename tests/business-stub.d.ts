@@ -15,7 +15,7 @@ declare module "scripting" {
   export function useEffect(f: any, d?: any): void
   export function useState<T>(v: T | (() => T)): [T, (v: T | ((p: T) => T)) => void]
 }
-declare var Storage: { get<T = any>(k: string): T | null; set(k: string, v: any): boolean; remove(k: string): void; getData(k: string): any; setData(k: string, v: any): void };
+declare var Storage: { keys(): string[]; get<T = any>(k: string): T | null; set(k: string, v: any): boolean; remove(k: string): void; getData(k: string): any; setData(k: string, v: any): void };
 declare function setTimeout(f: any, ms?: number): any; declare function setInterval(f: any, ms?: number): any; declare function clearInterval(t: any): void; declare var Keychain: any; declare var Dialog: any
 declare function fetch(u: string, o?: any): Promise<any>
 declare class WebSocket { constructor(u: string); addEventListener(e: string, f: any): void; close(c?: number): void }

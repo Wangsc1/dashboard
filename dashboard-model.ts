@@ -1,6 +1,10 @@
-import { Conn, Controller, Group, controllerAuthTag } from "./api"
+import { Conn, Controller, Group, controllerAuthTag, onControllerRemoved } from "./api"
 import { getPreferences } from "./preferences"
-export function sourceKey(c: Controller) { return [c.id, c.url, c.plugin, c.auto, c.cport].join("|") + controllerAuthTag(c) }
+export function sourceKey(c: Controller) {
+  // Preserve existing keys for the default LuCI account and direct controllers.
+  const user = c.kind === "openwrt" && c.username && c.username !== "root" ? "|user:" + JSON.stringify(c.username) : ""
+  return [c.id, c.url, c.plugin, c.auto, c.cport].join("|") + user + controllerAuthTag(c)
+}
 export function selectable(g: Group) { return ["Selector","URLTest","Fallback"].includes(g.type) }
 export function sortedNodes(g: Group, delays = g.delays) {
   const xs = [...g.all], sort = getPreferences().nodeSort
@@ -94,11 +98,29 @@ export function historyFor(c: Controller) {
   h.closed = h.closed.filter(x => Date.now()-(x.closedAt ?? 0)<3600000)
   return h
 }
-export function clientLabels(c: Controller): Record<string,string> { return Storage.get<Record<string,string>>("dashboard_clients_"+sourceKey(c)) ?? {} }
+const labelPrefix = "dashboard_clients_"
+onControllerRemoved(id => {
+  const prefix = id + "|"
+  for (const key of histories.keys()) if (key.startsWith(prefix)) histories.delete(key)
+  // The account, endpoint or authentication tag may have changed since a label was saved.
+  for (const key of Storage.keys?.() ?? []) if (key.startsWith(labelPrefix + prefix)) Storage.remove(key)
+})
+function readLabels(key: string): Record<string,string> {
+  const value = Storage.get<Record<string,unknown>>(key)
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string,string] => typeof entry[1] === "string"))
+}
+export function clientLabels(c: Controller): Record<string,string> {
+  try { return readLabels(labelPrefix + sourceKey(c)) } catch { return {} }
+}
 export function saveClientLabel(c: Controller, ip: string, label: string) {
   if (!ip || ip.length > 100 || label.length > 80) throw new Error("来源地址或标签无效")
-  const labels = clientLabels(c); if (label.trim()) labels[ip] = label.trim(); else delete labels[ip]
-  if (!Storage.set("dashboard_clients_"+sourceKey(c), labels)) throw new Error("本地标签保存失败")
+  try {
+    const key = labelPrefix + sourceKey(c), labels = readLabels(key)
+    if (label.trim()) labels[ip] = label.trim(); else delete labels[ip]
+    if (Storage.set(key, labels)) return labels
+  } catch {}
+  throw new Error("本地标签保存失败")
 }
 export function filterConnections(xs: Conn[], q: string, ip: string, labels: Record<string,string>, exactHost = false) {
   const needle = q.toLowerCase()

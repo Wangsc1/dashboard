@@ -122,6 +122,7 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
     assert.equal(alerts.length,beforeAlerts+1);assert.equal(alerts.at(-1).message,'未能打开'+menu[0].actions[choice].label)
    }
   }finally{context.Safari.openURL=originalOpen;delete context.Safari.present;delete context.Dialog.actionSheet}
+  const twice=button(address(t),'显示完整 IP').props.action;twice();twice();assert.equal(exit.exitPrivacy(),true)
   button(address(t),'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),false)
   assert.equal(nodes(button(address(t),'隐藏 IP'),'Image')[0].props.systemName,'eye');assert.equal(address(t).props.children.at(-1).type,'Button')
   button(address(t),'隐藏 IP').props.action();t=draw();assert.ok(!text(t).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),true);assert.equal(calls.length,2)
@@ -136,7 +137,11 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   assert.equal(assess('198.51.100.11',true,{isp:'Amazon'}).line,'非原生 · 非家宽')
   assert.equal(assess('198.51.100.11',true,{countryCode:'IN'}).score,73)
   assert.equal(assess('2001:0db8:0:0:0:0:0:1',false,{ip:'2001:db8::1'}).vpn,'未连接')
+  const launchCount=openedURLs.length;let respondMap
+  context.Dialog.actionSheet=()=>new Promise(resolve=>respondMap=resolve)
+  const pendingMap=open()
   responder=()=>({body:{success:true,ip:'203.0.113.11',latitude:100,longitude:20}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.equal(nodes(t,'MapCircle').length,0);assert.ok(text(address(t)).includes('203.0.x.x'));button(t,'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('203.0.113.11'))
+  respondMap(1);await pendingMap;assert.equal(openedURLs.length,launchCount);delete context.Dialog.actionSheet
   responder=()=>({body:{success:false}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.ok(text(t).includes('未获取到有效结果'))
   let release;const wait=new Promise(r=>release=r);responder=()=>({wait,body:{success:true,ip:'203.0.113.8'}});const pending=button(t,'检测出口 IP').props.action();t.props.onDisappear();release();await pending
   t.props.onAppear();assert.ok(text(address(draw())).includes('—'));unmount();const reopened=draw();assert.ok(button(reopened,'隐藏 IP'));button(reopened,'隐藏 IP').props.action();unmount();pref.savePreferences({headersEnabled:false})
