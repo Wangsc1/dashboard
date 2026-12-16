@@ -448,7 +448,7 @@ function listControlIcon(icon:string,active=false) {
 }
 function listSearch(prompt:string,value:string,onChange:(value:string)=>void,clearLabel:string,placement:"inset"|"standalone"="inset") {
   const background=placement==="standalone"
-    ? <RoundedRectangle cornerRadius={10} fill={{light:"#ffffff",dark:"tertiarySystemGroupedBackground"}} stroke={{shapeStyle:{light:"rgba(60,60,67,0.28)",dark:"clear"},strokeStyle:{lineWidth:1}}}/>
+    ? <RoundedRectangle cornerRadius={10} fill={{light:"#ffffff",dark:"tertiarySystemGroupedBackground"}}/>
     : <RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>
   return <HStack spacing={0} background={background}>
     <TextField autofocus title={prompt} prompt={prompt} labelsHidden textFieldStyle="plain" axis="horizontal" lineLimit={1} value={value} onChanged={onChange} font={16} padding={{horizontal:10}} frame={{height:36,maxWidth:"infinity"}}/>

@@ -1,10 +1,10 @@
 import { detailReads, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
-import { HOME_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
+import { HOME_BG, CARD_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Form, HStack, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  AppEvents, Button, Form, HStack, ReorderableForEach, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
@@ -923,26 +923,28 @@ const HOME_TITLES: Record<HomeCardId, string> = {
 function HomeLayoutPage() {
   const pageScheme = usePageColorScheme()
   const { homeLayout } = usePreferences(["homeLayout"])
-  const [toggleRevision, setToggleRevision] = useState(0)
-  const rows = homeLayout.order.map(row => ({ row, cards: homeRowCards(homeLayout, row) }))
+  const [layoutRevision, setLayoutRevision] = useState(0)
+  const dragging = useObservable<{ id: HomeRow; cards: HomeCardId[] } | null>(null)
+  const rows = useMemo(() => homeLayout.order.map(id => ({ id, cards: homeRowCards(homeLayout, id) })), [homeLayout])
   const cards = rows.flatMap(r => r.cards)
   function reject(message: string) {
-    // Rebind native switches to the last accepted snapshot after a failed change.
-    setToggleRevision(n => n + 1)
+    dragging.setValue(null)
+    setLayoutRevision(n => n + 1)
     void Dialog.alert({ message })
   }
   function save(next: HomeLayout) {
     if (next.hidden.length === cards.length) return reject("主页至少保留一张卡片")
     try { savePreferences({ homeLayout: next }) } catch { reject("主页卡片保存失败，请重试") }
   }
-  // Read a fresh copy for each action, including taps before the next render.
-  function move(row: HomeRow, direction: -1 | 1) {
+  function move(indices: number[], newOffset: number) {
     const next = getPreferences().homeLayout
-    const index = next.order.indexOf(row), target = index + direction
-    if (target < 0 || target >= next.order.length) return
-    next.order.splice(index, 1)
-    next.order.splice(target, 0, row)
-    save(next)
+    if (!indices.length || !Number.isInteger(newOffset) || newOffset < 0 || newOffset > rows.length) return
+    if (indices.some(i => !Number.isInteger(i) || !rows[i]) || new Set(indices).size !== indices.length) return
+    if (rows.some(({ id }, i) => next.order[i] !== id)) return
+    // Scripting reports an insertion offset in the list after removing the dragged rows.
+    const order = next.order.filter((_, i) => !indices.includes(i))
+    order.splice(newOffset, 0, ...indices.map(i => rows[i].id))
+    if (order.some((id, i) => id !== next.order[i])) save({ ...next, order })
   }
   function reverse(row: HomeRow) {
     const next = getPreferences().homeLayout
@@ -955,29 +957,36 @@ function HomeLayoutPage() {
     if (!visible) next.hidden.push(id)
     save(next)
   }
-  return <Form preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline">
-    <Section listRowBackground={panelRowBackground()} header={<Text>排列顺序</Text>} footer={<Text>上移或下移整行，交换同一行的两张卡片。更改自动保存。</Text>}>
-      {rows.map(({ row, cards }, index) => {
-        const title = cards.map(id => HOME_TITLES[id]).join(" · ")
-        return <HStack key={row} spacing={14}>
-          <Text font={15} lineLimit={1} minimumScaleFactor={0.75}>{title}</Text><Spacer/>
-          {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless" action={() => reverse(row)}/> : null}
-          <Button title="上移" accessibilityLabel={`上移${title}`} buttonStyle="borderless" disabled={index === 0} action={() => move(row, -1)}/>
-          <Button title="下移" accessibilityLabel={`下移${title}`} buttonStyle="borderless" disabled={index === rows.length - 1} action={() => move(row, 1)}/>
-        </HStack>
-      })}
-    </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>显示卡片</Text>} footer={<Text>并排的卡片只显示一张时会占满整行。主页至少保留一张卡片。</Text>}>
-      {cards.map(id => {
-        const visible = !homeLayout.hidden.includes(id)
-        return <Toggle key={`${id}:${toggleRevision}`} title={HOME_TITLES[id]} value={visible}
-          disabled={visible && homeLayout.hidden.length === cards.length - 1} onChanged={(value: boolean) => show(id, value)}/>
-      })}
-    </Section>
-    <Section listRowBackground={panelRowBackground()}>
-      <Button title="恢复默认布局" action={() => save(DEFAULTS.homeLayout)}/>
-    </Section>
-  </Form>
+  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline">
+    <VStack alignment="leading" spacing={10} padding={{horizontal:16,vertical:12}}>
+      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">排列顺序</Text>
+      <VStack spacing={6}>
+        <ReorderableForEach key={layoutRevision} active={dragging} data={rows} onMove={move} builder={({ id, cards }) => {
+          const title = cards.map(card => HOME_TITLES[card]).join(" · ")
+          return <HStack spacing={12} modifiers={modifiers().padding({horizontal:14,vertical:12})
+            .frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
+            .background(<RoundedRectangle cornerRadius={12} fill={CARD_BG}/>)
+            .contentShape({kind:"dragPreview",shape:{type:"rect",cornerRadius:12}})}>
+            <Text font={15} foregroundStyle="label" lineLimit={1} minScaleFactor={0.75}>{title}</Text>
+            <Spacer/>
+            {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless" action={() => reverse(id)}/> : null}
+            <Image systemName="line.3.horizontal" font={17} foregroundStyle="secondaryLabel"/>
+          </HStack>
+        }}/>
+      </VStack>
+      <Text font={12} foregroundStyle="secondaryLabel">长按一行拖动排序，点「交换」调整左右位置。更改自动保存。</Text>
+      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{top:10}}>显示卡片</Text>
+      <VStack spacing={12} padding={14} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
+        {cards.map(id => {
+          const visible = !homeLayout.hidden.includes(id)
+          return <Toggle key={`${id}:${layoutRevision}`} title={HOME_TITLES[id]} value={visible}
+            disabled={visible && homeLayout.hidden.length === cards.length - 1} onChanged={(value: boolean) => show(id, value)}/>
+        })}
+      </VStack>
+      <Text font={12} foregroundStyle="secondaryLabel">并排的卡片只显示一张时会占满整行。主页至少保留一张卡片。</Text>
+      <Button title="恢复默认布局" frame={{maxWidth:"infinity"}} padding={{vertical:10}} action={() => save(DEFAULTS.homeLayout)}/>
+    </VStack>
+  </ScrollView>
 }
 function SettingsPage({ active, onChanged }: { active: Controller | null; onChanged: () => void }) {
   const [revealed, setRevealed] = useState<string[]>([])

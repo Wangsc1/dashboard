@@ -7,6 +7,7 @@ declare module "scripting" {
   export const GeometryReader: any, gradient: any, Divider:any;
   export function Editor(props:{controller:EditorController;scriptName?:string;showAccessoryView?:boolean;disabled?:boolean;frame?:{maxWidth?:string|number;maxHeight?:string|number}}):any;
   export const AppEvents: { scenePhase: { addListener(fn: (phase: "active" | "inactive" | "background") => void): void; removeListener(fn: (phase: "active" | "inactive" | "background") => void): void } }, Safari: any, LazyVStack: any, TabView: any, Tab: any, Slider: any, Transition: any, Circle: any, Animation: any, withAnimation: any, GlassEffectContainer: any, ProgressView: any, RoundedRectangle: any, ScrollView: any, SVG: any, ZStack: any, TimelineCanvas: any, modifiers: any, Image: any, Menu: any, Button: any, ForEach: any, Form: any, HStack: any, Label: any, Navigation: any, NavigationLink: any, NavigationStack: any, NavigationDestination: any, Picker: any, Script: any, Section: any, SecureField: any, Spacer: any, Text: any, TextField: any, Toggle: any, VStack: any
+  export function ReorderableForEach<T extends {id:string}>(props:{active:{value:T|null;setValue(v:T|null):void};data:T[];builder:(item:T,index:number)=>any;onMove:(indices:number[],newOffset:number)=>void}):any
   export function useObservable<T>(v: T | (() => T)): { value: T; setValue(v: T): void; subscribe(fn: (v: T, old: T) => void): void; unsubscribe(fn: (v: T, old: T) => void): void }
   export function useColorScheme(): "light"|"dark";
   export function useRef<T>(v: T): { current: T }

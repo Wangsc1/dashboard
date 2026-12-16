@@ -57,7 +57,7 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
    const searchRow=()=>nodes(draw(),'HStack').find(row=>row.props.children.some(t=>t.type==='TextField'&&t.props.title==='搜索节点或策略组...'))
    const field=searchRow().props.children[0],background=searchRow().props.background.props
    assert.equal(field.props.autofocus,true);assert.equal(background.fill.light,'#ffffff');assert.equal(background.fill.dark,'tertiarySystemGroupedBackground')
-   assert.equal(background.stroke.strokeStyle.lineWidth,1);assert.equal(background.stroke.shapeStyle.light,'rgba(60,60,67,0.28)');assert.equal(background.stroke.shapeStyle.dark,'clear')
+   assert.equal(background.stroke,undefined);assert.equal(background.cornerRadius,10)
    field.props.onChanged('tokYo');assert.equal(searchRow().props.background.props.fill.light,'#ffffff')
    button(draw(),'隐藏超时节点').props.action();const shown=nodes(draw(),pages.GroupSection);assert.equal(shown.length,1);assert.equal(shown[0].props.g.now,'Osaka');assert.equal(shown[0].props.g.all.length,4)
    const group=shown[0].props;button(draw(),'清除节点搜索').props.action();assert.equal(nodes(draw(),pages.GroupSection).length,2);assert.equal(calls.length,before)

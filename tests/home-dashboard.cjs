@@ -98,7 +98,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const settings=render(destination.type,destination.props,true)
    const link=nodes(settings,'NavigationLink').find(n=>text(n).includes('主页卡片'))
    const editor=owner(link.props.destination.type),form=()=>editor.render(link.props.destination.props)
-   assert.equal(form().type,'Form');assert.equal(form().props.navigationTitle,'主页卡片')
+   assert.equal(form().type,'ScrollView');assert.equal(form().props.navigationTitle,'主页卡片')
    const toggle=title=>nodes(form(),'Toggle').find(n=>n.props.title===title).props
    const press=label=>button(form(),label).props.action()
    const frame=()=>nodes(page.render(props),home.HomeDashboard)[0].props
@@ -107,8 +107,19 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const initial=['cpu','up','down','ram','load','disk','connections']
    const histories=frame().histories,io=calls.length
    deep(ids(),initial);assert.equal(nodes(view,home.HomeConnectionsCard).length,0)
-   assert.equal(button(form(),'上移CPU').props.disabled,true);assert.equal(button(form(),'下移活动连接').props.disabled,true)
-   press('下移CPU');press('上移活动连接');press('交换上传 · 下载');press('交换内存 · 负载')
+   const reorder=()=>nodes(form(),'ReorderableForEach')[0].props
+   const drag=(from,to)=>{const r=reorder();r.active.setValue(r.data[from]);r.onMove([from],to);r.active.setValue(null)}
+   const rowView=id=>{const r=reorder(),i=r.data.findIndex(item=>item.id===id);return r.builder(r.data[i],i)}
+   deep(reorder().data.map(x=>x.id),['cpu','traffic','resources','disk','connections'])
+   for(const {id} of reorder().data){
+     const row=rowView(id);assert.ok(nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
+     assert.ok(!nodes(row,'Button').some(n=>['上移','下移'].includes(n.props.title)))
+     assert.ok(row.props.modifiers.steps.some(s=>s[0]==='contentShape'&&s[1].kind==='dragPreview'))
+   }
+   const original=reorder();drag(0,4);deep(ids(),['up','down','ram','load','disk','connections','cpu'])
+   original.onMove([0],1);assert.equal(ids().at(-1),'cpu');drag(4,0);deep(ids(),initial)
+   drag(0,1);drag(4,3)
+   button(rowView('traffic'),'交换上传 · 下载').props.action();button(rowView('resources'),'交换内存 · 负载').props.action()
    deep(ids(),['down','up','cpu','load','ram','connections','disk'])
    deep(nodes(form(),'Toggle').map(n=>n.props.title),['下载','上传','CPU','负载','内存','活动连接','磁盘'])
    const cpu=nodes(dash(),home.CpuCard)[0];home.CpuCard(cpu.props).props.onOpen()
@@ -121,7 +132,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    try { deep(load('preferences').getPreferences(),saved) } finally { cache.set('preferences',savedModule) }
    const alertCount=alerts.length,previousKey=toggle('CPU').key
    failStorage=true
-   try { toggle('CPU').onChanged(false);press('上移磁盘');press('恢复默认布局') } finally { failStorage=false }
+   try { toggle('CPU').onChanged(false);drag(4,0);press('恢复默认布局') } finally { failStorage=false }
    assert.equal(alerts.length,alertCount+3);assert.ok(alerts.slice(-3).every(a=>a.message.includes('保存失败')))
    assert.notEqual(toggle('CPU').key,previousKey);assert.equal(toggle('CPU').value,true);deep(pref.getPreferences(),saved)
    for(const name of ['下载','CPU','内存'])toggle(name).onChanged(false)
