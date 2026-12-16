@@ -31,10 +31,24 @@ function respond(url,init){
    const t=render(logs.NikkiLogPage,{c,kind},true);assert.equal(t.props.background,'systemGroupedBackground');assert.equal(t.props.scrollContentBackground,'hidden');const sections=nodes(t,'Section');assert.equal(sections.length,2);assert.ok(sections.every(s=>s.props.listRowBackground.type==='RoundedRectangle'&&s.props.listRowBackground.props.fill==='secondarySystemGroupedBackground'));unmount()
   }
  })
- await test('settings exposes ordered Nikki-only destinations beneath log level',async()=>{
-  render(ui.KernelConfigPage,{c},true);await flush();let t=render(ui.KernelConfigPage,{c});let links=nodes(t,'NavigationLink').filter(x=>x.props.destination?.type===logs.NikkiLogPage)
-  assert.equal(links.length,3);assert.ok(nodes(t,'VStack').filter(n=>n.props.background?.props?.cornerRadius===18).some(n=>text(n).includes('日志级别')&&nodes(n,'NavigationLink').filter(x=>x.props.destination?.type===logs.NikkiLogPage).length===3));assert.deepEqual(links.map(x=>x.props.destination.props.kind),['app','core','debug']);assert.ok(links.every(x=>!x.props.disabled));unmount()
-  t=render(ui.KernelConfigPage,{c:{...c,kind:'clash'}},true);links=nodes(t,'NavigationLink').filter(x=>x.props.destination?.type===logs.NikkiLogPage);assert.ok(links.every(x=>x.props.disabled));unmount()
+ await test('代理配置只保留日志级别，日志中心按来源提供实时和文件日志',async()=>{
+  for(const source of [c,{...c,plugin:'openclash'},{...c,kind:'clash'}]){
+   const settings=render(ui.KernelConfigPage,{c:source},true)
+   assert.ok(text(settings).includes('日志级别'))
+   assert.ok(!nodes(settings,'NavigationLink').some(n=>[logs.NikkiLogPage,logs.LiveLogsPage,logs.LogCenterPage].includes(n.props.destination?.type)))
+   unmount()
+   const before=calls.length,more=render(pages.MorePage,{active:source,selected:false,onChanged(){}},true)
+   const entries=nodes(more,'NavigationLink').map(n=>n.props.destination)
+   assert.equal(entries.filter(d=>d.type===logs.LogCenterPage).length,1)
+   assert.ok(!entries.some(d=>d.type===logs.LiveLogsPage||d.type===logs.NikkiLogPage))
+   const dest=entries.find(d=>d.type===logs.LogCenterPage)
+   const center=render(dest.type,dest.props,true);await flush()
+   assert.equal(center.props.navigationTitle,'日志中心');assert.equal(calls.length,before)
+   const links=nodes(center,'NavigationLink').map(n=>n.props.destination)
+   assert.equal(links[0].type,logs.LiveLogsPage);assert.ok(links.every(n=>n.props.c===source))
+   assert.deepEqual(links.slice(1).map(n=>n.props.kind),source===c?['app','core','debug']:[])
+   assert.ok(links.slice(1).every(n=>n.type===logs.NikkiLogPage));unmount()
+  }
  })
  await test('page loads actual snapshots, refreshes, retains navigation; hidden/background pauses and source isolates',async()=>{
   responder=respond;let initial=render(logs.NikkiLogPage,{c,kind:'app'},true);assert.ok(!text(initial).includes('读取中'));assert.equal(nodes(initial,'ScrollView').length,0);const empty=nodes(initial,'Text').find(n=>text(n)==='尚无可显示的日志');assert.equal(empty.props.frame.minHeight,32);assert.equal(empty.props.frame.alignment,'leading');await flush();let t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes(body));assert.equal(nodes(t,'ScrollView').length,1);assert.ok(text(t).includes('更新时间：'));assert.ok(!text(t).includes('文件修改时间'));assert.ok(!text(t).includes('已读取日志快照'));assert.ok(!text(t).includes('/var/log/nikki'));assert.ok(nodes(t,'Section').every(x=>!x.props.footer))

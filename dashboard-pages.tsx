@@ -1,4 +1,4 @@
-import { LiveLogsPage } from "./nikki-logs"
+import { LogCenterPage } from "./nikki-logs"
 import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, rankTransfers, transferValue } from "./dashboard-model"
 import { ExitInfo, checkPhoneExit, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
@@ -1145,7 +1145,7 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
     <MoreHeading>快捷管理</MoreHeading>
     <VStack spacing={10} frame={{maxWidth:"infinity"}}>
       <HStack spacing={10} frame={{maxWidth:"infinity"}}>
-        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" subtitle="端口 · TUN · 日志" icon="slider.horizontal.3" color="systemOrange"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" subtitle="端口 · TUN · 日志级别" icon="slider.horizontal.3" color="systemOrange"/></NavigationLink>
         <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile"/>}><MoreBentoCard title="配置管理" subtitle="选用与编辑 YAML" icon="gearshape" color="systemBlue"/></NavigationLink>
       </HStack>
       <HStack spacing={10} frame={{maxWidth:"infinity"}}>
@@ -1175,7 +1175,7 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
     <MoreHeading>网络诊断</MoreHeading>
     <HStack spacing={10} frame={{minWidth:0,maxWidth:"infinity"}}>
       <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<PhoneExitPage/>}><MoreBentoCard title="出口 IP" subtitle="检测手机当前出口" icon="globe" color="systemTeal"/></NavigationLink>
-      {active?<NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LiveLogsPage c={active}/>}><MoreBentoCard title="实时日志" subtitle="内核 · 搜索与过滤" icon="waveform" color="systemIndigo"/></NavigationLink>:null}
+      {active?<NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LogCenterPage c={active}/>}><MoreBentoCard title="日志中心" subtitle={nikki?"实时与文件日志":"内核实时日志"} icon="waveform" color="systemIndigo"/></NavigationLink>:null}
     </HStack>
     <MoreHeading>主题及启动</MoreHeading>
     <MorePanel>

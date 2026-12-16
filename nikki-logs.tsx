@@ -1,4 +1,4 @@
-import { AppEvents, Button, Form, HStack, Image, LazyVStack, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
+import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
 import { Controller, NikkiLogKind, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
 import { useDetailPage } from "./router-details"
 import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
@@ -26,6 +26,31 @@ function filterSnapshot(text:string,query:string){
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
 const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
+const LOG_DESCRIPTIONS:Record<NikkiLogKind,string>={app:"插件启动与订阅更新记录",core:"已写入文件的内核运行记录",debug:"插件调试与排障记录"}
+function logEntry(title:string,subtitle:string,icon:string,color:string){
+  return <HStack spacing={12} padding={{vertical:4}}>
+    <IconBadge icon={icon} color={color} size={30}/>
+    <VStack alignment="leading" spacing={3} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+      <Text font={15} foregroundStyle="label">{title}</Text>
+      <Text font={12} foregroundStyle="secondaryLabel">{subtitle}</Text>
+    </VStack>
+  </HStack>
+}
+export function LogCenterPage({c}:{c:Controller}){
+  const scheme=usePageColorScheme(),nikki=c.kind==="openwrt"&&c.plugin==="nikki"
+  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="日志中心" navigationBarTitleDisplayMode="inline">
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+      <NavigationLink destination={<LiveLogsPage c={c}/>}>
+        {logEntry("实时日志","接收内核新日志，可暂停和筛选","waveform","systemIndigo")}
+      </NavigationLink>
+    </Section>
+    {nikki?<Section header={<Text>Nikki 日志文件</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+      {(["app","core","debug"] as const).map(kind=><NavigationLink key={kind} destination={<NikkiLogPage c={c} kind={kind}/>}>
+        {logEntry(nikkiLogTitles[kind],LOG_DESCRIPTIONS[kind],...LOG_META[kind])}
+      </NavigationLink>)}
+    </Section>:null}
+  </Form>
+}
 export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const page=useDetailPage(),source=`${overviewSource(c)}:${kind}`
   const [view,setView]=useState({source,text:"",status:"尚未读取",loaded:false,busy:false,mtime:null as number|null})

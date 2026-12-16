@@ -66,7 +66,7 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
  })
  await test('更多页工具入口：仅手动检测出口，不携带控制器请求头，不保存结果，离开后丢弃晚到响应',async()=>{
   const more=render(pages.MorePage,{active:device,selected:false,onChanged(){}},true),dest=nodes(more,'NavigationLink').map(n=>n.props.destination.type)
-  assert.ok(dest.includes(pages.PhoneExitPage)&&dest.includes(load('nikki-logs').LiveLogsPage));unmount()
+  assert.ok(dest.includes(pages.PhoneExitPage)&&dest.includes(load('nikki-logs').LogCenterPage));unmount()
   pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true});calls.length=0
   let t=render(pages.PhoneExitPage,{},true);await flush();t.props.onAppear();assert.equal(calls.length,0)
   responder=()=>({body:{success:true,ip:'2001:db8::1',connection:{asn:64512,isp:'Fixture ISP'},country:'Demo'}})

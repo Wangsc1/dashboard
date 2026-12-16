@@ -1,8 +1,7 @@
-import { NikkiLogPage, nikkiLogTitles } from "./nikki-logs"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, tintSurface, usePageColorScheme } from "./home-ui"
 export { usePageColorScheme }
 import { useDetailPage } from "./router-details"
-import { NavigationLink, ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
+import { ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
 import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch, controllerSecretTag } from "./api"
 import { Preferences, AppLog, LogLevel, getPreferences, savePreferences, subscribePreferences, getLogs, clearLogs, exportLogs, logTime, getHeaderText, saveHeaders, clearImageCache } from "./preferences"
 
@@ -361,11 +360,6 @@ export function KernelConfigPage({ c }: { c: Controller }) {
     ["redir-port", "透明代理端口", "arrow.triangle.turn.up.right.diamond", "systemOrange"],
     ["tproxy-port", "TProxy 端口", "bolt.shield", "systemPurple"],
   ]
-  const nikkiLogIcons: Record<"app" | "core" | "debug", [string, string]> = {
-    app: ["app.badge", "systemBlue"],
-    core: ["cpu", "systemOrange"],
-    debug: ["ladybug", "systemPurple"],
-  }
   return <ScrollView preferredColorScheme={pageScheme} onAppear={silentRefresh} navigationTitle="代理配置" navigationBarTitleDisplayMode="inline" background={HOME_BG}>
     <VStack alignment="leading" spacing={10} padding={{ horizontal: 16, vertical: 14 }} frame={{maxWidth:"infinity",alignment:"leading"}}>
       <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE} />}>
@@ -414,10 +408,7 @@ export function KernelConfigPage({ c }: { c: Controller }) {
           {LOG_LEVELS.map(value => <Button key={value} title={logLevelMap[value]??value} action={() => change("log-level", value)} />)}
         </Menu>
       </HStack>
-      {(["app","core","debug"] as const).map(kind=><VStack key={kind} spacing={0}>
-        {separator()}
-        <NavigationLink disabled={c.kind!=="openwrt"||c.plugin!=="nikki"} destination={<NikkiLogPage c={c} kind={kind}/>}><HStack spacing={12} padding={{vertical:12}}>{icon(nikkiLogIcons[kind][0], nikkiLogIcons[kind][1])}<Text>{nikkiLogTitles[kind]}</Text><Spacer/><Text font={12.5} foregroundStyle="secondaryLabel">{c.kind==="openwrt"&&c.plugin==="nikki"?"":"仅支持 Nikki"}</Text><Image systemName="chevron.right" font={12} foregroundStyle="tertiaryLabel"/></HStack></NavigationLink>
-      </VStack>)}</VStack>)}
+      </VStack>)}
       <VStack alignment="leading" spacing={4} frame={{minHeight:20,maxWidth:"infinity",alignment:"leading"}}>
         {busy ? <Text font={13} foregroundStyle="secondaryLabel">读取中…</Text> : null}
         {session.saving && !session.tunSaving ? <Text font={13} foregroundStyle="secondaryLabel">保存中…</Text> : null}
