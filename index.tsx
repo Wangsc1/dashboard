@@ -1011,10 +1011,10 @@ function HomeLayoutPage() {
             <VStack spacing={0} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT}}
               background="clear" contentShape="rect" onDragGesture={gestures[index]}>
               <HStack spacing={12} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT,alignment:"leading"}}
-                background={<RoundedRectangle cornerRadius={10} fill={moving ? {light:"#e5f0ff",dark:"#233952"} : "clear"}/>} offset={offset}>
+                background={<RoundedRectangle cornerRadius={10} fill={moving ? CARD_BG : "clear"}/>} offset={offset}>
                 <Text font={15} foregroundStyle="label" lineLimit={1}>{title}</Text>
                 <Spacer/>
-                <Image systemName="line.3.horizontal" font={17} foregroundStyle={moving ? "systemBlue" : "secondaryLabel"} frame={{width:44,height:HOME_ROW_HEIGHT}}/>
+                <Image systemName="line.3.horizontal" font={17} foregroundStyle="secondaryLabel" frame={{width:44,height:HOME_ROW_HEIGHT}}/>
               </HStack>
             </VStack>
             {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless"

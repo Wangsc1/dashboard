@@ -139,6 +139,8 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    g.onChanged(event(0));g.onEnded(event(-9));assert.equal(form().props.scrollDisabled,false);deep(ids(),initial)
    g.onChanged(event(0));g.onChanged(event(-51,112));const moving=rowView('connections')
    assert.equal(form().props.scrollDisabled,true);assert.equal(moving.props.zIndex,1);assert.equal(gesture(moving),g)
+   assert.equal(body(moving).background.props.fill,home.CARD_BG)
+   for(const row of [original,moving])assert.equal(nodes(row,'Image').find(n=>n.props.systemName==='line.3.horizontal').props.foregroundStyle,'secondaryLabel')
    deep(body(moving).frame,body(original).frame);deep(body(moving).offset,{x:0,y:-51});deep(body(rowView('disk')).offset,{x:0,y:48})
    assert.equal(plane(moving).offset,undefined);assert.equal(body(moving).scaleEffect,undefined);assert.equal(moving.props.scaleEffect,undefined);assert.equal(nodes(moving,'Text')[0].props.font,15)
    g.onEnded(event(-51,0,66));deep(ids(),initial);assert.equal(form().props.scrollDisabled,true)
