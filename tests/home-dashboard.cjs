@@ -96,7 +96,8 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const view=page.render(props),destination=trailing(view.props.toolbar).props.destination
    assert.equal(destination.type,app.SettingsPage)
    const settings=render(destination.type,destination.props,true)
-   const link=nodes(settings,'NavigationLink').find(n=>text(n).includes('主页卡片'))
+   const cardSection=nodes(settings,'Section').find(n=>text(n.props.header)==='卡片设置')
+   assert.ok(cardSection);const link=nodes(cardSection,'NavigationLink').find(n=>text(n).includes('主页卡片'))
    const editor=owner(link.props.destination.type),form=()=>editor.render(link.props.destination.props)
    assert.equal(form().type,'ScrollView');assert.equal(form().props.navigationTitle,'主页卡片')
    const toggle=title=>nodes(form(),'Toggle').find(n=>n.props.title===title).props
@@ -111,6 +112,16 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const drag=(from,to)=>{const r=reorder();r.active.setValue(r.data[from]);r.onMove([from],to);r.active.setValue(null)}
    const rowView=id=>{const r=reorder(),i=r.data.findIndex(item=>item.id===id);return r.builder(r.data[i],i)}
    deep(reorder().data.map(x=>x.id),['cpu','traffic','resources','disk','connections'])
+   const checkDividers=()=>{
+     const groups=nodes(form(),'VStack').filter(n=>n.props.background?.props?.cornerRadius===16)
+     assert.equal(groups.length,2)
+     for(const g of groups){assert.equal(g.props.spacing,0);assert.equal(g.props.background.props.fill,home.CARD_BG);assert.equal(g.props.padding.horizontal,14)}
+     assert.equal(nodes(groups[0],'ReorderableForEach').length,1)
+     const orderRows=reorder().data.map(x=>rowView(x.id)),switchRows=groups[1].props.children
+     deep(orderRows.map(r=>nodes(r,'Divider').length),[1,1,1,1,0]);deep(switchRows.map(r=>nodes(r,'Divider').length),[1,1,1,1,1,1,0])
+     for(const row of [...orderRows,...switchRows]){assert.equal(row.props.spacing,0);assert.equal(row.props.background,undefined);assert.equal(row.props.children[0].props.frame.minHeight,48)}
+   }
+   checkDividers()
    for(const {id} of reorder().data){
      const row=rowView(id);assert.ok(nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
      assert.ok(!nodes(row,'Button').some(n=>['上移','下移'].includes(n.props.title)))
@@ -118,7 +129,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    }
    const original=reorder();drag(0,4);deep(ids(),['up','down','ram','load','disk','connections','cpu'])
    original.onMove([0],1);assert.equal(ids().at(-1),'cpu');drag(4,0);deep(ids(),initial)
-   drag(0,1);drag(4,3)
+   drag(0,1);drag(4,3);checkDividers()
    button(rowView('traffic'),'交换上传 · 下载').props.action();button(rowView('resources'),'交换内存 · 负载').props.action()
    deep(ids(),['down','up','cpu','load','ram','connections','disk'])
    deep(nodes(form(),'Toggle').map(n=>n.props.title),['下载','上传','CPU','负载','内存','活动连接','磁盘'])

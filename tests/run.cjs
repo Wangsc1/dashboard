@@ -731,14 +731,14 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(forms.length, 1)
     assert.ok(forms.every(form => form.includes('background="systemGroupedBackground"') && form.includes('scrollContentBackground="hidden"')))
   })
-  await test('日志设置移到运行日志顶部，保留已存值及保存行为，全局配置不再重复', () => {
+  await test('日志设置移到面板日志顶部，保留已存值及保存行为，全局配置不再重复', () => {
     const before = pref.getPreferences()
     pref.savePreferences({ logLimit: 700, detailedAPI: false })
     let tree = render(ui.PanelSettingsSections, { active: null }, true)
-    assert.ok(!text(tree).includes('运行日志')); assert.ok(!nodes(tree, ui.Range).some(n => n.props.title === '最大记录条数'))
+    assert.ok(!text(tree).includes('面板日志')); assert.ok(!nodes(tree, ui.Range).some(n => n.props.title === '最大记录条数'))
     tree = render(ui.LogsPage, {}, true)
     const first = nodes(tree, 'Section')[0]
-    assert.equal(text(first.props.header), '运行日志设置')
+    assert.equal(text(first.props.header), '面板日志设置')
     const range = nodes(first, ui.Range)[0], toggle = nodes(first, 'Toggle')[0]
     assert.equal(range.props.value, 700); assert.equal(range.props.min, 100); assert.equal(range.props.max, 2000); assert.equal(range.props.step, 100)
     assert.equal(toggle.props.title, '记录详细 API 请求'); assert.equal(toggle.props.value, false)
@@ -746,7 +746,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(pref.getPreferences().logLimit, 900); assert.equal(pref.getPreferences().detailedAPI, true)
     unmount(); pref.savePreferences(before)
   })
-  await test('运行日志UI：四级过滤、搜索、刷新、复制全部与清空确认', async () => {
+  await test('面板日志UI：四级过滤、搜索、刷新、复制全部与清空确认', async () => {
     pref.clearLogs(); pref.recordEvent('start', true); pref.recordEvent('login', false)
     let tree = render(ui.LogsPage, {}, true), menu = trailing(tree.props.toolbar)
     assert.equal(nodes(tree, 'Section').length, 2)
@@ -757,7 +757,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(nodes(menu, 'Button').length, 8)
     assert.ok(!nodes(menu, 'Button').some(n => n.props.title === '复制停顿诊断'))
     await button(menu, '复制全部').props.action(); assert.ok(clipboard.includes('路由器登录失败'))
-    context.confirmResult = false; await button(menu, '清空日志').props.action(); assert.equal(pref.getLogs().length, 2)
+    context.confirmResult = false; await button(menu, '清空日志').props.action(); assert.equal(pref.getLogs().length, 2); assert.equal(confirms.at(-1).title,'清空面板日志')
     context.confirmResult = true; await button(menu, '清空日志').props.action(); assert.equal(pref.getLogs().length, 0)
     button(menu, '搜索日志').props.action(); tree = render(ui.LogsPage, {}); assert.equal(nodes(tree, 'TextField').length, 1)
   })
@@ -830,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.162'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.163'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1191,7 +1191,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     await api.pkgRemove(router, ['htop']); await api.pkgUpgrade(router, ['nikki']); await api.pkgUpdateLists(router)
     for (const bad of [['a b'], ['../x'], ['x;rm'], ['-f'], []]) { await assert.rejects(() => api.pkgInstall(router, bad)); await assert.rejects(() => api.pkgRemove(router, bad)) }
     const d = await api.loadDiskUsage(router); assert.equal(d.size, 20957446144); assert.equal(d.avail, 19443449856); assert.equal(d.used, 20957446144 - 19443449856)
-    const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('title="软件管理"')); assert.ok(src.includes('function SoftwarePage')); assert.ok(src.includes('<NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志"')); assert.ok(src.indexOf('title="软件管理"') < src.indexOf('title="运行日志"', src.indexOf('title="软件管理"'))); assert.ok(!src.includes('setPage("logs")')); assert.ok(src.includes('<Button title="安装" tint="systemBlue"')); assert.ok(src.includes('<Button title="卸载" tint="systemRed"')); assert.ok(src.includes('<Button title="升级" tint="systemBlue"')); assert.ok(!src.includes('Dialog.actionSheet')); assert.ok(!src.includes('title="安装" systemImage')); assert.ok(!/(停止|启动|删除|卸载|升级|安装)" systemImage/.test(src)); assert.ok(!/title="重启" systemImage="arrow.clockwise" tint=/.test(src)) // 左滑按钮纯文字
+    const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('title="软件管理"')); assert.ok(src.includes('function SoftwarePage')); assert.ok(!src.includes('<LogsPage')); assert.ok(!src.includes('setPage("logs")')); assert.ok(src.includes('<Button title="安装" tint="systemBlue"')); assert.ok(src.includes('<Button title="卸载" tint="systemRed"')); assert.ok(src.includes('<Button title="升级" tint="systemBlue"')); assert.ok(!src.includes('Dialog.actionSheet')); assert.ok(!src.includes('title="安装" systemImage')); assert.ok(!/(停止|启动|删除|卸载|升级|安装)" systemImage/.test(src)); assert.ok(!/title="重启" systemImage="arrow.clockwise" tint=/.test(src)) // 左滑按钮纯文字
   })
   await test('1.5.46 面板管理地址打码；FRP页Token完整显示可编辑', () => {
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
@@ -1199,11 +1199,11 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(maskUrl('http://192.0.2.66:8008'), 'http://192.0.*.*:8008'); assert.equal(maskUrl('https://10.0.0.1'), 'https://10.0.*.*'); assert.equal(maskUrl('http://router.example.com:80'), 'http://router.example.com:80')
     assert.ok(src.includes('{maskUrl(c.url)}')); assert.ok(src.includes('{maskUrl(info.server)}')); assert.equal(maskUrl('192.0.2.66:8055'), '192.0.*.*:8055'); assert.ok(!src.includes('maskToken')); assert.ok(src.includes('<Field title="Token" value={token}')); assert.ok(src.includes('token: token.trim()')); assert.ok(src.includes('useState(info.common.token)'))
   })
-  await test('1.5.46 面板设置页布局：外观设置在添加OpenWrt下；全局配置在路由器详情最上；运行日志在软件管理后', () => {
+  await test('面板设置保留路由器详情和缓存管理，不再重复面板日志入口', () => {
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'), body = src.slice(src.indexOf('function SettingsPage'), src.indexOf('function MorePage'))
     const at = s => body.indexOf(s)
     assert.ok(at('>添加 OpenWrt<') < at('<Text>路由器详情</Text>')); assert.ok(!src.includes('AppearancePage'))
-    assert.ok(!body.includes('全局配置')); assert.ok(body.indexOf('<PanelSettingsSections') > body.lastIndexOf('title="运行日志"')); assert.ok(body.indexOf('title="软件管理"') < body.indexOf('title="运行日志"', body.indexOf('title="软件管理"')))
+    assert.ok(!body.includes('全局配置')); assert.ok(!body.includes('<LogsPage')); assert.ok(at('title="软件管理"')>=0&&at('<PanelSettingsSections')>at('title="软件管理"'))
     assert.ok(!src.includes('page === "appearance"') && !src.includes('page === "global"') && !src.includes('setPage("appearance")') && !src.includes('setPage("global")'))
   })
   await test('偏好按字段订阅过滤无关变更并跳过冗余序列化，订阅字段变更仍即时响应', async () => {

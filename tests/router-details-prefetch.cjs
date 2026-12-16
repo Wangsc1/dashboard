@@ -43,7 +43,7 @@ const valueIn=(tree,value)=>text(tree).includes(value)||nodes(tree,app.Row).some
   assert.equal(details.peekDetail(c,'container:'+cid).name,'warm-inspect')
   const names=nodes(tree,'NavigationLink').map(n=>n.props.destination?.type)
   for(const fn of destinations)assert.ok(names.includes(fn),fn.name)
-  assert.ok(names.includes(ui.LogsPage));assert.equal(confirms.length,0)
+  assert.ok(!names.includes(ui.LogsPage));assert.equal(confirms.length,0)
   assert.equal(JSON.stringify([...store.entries()].filter(([k])=>k!=='dashboard_logs_v140')),beforeStore,'prefetch never persists private snapshots');assert.equal(JSON.stringify([...secrets.entries()]),beforeSecrets)
   const count=calls.length;const logs=owner(ui.LogsPage);logs.render({});await settle();assert.equal(calls.length,count);logs.close()
   const first=[

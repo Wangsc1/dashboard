@@ -1178,7 +1178,7 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
     <MoreHeading>网络诊断</MoreHeading>
     <HStack spacing={10} frame={{minWidth:0,maxWidth:"infinity"}}>
       <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<PhoneExitPage/>}><MoreBentoCard title="出口 IP" subtitle="检测手机当前出口" icon="globe" color="systemTeal"/></NavigationLink>
-      {active?<NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LogCenterPage c={active}/>}><MoreBentoCard title="日志中心" subtitle={nikki?"实时与文件日志":"内核实时日志"} icon="waveform" color="systemIndigo"/></NavigationLink>:null}
+      <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LogCenterPage c={active}/>}><MoreBentoCard title="日志中心" subtitle={nikki?"实时 · 文件 · 面板":active?"实时与面板日志":"本地面板日志"} icon="waveform" color="systemIndigo"/></NavigationLink>
     </HStack>
     <MoreHeading>主题及启动</MoreHeading>
     <MorePanel>

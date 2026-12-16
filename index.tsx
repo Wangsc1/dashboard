@@ -4,7 +4,7 @@ import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Form, HStack, ReorderableForEach, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  AppEvents, Button, Divider, Form, HStack, ReorderableForEach, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
@@ -16,7 +16,7 @@ import {
 import { confirmed, sourceKey, SceneVisibility } from "./dashboard-model"
 import { DOCKER_PNG_BASE64 } from "./docker-icon"
 import { requestPlotKick } from "./plot-view"
-import { panelRowBackground, PanelSettingsSections, LogsPage, usePageColorScheme, usePreferences } from "./settings-ui"
+import { panelRowBackground, PanelSettingsSections, usePageColorScheme, usePreferences } from "./settings-ui"
 import { getPreferences, savePreferences, DEFAULTS, HomeCardId, HomeLayout, HomeRow, homeRowCards, controllerHealth, recordEvent } from "./preferences"
 
 const msg = (e: any) => sanitizeErrorText(e, "未知错误")
@@ -960,27 +960,30 @@ function HomeLayoutPage() {
   return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline">
     <VStack alignment="leading" spacing={10} padding={{horizontal:16,vertical:12}}>
       <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">排列顺序</Text>
-      <VStack spacing={6}>
-        <ReorderableForEach key={layoutRevision} active={dragging} data={rows} onMove={move} builder={({ id, cards }) => {
+      <VStack spacing={0} padding={{horizontal:14}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
+        <ReorderableForEach key={layoutRevision} active={dragging} data={rows} onMove={move} builder={({ id, cards }, index) => {
           const title = cards.map(card => HOME_TITLES[card]).join(" · ")
-          return <HStack spacing={12} modifiers={modifiers().padding({horizontal:14,vertical:12})
-            .frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
-            .background(<RoundedRectangle cornerRadius={12} fill={CARD_BG}/>)
-            .contentShape({kind:"dragPreview",shape:{type:"rect",cornerRadius:12}})}>
-            <Text font={15} foregroundStyle="label" lineLimit={1} minScaleFactor={0.75}>{title}</Text>
-            <Spacer/>
-            {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless" action={() => reverse(id)}/> : null}
-            <Image systemName="line.3.horizontal" font={17} foregroundStyle="secondaryLabel"/>
-          </HStack>
+          return <VStack spacing={0} modifiers={modifiers().contentShape({kind:"dragPreview",shape:{type:"rect",cornerRadius:12}})}>
+            <HStack spacing={12} contentShape="rect" frame={{minWidth:0,maxWidth:"infinity",minHeight:48,alignment:"leading"}}>
+              <Text font={15} foregroundStyle="label" lineLimit={1} minScaleFactor={0.75}>{title}</Text>
+              <Spacer/>
+              {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless" action={() => reverse(id)}/> : null}
+              <Image systemName="line.3.horizontal" font={17} foregroundStyle="secondaryLabel"/>
+            </HStack>
+            {index < rows.length - 1 ? <Divider/> : null}
+          </VStack>
         }}/>
       </VStack>
       <Text font={12} foregroundStyle="secondaryLabel">长按一行拖动排序，点「交换」调整左右位置。更改自动保存。</Text>
       <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{top:10}}>显示卡片</Text>
-      <VStack spacing={12} padding={14} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
-        {cards.map(id => {
+      <VStack spacing={0} padding={{horizontal:14}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
+        {cards.map((id,index) => {
           const visible = !homeLayout.hidden.includes(id)
-          return <Toggle key={`${id}:${layoutRevision}`} title={HOME_TITLES[id]} value={visible}
-            disabled={visible && homeLayout.hidden.length === cards.length - 1} onChanged={(value: boolean) => show(id, value)}/>
+          return <VStack key={id} spacing={0}>
+            <Toggle key={`${id}:${layoutRevision}`} title={HOME_TITLES[id]} value={visible} frame={{minHeight:48}}
+              disabled={visible && homeLayout.hidden.length === cards.length - 1} onChanged={(value: boolean) => show(id, value)}/>
+            {index < cards.length - 1 ? <Divider/> : null}
+          </VStack>
         })}
       </VStack>
       <Text font={12} foregroundStyle="secondaryLabel">并排的卡片只显示一张时会占满整行。主页至少保留一张卡片。</Text>
@@ -1036,19 +1039,15 @@ function SettingsPage({ active, onChanged }: { active: Controller | null; onChan
         </HStack>
       </NavigationLink>
     </Section>
-    <Section listRowBackground={panelRowBackground()}>
+    <Section listRowBackground={panelRowBackground()} header={<Text>卡片设置</Text>}>
       <NavigationLink destination={<HomeLayoutPage />}><SettingsRow icon="rectangle.grid.2x2" color="systemIndigo" title="主页卡片" subtitle="选择显示的卡片，调整排列顺序" /></NavigationLink>
     </Section>
-    {!shownActive ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
-      <NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志" subtitle="本地安全事件摘要与偏好" /></NavigationLink>
-    </Section> : null}
     {shownActive ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
       <NavigationLink destination={<WrtInterfacesPage key={overviewSource(shownActive)} active={shownActive} version={0} />}><SettingsRow icon="network" color="systemBlue" title="网络接口" subtitle="WAN / LAN 连接状态与 IPv4" /></NavigationLink>
       <NavigationLink destination={<WrtLeasesPage key={overviewSource(shownActive)} active={shownActive} version={0} />}><SettingsRow icon="laptopcomputer.and.iphone" color="systemGreen" title="在线设备" subtitle="DHCP 租约与局域网终端" /></NavigationLink>
       <NavigationLink destination={<DockerPage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow title="Docker 管理" subtitle="容器、镜像与引擎参数" customIcon={<ZStack frame={{ width: 30, height: 30 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={20} /></ZStack>} /></NavigationLink>
       <NavigationLink destination={<FrpPage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow icon="arrow.left.arrow.right" color="systemIndigo" title="FRP 管理" subtitle="内网穿透服务与转发规则" /></NavigationLink>
       <NavigationLink destination={<SoftwarePage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow icon="shippingbox" color="systemOrange" title="软件管理" subtitle="已安装软件包与可用更新" /></NavigationLink>
-      <NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志" subtitle="本地安全事件摘要与偏好" /></NavigationLink>
     </Section> : null}
     <PanelSettingsSections />
   </Form>

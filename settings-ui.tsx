@@ -486,17 +486,17 @@ export function LogsPage() {
     return()=>{page.listeners.delete(visible);visible(false)}
   },[page])
   const shown = logs.filter(l => levels.includes(l.level) && (!query || (l.title + l.detail + l.category).toLowerCase().includes(query.toLowerCase()))).slice().reverse()
-  async function clear() { if (await Dialog.confirm({ title: "清空运行日志", message: "将删除本脚本的全部应用日志，无法撤销。", confirmLabel: "清空" })) { clearLogs(); setLogs([]) } }
+  async function clear() { if (await Dialog.confirm({ title: "清空面板日志", message: "仅删除本机的面板日志，无法撤销。不会清空路由器日志。", confirmLabel: "清空" })) { clearLogs(); setLogs([]) } }
 
   const pageScheme = usePageColorScheme(page)
-  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="运行日志" navigationBarTitleDisplayMode="inline" toolbar={{ topBarTrailing: <Menu label={<Image systemName="ellipsis.circle" />}>
+  return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板日志" navigationBarTitleDisplayMode="inline" toolbar={{ topBarTrailing: <Menu label={<Image systemName="ellipsis.circle" />}>
     <Button title={search ? "隐藏搜索" : "搜索日志"} systemImage="magnifyingglass" action={() => setSearch(!search)} />
     {LEVELS.map(([v, title]) => <Button key={v} title={`${levels.includes(v) ? "✓ " : ""}${title}`} action={() => setLevels(s => s.includes(v) ? s.filter(x => x !== v) : [...s, v])} />)}
     <Button title="刷新" systemImage="arrow.clockwise" action={() => setLogs(getLogs())} />
     <Button title="复制全部" systemImage="doc.on.doc" action={async () => { try { await Pasteboard.setString(exportLogs()); await Dialog.alert({ message: "已复制全部日志（不受筛选影响）" }) } catch { await Dialog.alert({ message: "复制失败" }) } }} />
     <Button title="清空日志" systemImage="trash" action={clear} />
   </Menu> }}>
-    <Section listRowBackground={panelRowBackground()} header={<Text>运行日志设置</Text>}>
+    <Section listRowBackground={panelRowBackground()} header={<Text>面板日志设置</Text>}>
       <Range title="最大记录条数" min={100} max={2000} step={100} value={p.logLimit} onChanged={n => update({ logLimit: n })} />
       <HStack spacing={10}><IconBadge icon="antenna.radiowaves.left.and.right" color="systemBlue" size={26} /><Toggle title="记录详细 API 请求" value={p.detailedAPI} onChanged={(v: boolean) => update({ detailedAPI: v })} /></HStack>
       <HStack spacing={6} padding={{ vertical: 2 }}>

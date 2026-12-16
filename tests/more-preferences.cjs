@@ -21,7 +21,7 @@ function rawNodes(tree,name){const out=[];function walk(n){if(!n||typeof n!=='ob
     const page=owner(pages.MorePage),tree=page.render({...props,active,selected:false});await page.flush()
     same(rawNodes(tree,'MoreHeading').map(text),active?['快捷管理','服务管理','核心操作','DNS 工具','网络诊断','主题及启动']:['网络诊断','主题及启动'])
     const tools=nodes(tree,'NavigationLink').map(n=>n.props.destination.type)
-    assert.ok(tools.includes(pages.PhoneExitPage));assert.equal(tools.includes(load('nikki-logs').LogCenterPage),!!active)
+    assert.ok(tools.includes(pages.PhoneExitPage));assert.ok(tools.includes(load('nikki-logs').LogCenterPage))
     const content=tree.props.children[0].props.children[0].props.children
     same(content.slice(-2).map(n=>n.type.name),['MoreHeading','MorePanel']);const one=x=>[].concat(x);const themePanel=content.at(-1),rows=one(themePanel.props.children).filter(n=>n?.type==='HStack');assert.equal(rows.length,2);same(rows.map(r=>nodes(r,ui.Choice)[0].props.title),['外观模式','默认打开界面'])
     same(nodes(tree,ui.Choice).map(n=>n.props.title),['外观模式','默认打开界面'])
