@@ -507,9 +507,14 @@ function compareHits(a:Rule,b:Rule,order:string) {
   if(left===undefined||right===undefined)return Number(left===undefined)-Number(right===undefined)
   return order==="least"?left-right:right-left
 }
-function ruleListCard(r:Rule&{no:number},pending:boolean,onToggle:(value:boolean)=>void) {
+function ruleListCard(r:Rule&{no:number},state:"checking"|"locked"|"ready",onToggle:(value:boolean)=>void) {
   return <Card key={String(r.no)} compact>
-    <HStack spacing={6}><MiniPill text={`#${r.no}`}/><MiniPill text={r.type} color={ruleColor(r.type)}/><Spacer/>{ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={pending} scaleEffect={0.75} frame={{width:46}} onChanged={onToggle}/>:null}</HStack>
+    <HStack spacing={6}>
+      <MiniPill text={`#${r.no}`}/><MiniPill text={r.type} color={ruleColor(r.type)}/><Spacer/>
+      {ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={state==="locked"} scaleEffect={0.75} frame={{width:46}}
+        overlay={state==="checking"?{alignment:"center",content:<RoundedRectangle cornerRadius={0} fill="clear" contentShape="rect" onTapGesture={()=>{}}/>}:undefined}
+        onChanged={onToggle}/>:null}
+    </HStack>
     <Text font={14} fontWeight="medium" opacity={r.disabled?0.45:1} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{r.payload||"—"}</Text>
     <HStack spacing={5} opacity={r.disabled?0.45:1}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemBlue"/><Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{r.proxy}</Text></HStack>
   </Card>
@@ -639,7 +644,8 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
       {tab==="rules"&&filtered?<HStack><Hint>{`匹配 ${shown.length} 条`}</Hint><Spacer/><Button title="重置筛选与排序" action={()=>updateFilters(defaultRuleFilters)}/></HStack>:null}
     </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={`${rulesKey}|${p.name}`} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
       const pending=pendingRules.get(r.index as number)
-      return ruleListCard(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,!ready||!session.ready||!!pending,v=>toggleRule(r,!v))
+      const state=pending?"locked":ready&&session.ready?"ready":err?"locked":"checking"
+      return ruleListCard(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,state,v=>toggleRule(r,!v))
     })}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+80)}/></>}</>}</>})
 }
 const pad2=(n:number)=>String(n).padStart(2,"0")

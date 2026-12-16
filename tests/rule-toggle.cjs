@@ -128,11 +128,30 @@ const toggles=t=>nodes(t,'Toggle').filter(x=>x.props.title==='启用规则')
   const props={active:{...base,id:'cache-safety'},version:0,selected:true},k=kernelOf([mkRule(0,'Domain','a.invalid','P',false)])
   responder=k.responder;const first=owner(pages.RulesPage);first.render(props);await settle();first.close()
   const page=owner(pages.RulesPage),g=gate();responder=(u,i)=>({...k.responder(u,i),wait:g.promise})
-  const cached=toggles(page.render(props))[0];assert.equal(cached.props.disabled,true);cached.props.onChanged(false);await settle();assert.equal(k.patches.length,0)
+  const cached=toggles(page.render(props))[0];assert.equal(cached.props.disabled,false);assert.equal(cached.props.overlay.content.props.fill,'clear')
+  cached.props.onChanged(false);await settle();assert.equal(k.patches.length,0)
   g.resolve();await settle();let t=page.render(props);assert.equal(toggles(t)[0].props.disabled,false)
   k.rules[0]=mkRule(0,'Domain','b.invalid','P',false);responder=k.responder;toggles(t)[0].props.onChanged(false);await settle();t=page.render(props)
   assert.equal(k.patches.length,0);assert.ok(text(t).includes('b.invalid'));assert.ok(text(t).includes('规则已变化'))
   k.failRead=true;await t.props.refreshable();t=page.render(props);assert.equal(toggles(t)[0].props.disabled,true);page.close()
+ })
+ await test('规则缓存首帧和往返切页不变灰，刷新时保持原开关值且不接受写入',async()=>{
+  const props={active:{...base,id:'rt-warm-tab'},version:0,selected:true},page=owner(pages.RulesPage)
+  const k=kernelOf([mkRule(0,'Domain','on.invalid','P',false),mkRule(1,'Domain','off.invalid','P',true)])
+  responder=k.responder;page.render(props);await settle()
+  for(let i=0;i<2;i++){
+   const last=toggles(page.render(props))[0];page.render({...props,selected:false});page.render({...props,selected:false})
+   const g=gate();responder=(u,init)=>({...k.responder(u,init),wait:g.promise})
+   const first=page.render(props);const second=page.render(props);await settle()
+   for(const t of [first,second,page.render(props)]){
+    const switches=toggles(t);assert.deepEqual(switches.map(s=>s.props.value),[true,false]);assert.ok(switches.every(s=>s.props.disabled===false))
+    assert.ok(switches.every(s=>s.props.overlay?.content.props.contentShape==='rect'))
+    switches[0].props.onChanged(false);switches[1].props.onChanged(true)
+   }
+   last.props.onChanged(false);await settle();assert.equal(k.patches.length,0);g.resolve();await settle()
+   assert.ok(toggles(page.render(props)).every(s=>!s.props.overlay&&!s.props.disabled));assert.equal(k.patches.length,0)
+  }
+  responder=k.responder;toggles(page.render(props))[0].props.onChanged(false);await settle();assert.deepEqual(k.patches,[{0:true}]);page.close()
  })
  await test('回读失败或索引变更不打断连接，未确认时不把乐观状态写进缓存',async()=>{
   for(const fail of [true,false]){
