@@ -143,7 +143,8 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    checkLayout(7)
    checkDividers()
    for(const row of orderRows()){
-     assert.ok(nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
+     assert.ok(!nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
+     for(const b of nodes(row,'Button'))deep(b.props.offset,{x:0,y:0})
      assert.ok(!nodes(row,'Button').some(n=>['上移','下移'].includes(n.props.title)))
      assert.equal(row.props.frame.height,48);assert.equal(body(row).frame.maxWidth,'infinity')
    }
@@ -154,7 +155,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    g.onChanged(event(0));g.onChanged(event(-51,112));const moving=rowView('connections')
    assert.equal(form().props.scrollDisabled,true);assert.equal(moving.props.zIndex,1);assert.equal(gesture(moving),g)
    assert.equal(body(moving).background.props.fill,home.CARD_BG)
-   for(const row of [original,moving])assert.equal(nodes(row,'Image').find(n=>n.props.systemName==='line.3.horizontal').props.foregroundStyle,'secondaryLabel')
+   for(const row of [original,moving])assert.ok(!nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
    deep(body(moving).frame,body(original).frame);deep(body(moving).offset,{x:0,y:-51});deep(body(rowView('disk')).offset,{x:0,y:48})
    assert.equal(plane(moving).offset,undefined);assert.equal(body(moving).scaleEffect,undefined);assert.equal(moving.props.scaleEffect,undefined);assert.equal(nodes(moving,'Text')[0].props.font,15)
    g.onEnded(event(-51,0,66));deep(ids(),initial);assert.equal(form().props.scrollDisabled,true)

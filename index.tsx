@@ -1027,12 +1027,11 @@ function HomeLayoutPage() {
                 background={<RoundedRectangle cornerRadius={10} fill={moving ? CARD_BG : "clear"}/>} offset={offset}>
                 {layoutIcon(id)}
                 <Text font={15} fontWeight="medium" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.82}
-                  frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} padding={{trailing:cards.length > 1 ? 60 : 0}}>{title}</Text>
-                <Image systemName="line.3.horizontal" font={16} fontWeight="medium" foregroundStyle="secondaryLabel" frame={{width:44,height:HOME_ROW_HEIGHT}}/>
+                  frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} padding={{trailing:cards.length > 1 ? 68 : 0}}>{title}</Text>
               </HStack>
             </VStack>
             {cards.length > 1 ? <Button accessibilityLabel={`交换${title}`} buttonStyle="plain"
-              offset={{x:-44,y:offset.y}} action={() => { if (!touch.current) reverse(id) }}>
+              offset={offset} action={() => { if (!touch.current) reverse(id) }}>
               <HStack spacing={4} foregroundStyle="systemBlue" padding={{horizontal:9,vertical:6}}
                 background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemBlue")}/>}>
                 <Image systemName="arrow.left.arrow.right" font={11} fontWeight="semibold"/>
