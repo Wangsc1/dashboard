@@ -1,7 +1,7 @@
 import { Controller, getSecret, listControllers, onControllerRemoved, overviewSource } from "./api"
 import { customHeaders, getPreferences } from "./preferences"
 
-export type LuCIEntry = { key:string; title:string; readonly:boolean; web:boolean }
+export type LuCIEntry = { key:string; title:string; readonly:boolean }
 export type LuCIGroup = { key:string; title:string; items:LuCIEntry[] }
 interface MenuNode {
   title?:string; order?:number|string; satisfied?:boolean; readonly?:boolean; firstchild_ineligible?:boolean
@@ -67,7 +67,7 @@ export function parseLuCIMenu(root:MenuNode,translations:Record<string,string>={
   for(const [key,section] of entries(admin)){
     if(!Object.prototype.hasOwnProperty.call(groups,key))continue
     const items=entries(section).map(([name,node])=>({key:name,title:menuTitle(node.title!,translations),
-      readonly:!!(admin.readonly||section.readonly||node.readonly),web:true}))
+      readonly:!!(admin.readonly||section.readonly||node.readonly)}))
     if(items.length)result.push({key,title:groups[key],items})
   }
   return result
@@ -76,10 +76,6 @@ export function parseLuCIMenu(root:MenuNode,translations:Record<string,string>={
 function baseURL(c:Controller){
   if(c.kind!=="openwrt"||!/^https?:\/\/(?:[a-z0-9._-]+|\[[a-f0-9:.]+\])(?::\d{1,5})?\/?$/i.test(c.url))throw new Error("LuCI 地址无效")
   return c.url.replace(/\/$/,"")+"/cgi-bin/luci"
-}
-export function luciPageURL(c:Controller,group:string,item:string){
-  if(!Object.prototype.hasOwnProperty.call(groups,group)||!validKey(item))throw new Error("无效的菜单地址")
-  return `${baseURL(c)}/admin/${group}/${encodeURIComponent(item)}`
 }
 const logins=new Map<string,{source:string;cookie:string;until:number}>()
 onControllerRemoved(id=>logins.delete(id))

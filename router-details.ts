@@ -10,7 +10,7 @@ export const detailReads = {
   frp: (c:Controller) => api.loadFrp(c), installed: (c:Controller) => api.loadInstalledPkgs(c),
   available: (c:Controller) => api.loadAvailablePkgs(c,true), disk: (c:Controller) => api.loadDiskUsage(c),
 }
-export type DetailKey = keyof typeof detailReads | "luciMenu" | `container:${string}`
+export type DetailKey = keyof typeof detailReads | "luciMenu" | `panel:${api.WrtPanel}` | `container:${string}`
 type Entry = { value?: any; pending?: Promise<any>; epoch:number; readers?: Set<()=>boolean>; requestPhase?:number }
 const snapshots = new Map<string, Map<string,Entry>>()
 const sourceByControllerId = new Map<string, Set<string>>()

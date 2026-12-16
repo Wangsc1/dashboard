@@ -3,7 +3,7 @@ const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => 
 const checks=String.raw`
 const luci=load('luci-menu'),details=load('router-details')
 const save=(name,https=false)=>api.saveController({host:name+'.invalid',name,port:https?443:80,username:'root',https,plugin:'nikki',auto:true,cport:9090},'mock+only&pass','')
-const first=save('first'),second=save('second',true)
+const first=save('first'),second=save('second',true),originalFetch=context.fetch
 const leaf=(title,order=100,extra={})=>({title,order,satisfied:true,action:{type:'view'},...extra})
 const folder=(title,order,children)=>leaf(title,order,{action:{type:'firstchild'},children})
 const menu=sections=>({children:{admin:folder('Administration',10,sections)}})
@@ -46,29 +46,36 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   for(const [name,labels] of [['状态',['概览','系统日志','在线设备']],['系统',['系统','软件管理','重启']],['服务',['Docker 管理','FRP 管理','Nikki']],['网络',['网络接口','无线','网络诊断']]]){
    const group=section(t,name);for(const label of labels)assert.ok(text(group).includes(label),label)
   }
-  assert.deepEqual(nodes(t,'NavigationLink').filter(n=>n.props.destination.props.active).map(n=>n.props.destination.type.name),['WrtLeasesPage','SoftwarePage','DockerPage','FrpPage','WrtInterfacesPage'])
+  assert.deepEqual(nodes(t,'NavigationLink').filter(n=>n.props.destination.props.active).map(n=>n.props.destination.type.name),['WrtPanelPage','WrtLeasesPage','WrtPanelPage','SoftwarePage','DockerPage','FrpPage','MorePage','WrtInterfacesPage','WrtPanelPage'])
  })
- await test('网页不含凭据；只点击指定入口，原生长按打开对应 LuCI 路径',async()=>{
-  const t=draw();await button(section(t,'服务'),'Nikki').props.action();await settle()
-  assert.equal(opened.at(-1),first.url+'/cgi-bin/luci/admin/services/nikki')
-  const native=nodes(section(draw(),'服务'),'NavigationLink')[0];await native.props.contextMenu.menuItems.props.action();await settle()
-  assert.equal(opened.at(-1),first.url+'/cgi-bin/luci/admin/services/dockerman');assert.equal(requests.filter(x=>x.init.method==='POST').length,1)
-  assert.ok(opened.every(url=>!url.includes(token)&&!url.includes('mock')&&!url.includes('?')))
-  for(const key of ['..','../evil','%2e%2e','//third.invalid','a?x','a#token'])assert.throws(()=>luci.luciPageURL(first,'services',key))
-  assert.throws(()=>luci.luciPageURL({...first,url:'https://user@other.invalid'},'services','a'))
+ await test('动态菜单只提供原生导航，不生成网页 URL、长按网页菜单或未适配项动作',async()=>{
+  const t=draw(),groups=nodes(t,'Section').slice(2)
+  for(const g of groups){
+   assert.equal(nodes(g,'Button').length,0);assert.ok(nodes(g,'NavigationLink').every(n=>!n.props.contextMenu))
+   assert.ok(!nodes(g,'Image').some(n=>n.props.systemName==='arrow.up.right'))
+  }
+  for(const name of ['系统日志','重启','自定义服务','网络诊断']){
+   const row=groups.flatMap(g=>g.props.children).find(r=>text(r).includes(name))
+   assert.equal(row.type,'HStack');assert.ok(text(row).includes('未支持'));assert.equal(row.props.onTapGesture,undefined)
+  }
+  assert.equal(luci.luciPageURL,undefined);assert.equal(opened.length,0);assert.equal(openedURLs.length,0)
+  const src=fs.readFileSync(__dirname+'/../index.tsx','utf8');assert.ok(!/Safari\.|WebView|在 LuCI 中打开/.test(src.slice(src.indexOf('const panelRoutes:'),src.indexOf('type RootTab'))))
+  await assert.rejects(luci.loadLuCIMenu({...first,url:'https://user@other.invalid'},()=>true))
+  const evil=menu({services:folder('Services',10,{'../evil':leaf('unsafe'),'a?b':leaf('query'),ok:leaf('safe')})})
+  assert.deepEqual(Array.from(luci.parseLuCIMenu(evil)[0].items,x=>x.key),['ok'])
  })
  await test('所有分类随刷新增删；没有服务时隐藏分组，只读项不打开原生写入页',async()=>{
   menus=menu({services:folder('Services',1,{dockerman:leaf('Dockerman JS',50,{readonly:true}),extra:leaf('Extra',5)}),network:folder('Network',2,{vpn:leaf('VPN')})})
-  await draw().props.refreshable();const t=draw();assert.deepEqual(headers(t).slice(2),['服务','网络']);assert.ok(text(t).includes('Extra'));assert.ok(!text(t).includes('FRP 管理'));assert.equal(nodes(section(t,'服务'),'NavigationLink').length,0);assert.ok(text(t).includes('只读'))
+  await draw().props.refreshable();const t=draw();assert.deepEqual(headers(t).slice(2),['服务','网络']);assert.ok(text(t).includes('Extra'));assert.ok(!text(t).includes('FRP 管理'));assert.equal(nodes(section(t,'服务'),'NavigationLink').length,0);assert.ok(text(t).includes('未支持'))
   menus=menu({status:folder('Status',1,{custom:leaf('状态附加项')}),services:folder('Services',10,{}),system:folder('System',20,{cron:leaf('计划任务')})});await draw().props.refreshable()
   assert.deepEqual(headers(draw()).slice(2),['状态','系统']);assert.ok(!text(draw()).includes('Docker 管理'));assert.ok(text(draw()).includes('状态附加项'))
  })
- await test('切换控制器后拒绝旧菜单和旧点击，HTTPS Cookie 匹配，退后台暂停',async()=>{
-  const old=button(draw(),'状态附加项').props.action,n=opened.length;hold=gate();const task=draw().props.refreshable();await settle()
+ await test('切换控制器后拒绝旧菜单和旧刷新，HTTPS Cookie 匹配，退后台暂停',async()=>{
+  const old=draw().props.refreshable,n=opened.length;hold=gate();const task=draw().props.refreshable();await settle()
   const g=hold;hold=null;menus=menu({network:folder('Network',2,{new:leaf('新设备菜单')})});draw(second);await settle();g.release();await task;await settle();await old()
   assert.equal(opened.length,n);const t=draw(second);assert.ok(text(t).includes('新设备菜单'));assert.ok(!text(t).includes('状态附加项'));assert.ok(requests.some(r=>r.url.startsWith(second.url)&&r.init.headers.Cookie==='sysauth_https='+token))
   emitScene('background');const before=requests.length;await t.props.refreshable();assert.equal(requests.length,before);emitScene('active');await settle();assert.ok(requests.length>before)
-  t.props.onDisappear();await button(t,'新设备菜单').props.action();assert.equal(opened.length,n);unmount()
+  t.props.onDisappear();const last=requests.length;await t.props.refreshable();assert.equal(requests.length,last);assert.equal(opened.length,n);unmount()
  })
  await test('同源快速返回接管已有读取，菜单刷新不发管理命令',async()=>{
   menus=tree();const firstTree=draw();await settle();hold=gate();firstTree.props.onAppear();await settle();const start=requests.length
@@ -76,6 +83,41 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   hold.release();hold=null;await settle();assert.ok(text(draw()).includes('Nikki'));assert.ok(!text(draw()).includes('菜单读取失败'))
   assert.ok(requests.every(({url,init})=>init.method==='POST'?url.endsWith('/cgi-bin/luci/'):url.endsWith('/admin/menu')||url.endsWith('/admin/translations/zh-cn')))
   unmount()
+ })
+ await test('Nikki 复用原生管理，菜单只读或当前插件不是 Nikki 时不提供写入入口',async()=>{
+  const show=async c=>{const t=draw(c);await settle();t.props.onAppear();await settle();return section(draw(c),'服务')}
+  menus=tree();const group=await show(first),dest=nodes(group,'NavigationLink').find(n=>n.props.key==='services/nikki').props.destination
+  assert.equal(dest.type,pages.MorePage);assert.equal(dest.props.nikkiOnly,true);unmount()
+  const start=requests.length,screen=render(dest.type,dest.props,true);await settle();assert.equal(requests.length,start)
+  assert.equal(screen.props.navigationTitle,'Nikki');for(const name of ['运行状态','服务管理','核心操作','日志中心','订阅管理'])assert.ok(text(screen).includes(name),name)
+  assert.ok(!text(screen).includes('主题及启动')&&!text(screen).includes('出口 IP'));assert.equal(opened.length,0);unmount()
+  menus.children.admin.children.services.children.nikki.readonly=true
+  const limited=await show(first);assert.ok(!nodes(limited,'NavigationLink').some(n=>n.props.key==='services/nikki'));unmount()
+  menus=tree();const other=api.saveController({host:'alternate.invalid',name:'other',port:80,username:'root',https:false,plugin:'openclash',auto:true,cport:9090},'','')
+  assert.ok(!nodes(await show(other),'NavigationLink').some(n=>n.props.key==='services/nikki'));unmount()
+ })
+ await test('六类原生详情只调用固定只读接口，展示真实字段，拒绝无效数据，不回显无线密钥',async()=>{
+  menus=tree();const sect=menus.children.admin.children
+  sect.status.children.routes=leaf('Routing');sect.system.children.mounts=leaf('Mount Points');sect.system.children.startup=leaf('Startup')
+  const t=draw();await settle();t.props.onAppear();await settle();const links=nodes(draw(),'NavigationLink').map(n=>n.props.destination).filter(x=>x.props.panel)
+  assert.equal(links.length,6);unmount();context.fetch=originalFetch;calls.length=0
+  const fixture={
+   'session.login':{ubus_rpc_session:'fixture-session'},'system.board':{hostname:'test-router',release:{description:'Demo 1.0'},kernel:'6.12'},
+   'system.info':{uptime:12345,load:[65536,0,131072],memory:{total:1048576}},
+   'network.interface.dump':{interface:[{interface:'wan',route:[{target:'0.0.0.0',mask:0,nexthop:'192.0.2.1',metric:20}]}]},
+   'network.wireless.status':{radio0:{up:true,config:{channel:36,band:'5g'},interfaces:[{config:{ssid:'wifi-test',key:'PRIVATE'}}]}},
+   'rc.list':{example:{enabled:true,running:false}},'luci.getMountPoints':{result:[{mount:'/overlay',device:'/dev/test',size:32768,avail:16384}]},
+   'uci.get':{values:{cfg1:{'.type':'system',hostname:'unit-test',zonename:'Asia/Shanghai',secret:'PRIVATE'}}}
+  }
+  responder=(url,init)=>{const [,obj,method]=JSON.parse(init.body).params;assert.equal(url,first.url+'/ubus');assert.ok(fixture[obj+'.'+method]);return {body:{result:[0,fixture[obj+'.'+method]]}}}
+  try{
+   const expect={overview:'test-router',routes:'192.0.2.1',system:'Asia/Shanghai',mounts:'/dev/test',startup:'未运行',wireless:'wifi-test'}
+   for(const dest of links){
+    const page=()=>render(dest.type,dest.props);page();await settle();const screen=page();assert.ok(text(screen).includes(expect[dest.props.panel]),dest.props.panel+': '+text(screen));assert.ok(!text(screen).includes('PRIVATE'));unmount()
+   }
+   assert.ok(!JSON.stringify([...store]).includes('PRIVATE'));await assert.rejects(api.loadWrtPanel(first,'reboot'))
+   responder=()=>({body:{result:[0,{}]}});await assert.rejects(api.loadWrtPanel(first,'mounts'))
+  }finally{context.fetch=fetchMock;unmount()}
  })
  await test('菜单读取异常保留原生入口并可重试；有效空菜单和未配置时不伪造服务',async()=>{
   const dev=save('retry');deny=true;const first=draw(dev);await settle();first.props.onAppear();await settle();let t=draw(dev);assert.ok(text(t).includes('菜单读取失败'));assert.ok(text(t).includes('Docker 管理'));assert.ok(!text(t).includes('PRIVATE'))

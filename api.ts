@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.178"
+export const VERSION = "1.179"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -369,7 +369,7 @@ async function ubusWithSession(c:Controller, obj:string, method:string, params:a
     try { return {sid, value:await ubusRaw(c, sid, obj, method, params)} }
     catch (e) {
       if (!ubusStatus(e,6)) throw e
-      if (attempt || !["list","get","changes","dump","getDHCPLeases","getMountPoints","inspect","version","stat","lstat"].includes(method))
+      if (attempt || (!(obj==="network.wireless" && method==="status") && !["list","get","changes","dump","getDHCPLeases","getMountPoints","inspect","version","stat","lstat"].includes(method)))
         throw rpcFailure("没有权限访问 " + obj + "." + method,"ubus",6)
       check()
       sid = await wrtLogin(c)
@@ -545,6 +545,76 @@ export async function loadWrtInterfaces(c: Controller): Promise<WrtIface[]> {
 export async function loadWrtLeases(c: Controller): Promise<WrtLease[]> {
   const j = await ubus(c, "luci-rpc", "getDHCPLeases", { family: 4 })
   return (j.dhcp_leases ?? []).map((l: any): WrtLease => ({ host: String(l.hostname ?? ""), ip: String(l.ipaddr ?? ""), mac: String(l.macaddr ?? ""), expires: num(l.expires) }))
+}
+
+export type WrtPanel = "overview" | "routes" | "system" | "startup" | "mounts" | "wireless"
+export interface WrtPanelRow { title: string; value: string }
+export async function loadWrtPanel(c:Controller, panel:WrtPanel):Promise<WrtPanelRow[]> {
+  if(c.kind!=="openwrt")throw new Error("仅支持 OpenWrt")
+  const rows:WrtPanelRow[]=[]
+  const invalid=()=>new Error("路由器未提供有效数据，请检查接口与权限")
+  function add(title:string,value:unknown){
+    if((typeof value==="string"&&value.trim())||Number.isFinite(value))rows.push({title,value:String(value).trim()})
+  }
+  if(panel==="overview"){
+    const [board,info]=await ubusBatch(c,[["system","board"],["system","info"]])
+    add("主机名",board?.hostname);add("型号",board?.model);add("架构",board?.system)
+    add("目标平台",board?.release?.target);add("固件版本",board?.release?.description);add("内核版本",board?.kernel)
+    if(Number.isFinite(info?.uptime)&&info.uptime>=0)add("已运行时长",fmtUptime(info.uptime,true))
+    if(Array.isArray(info?.load)&&info.load.length===3&&info.load.every(Number.isFinite))add("平均负载",info.load.map((x:number)=>(x/65536).toFixed(2)).join(" / "))
+    const mem=info?.memory
+    if(Number.isFinite(mem?.total)&&mem.total>0)add("内存总量",fmtBytes(mem.total))
+    if(Number.isFinite(mem?.available)&&mem.available>=0)add("可用内存",fmtBytes(mem.available))
+    if(!rows.length)throw invalid()
+  }else if(panel==="routes"){
+    const data=await ubus(c,"network.interface","dump")
+    if(!Array.isArray(data.interface))throw invalid()
+    for(const iface of data.interface){
+      if(!Array.isArray(iface?.route))continue
+      for(const route of iface.route){
+        if(typeof route?.target!=="string"||!route.target)continue
+        const prefix=Number.isInteger(route.mask)?`/${route.mask}`:""
+        const detail=[iface.interface,route.nexthop,Number.isFinite(route.metric)?`跃点 ${route.metric}`:""].filter(Boolean).join(" · ")
+        add(route.target+prefix,detail||"—")
+      }
+    }
+  }else if(panel==="system"){
+    const data=await ubus(c,"uci","get",{config:"system",type:"system"})
+    const system=Object.values(data.values??{}).find((v:any)=>v?.[".type"]==="system") as Record<string,unknown>|undefined
+    if(!system)throw invalid()
+    add("主机名",system.hostname);add("时区",system.zonename);add("时区规则",system.timezone)
+    add("语言",system.language);add("日志级别",system.conloglevel);add("日志协议",system.log_proto)
+    if(!rows.length)throw invalid()
+  }else if(panel==="startup"){
+    const data=await ubus(c,"rc","list")
+    const services=Object.entries(data).filter(([,v]:[string,any])=>typeof v?.enabled==="boolean"||typeof v?.running==="boolean")
+    services.sort(([a],[b])=>a.localeCompare(b))
+    for(const [name,state] of services){
+      const service=state as {enabled?:boolean;running?:boolean}
+      add(name,[typeof service.enabled==="boolean"?(service.enabled?"开机启动":"不开机启动"):"",typeof service.running==="boolean"?(service.running?"运行中":"未运行"):""].filter(Boolean).join(" · "))
+    }
+    if(!rows.length&&Object.keys(data).length)throw invalid()
+  }else if(panel==="mounts"){
+    const data=await ubus(c,"luci","getMountPoints")
+    if(!Array.isArray(data.result))throw invalid()
+    for(const mount of data.result){
+      if(typeof mount?.mount!=="string")continue
+      const size=Number.isFinite(mount.size)&&mount.size>0?`总计 ${fmtBytes(mount.size)}`:""
+      const free=Number.isFinite(mount.avail)&&mount.avail>=0?`可用 ${fmtBytes(mount.avail)}`:""
+      add(mount.mount,[mount.device,size,free].filter(Boolean).join(" · ")||"—")
+    }
+  }else if(panel==="wireless"){
+    const data=await ubus(c,"network.wireless","status")
+    for(const [name,value] of Object.entries(data)){
+      const radio=value as {up?:boolean;config?:{band?:string;channel?:string|number};interfaces?:{config?:{ssid?:string}}[]}
+      if(typeof radio?.up!=="boolean")continue
+      const channel=radio.config?.channel
+      const names=Array.isArray(radio.interfaces)?radio.interfaces.map(x=>x?.config?.ssid).filter(x=>typeof x==="string").join("、"):""
+      add(name,[radio.up?"已启用":"未启用",radio.config?.band,channel?`信道 ${channel}`:"",names].filter(Boolean).join(" · "))
+    }
+    if(!rows.length&&Object.keys(data).length)throw invalid()
+  }else throw invalid()
+  return rows
 }
 
 function discoveryPort(raw:unknown) {
