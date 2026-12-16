@@ -394,7 +394,7 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
     <Button buttonStyle="plain" accessibilityLabel="隐藏超时节点" action={()=>setHideTimeouts(!hideTimeouts)}>{listControlIcon("line.3.horizontal.decrease.circle",hideTimeouts)}</Button>
     <Button buttonStyle="plain" accessibilityLabel="搜索节点与策略组" action={()=>{if(findOpen){setSearchNodes("");setLimit(40)}setFindOpen(!findOpen)}}>{listControlIcon("magnifyingglass",findOpen)}</Button>
   </HStack>
-  {findOpen?listSearch("搜索节点或策略组...",searchNodes,v=>{setSearchNodes(v);setLimit(40)},"清除节点搜索"):null}
+  {findOpen?listSearch("搜索节点或策略组...",searchNodes,v=>{setSearchNodes(v);setLimit(40)},"清除节点搜索","standalone"):null}
   {hideTimeouts?<Hint>已隐藏超时节点，未测速节点仍显示</Hint>:null}
   {err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
 }
@@ -446,8 +446,11 @@ function listSegment(key:string,title:string,count:number,selected:boolean,onSel
 function listControlIcon(icon:string,active=false) {
   return <Image systemName={icon} font={14} foregroundStyle={active?"systemBlue":"secondaryLabel"} frame={{width:32,height:32}} background={<RoundedRectangle cornerRadius={10} fill={active?tintSurface("systemBlue",0.12,0.22):"clear"}/>}/>
 }
-function listSearch(prompt:string,value:string,onChange:(value:string)=>void,clearLabel:string) {
-  return <HStack spacing={0} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
+function listSearch(prompt:string,value:string,onChange:(value:string)=>void,clearLabel:string,placement:"inset"|"standalone"="inset") {
+  const background=placement==="standalone"
+    ? <RoundedRectangle cornerRadius={10} fill={{light:"#ffffff",dark:"tertiarySystemGroupedBackground"}} stroke={{shapeStyle:{light:"rgba(60,60,67,0.28)",dark:"clear"},strokeStyle:{lineWidth:1}}}/>
+    : <RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>
+  return <HStack spacing={0} background={background}>
     <TextField autofocus title={prompt} prompt={prompt} labelsHidden textFieldStyle="plain" axis="horizontal" lineLimit={1} value={value} onChanged={onChange} font={16} padding={{horizontal:10}} frame={{height:36,maxWidth:"infinity"}}/>
     {value.length>0?<Button buttonStyle="plain" accessibilityLabel={clearLabel} action={()=>onChange("")} padding={{trailing:4}}><Image systemName="xmark.circle.fill" font={16} foregroundStyle="secondaryLabel" frame={{width:32,height:32}}/></Button>:null}
   </HStack>
