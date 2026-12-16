@@ -4,7 +4,7 @@ import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Divider, Form, HStack, ReorderableForEach, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  AppEvents, Button, Divider, Form, HStack, type TouchGestureEvent, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
@@ -920,15 +920,18 @@ function SettingsRow({ icon, color, title, subtitle, customIcon }: { icon?: stri
 const HOME_TITLES: Record<HomeCardId, string> = {
   cpu: "CPU", up: "上传", down: "下载", ram: "内存", load: "负载", disk: "磁盘", connections: "活动连接",
 }
+const HOME_ROW_HEIGHT = 48
+type HomeDrag = { from: number; to: number; offset: number }
+type HomeTouch = { id: string; from: number; started: boolean; timer?: ReturnType<typeof setTimeout> }
 function HomeLayoutPage() {
   const pageScheme = usePageColorScheme()
   const { homeLayout } = usePreferences(["homeLayout"])
   const [layoutRevision, setLayoutRevision] = useState(0)
-  const dragging = useObservable<{ id: HomeRow; cards: HomeCardId[] } | null>(null)
+  const [drag, setDrag] = useState<HomeDrag | null>(null)
+  const [touch] = useState({ current: null as HomeTouch | null, visible: true, foreground: true })
   const rows = useMemo(() => homeLayout.order.map(id => ({ id, cards: homeRowCards(homeLayout, id) })), [homeLayout])
   const cards = rows.flatMap(r => r.cards)
   function reject(message: string) {
-    dragging.setValue(null)
     setLayoutRevision(n => n + 1)
     void Dialog.alert({ message })
   }
@@ -936,15 +939,64 @@ function HomeLayoutPage() {
     if (next.hidden.length === cards.length) return reject("主页至少保留一张卡片")
     try { savePreferences({ homeLayout: next }) } catch { reject("主页卡片保存失败，请重试") }
   }
-  function move(indices: number[], newOffset: number) {
+  function release() {
+    const current = touch.current
+    touch.current = null
+    if (current?.timer !== undefined) clearTimeout(current.timer)
+  }
+  function cancel() {
+    release()
+    setDrag(null)
+  }
+  useEffect(() => {
+    const phase = (value: string) => {
+      touch.foreground = value === "active"
+      if (!touch.foreground) cancel()
+    }
+    AppEvents.scenePhase.addListener(phase)
+    return () => { touch.visible = false; release(); AppEvents.scenePhase.removeListener(phase) }
+  }, [touch])
+  function handleTouch(index: number, event: TouchGestureEvent) {
+    if (!touch.visible || !touch.foreground) return
+    if (event.phase === "began") {
+      if (touch.current) return
+      const press: HomeTouch = { id: event.touchId, from: index, started: false }
+      touch.current = press
+      press.timer = setTimeout(() => {
+        if (touch.current !== press) return
+        press.started = true
+        setDrag({ from: index, to: index, offset: 0 })
+      }, 350)
+      return
+    }
+    const press = touch.current
+    if (!press || press.id !== event.touchId || press.from !== index) return
+    if (event.phase === "cancelled") return cancel()
+    const { width, height } = event.translation
+    if (!press.started) {
+      if (event.phase === "ended" || Math.hypot(width, height) > 10) release()
+      return
+    }
+    const offset = Math.max(-index * HOME_ROW_HEIGHT, Math.min(height, (rows.length - 1 - index) * HOME_ROW_HEIGHT))
+    const to = Math.round(index + offset / HOME_ROW_HEIGHT)
+    if (event.phase === "moved") {
+      setDrag({ from: index, to, offset })
+      return
+    }
+    cancel()
+    if (event.phase !== "ended" || to === index) return
     const next = getPreferences().homeLayout
-    if (!indices.length || !Number.isInteger(newOffset) || newOffset < 0 || newOffset > rows.length) return
-    if (indices.some(i => !Number.isInteger(i) || !rows[i]) || new Set(indices).size !== indices.length) return
     if (rows.some(({ id }, i) => next.order[i] !== id)) return
-    // Scripting reports an insertion offset in the list after removing the dragged rows.
-    const order = next.order.filter((_, i) => !indices.includes(i))
-    order.splice(newOffset, 0, ...indices.map(i => rows[i].id))
-    if (order.some((id, i) => id !== next.order[i])) save({ ...next, order })
+    next.order.splice(index, 1)
+    next.order.splice(to, 0, rows[index].id)
+    save(next)
+  }
+  function rowOffset(index: number) {
+    if (!drag) return 0
+    if (index === drag.from) return drag.offset
+    if (index > drag.from && index <= drag.to) return -HOME_ROW_HEIGHT
+    if (index < drag.from && index >= drag.to) return HOME_ROW_HEIGHT
+    return 0
   }
   function reverse(row: HomeRow) {
     const next = getPreferences().homeLayout
@@ -957,37 +1009,41 @@ function HomeLayoutPage() {
     if (!visible) next.hidden.push(id)
     save(next)
   }
-  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline">
+  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline"
+    scrollDisabled={drag !== null} onAppear={() => { touch.visible = true }} onDisappear={() => { touch.visible = false; cancel() }}>
     <VStack alignment="leading" spacing={10} padding={{horizontal:16,vertical:12}}>
       <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">排列顺序</Text>
       <VStack spacing={0} padding={{horizontal:14}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
-        <ReorderableForEach key={layoutRevision} active={dragging} data={rows} onMove={move} builder={({ id, cards }, index) => {
+        {rows.map(({ id, cards }, index) => {
           const title = cards.map(card => HOME_TITLES[card]).join(" · ")
-          return <VStack spacing={0} modifiers={modifiers().contentShape({kind:"dragPreview",shape:{type:"rect",cornerRadius:12}})}>
-            <HStack spacing={12} contentShape="rect" frame={{minWidth:0,maxWidth:"infinity",minHeight:48,alignment:"leading"}}>
-              <Text font={15} foregroundStyle="label" lineLimit={1} minScaleFactor={0.75}>{title}</Text>
-              <Spacer/>
-              {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless" action={() => reverse(id)}/> : null}
-              <Image systemName="line.3.horizontal" font={17} foregroundStyle="secondaryLabel"/>
-            </HStack>
-            {index < rows.length - 1 ? <Divider/> : null}
-          </VStack>
-        }}/>
+          const moving = drag?.from === index, offset = { x: 0, y: rowOffset(index) }
+          return <ZStack key={id} alignment="trailing" zIndex={moving ? 1 : 0} frame={{height:HOME_ROW_HEIGHT}}>
+            {index < rows.length - 1 ? <VStack spacing={0}><Spacer/><Divider/></VStack> : null}
+            <VStack spacing={0} onTouchGesture={{onEvent: (event: TouchGestureEvent) => handleTouch(index, event)}}>
+              <HStack spacing={12} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT,alignment:"leading"}}
+                background={<RoundedRectangle cornerRadius={10} fill={moving ? {light:"#e5f0ff",dark:"#233952"} : "clear"}/>} offset={offset}>
+                <Text font={15} foregroundStyle="label" lineLimit={1}>{title}</Text>
+                <Spacer/>
+                <Image systemName="line.3.horizontal" font={17} foregroundStyle={moving ? "systemBlue" : "secondaryLabel"}/>
+              </HStack>
+            </VStack>
+            {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless"
+              padding={{trailing:36}} offset={offset} action={() => { if (!touch.current) reverse(id) }}/> : null}
+          </ZStack>
+        })}
       </VStack>
-      <Text font={12} foregroundStyle="secondaryLabel">长按一行拖动排序，点「交换」调整左右位置。更改自动保存。</Text>
       <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{top:10}}>显示卡片</Text>
       <VStack spacing={0} padding={{horizontal:14}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
         {cards.map((id,index) => {
           const visible = !homeLayout.hidden.includes(id)
           return <VStack key={id} spacing={0}>
             <Toggle key={`${id}:${layoutRevision}`} title={HOME_TITLES[id]} value={visible} frame={{minHeight:48}}
-              disabled={visible && homeLayout.hidden.length === cards.length - 1} onChanged={(value: boolean) => show(id, value)}/>
+              disabled={drag !== null || (visible && homeLayout.hidden.length === cards.length - 1)} onChanged={(value: boolean) => show(id, value)}/>
             {index < cards.length - 1 ? <Divider/> : null}
           </VStack>
         })}
       </VStack>
-      <Text font={12} foregroundStyle="secondaryLabel">并排的卡片只显示一张时会占满整行。主页至少保留一张卡片。</Text>
-      <Button title="恢复默认布局" frame={{maxWidth:"infinity"}} padding={{vertical:10}} action={() => save(DEFAULTS.homeLayout)}/>
+      <Button title="恢复默认布局" disabled={drag !== null} frame={{maxWidth:"infinity"}} padding={{vertical:10}} action={() => save(DEFAULTS.homeLayout)}/>
     </VStack>
   </ScrollView>
 }

@@ -108,27 +108,46 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const initial=['cpu','up','down','ram','load','disk','connections']
    const histories=frame().histories,io=calls.length
    deep(ids(),initial);assert.equal(nodes(view,home.HomeConnectionsCard).length,0)
-   const reorder=()=>nodes(form(),'ReorderableForEach')[0].props
-   const drag=(from,to)=>{const r=reorder();r.active.setValue(r.data[from]);r.onMove([from],to);r.active.setValue(null)}
-   const rowView=id=>{const r=reorder(),i=r.data.findIndex(item=>item.id===id);return r.builder(r.data[i],i)}
-   deep(reorder().data.map(x=>x.id),['cpu','traffic','resources','disk','connections'])
+   const groups=()=>nodes(form(),'VStack').filter(n=>n.props.background?.props?.cornerRadius===16)
+   const orderRows=()=>groups()[0].props.children,rowView=id=>orderRows().find(r=>r.props.key===id)
+   const body=row=>nodes(row,'HStack')[0].props
+   const touchRow=row=>nodes(row,'VStack').find(n=>n.props.onTouchGesture).props.onTouchGesture.onEvent
+   const fire=(fn,phase,height=0,width=0,touchId='first')=>fn({phase,touchId,translation:{width,height}})
+   const drag=(from,to)=>{const send=touchRow(orderRows()[from]);fire(send,'began');fire(send,'moved',(to-from)*48);fire(send,'ended',(to-from)*48)}
+   deep(orderRows().map(r=>r.props.key),['cpu','traffic','resources','disk','connections'])
+   assert.equal(nodes(form(),'ReorderableForEach').length,0)
+   assert.ok(!text(form()).includes('长按一行')&&!text(form()).includes('并排的卡片')&&!text(form()).includes('更改自动保存'))
+   assert.ok(text(form()).includes('排列顺序')&&text(form()).includes('显示卡片'))
    const checkDividers=()=>{
-     const groups=nodes(form(),'VStack').filter(n=>n.props.background?.props?.cornerRadius===16)
-     assert.equal(groups.length,2)
-     for(const g of groups){assert.equal(g.props.spacing,0);assert.equal(g.props.background.props.fill,home.CARD_BG);assert.equal(g.props.padding.horizontal,14)}
-     assert.equal(nodes(groups[0],'ReorderableForEach').length,1)
-     const orderRows=reorder().data.map(x=>rowView(x.id)),switchRows=groups[1].props.children
-     deep(orderRows.map(r=>nodes(r,'Divider').length),[1,1,1,1,0]);deep(switchRows.map(r=>nodes(r,'Divider').length),[1,1,1,1,1,1,0])
-     for(const row of [...orderRows,...switchRows]){assert.equal(row.props.spacing,0);assert.equal(row.props.background,undefined);assert.equal(row.props.children[0].props.frame.minHeight,48)}
+     assert.equal(groups().length,2)
+     for(const g of groups()){assert.equal(g.props.spacing,0);assert.equal(g.props.background.props.fill,home.CARD_BG);assert.equal(g.props.padding.horizontal,14)}
+     deep(orderRows().map(r=>nodes(r,'Divider').length),[1,1,1,1,0])
+     const switchRows=groups()[1].props.children
+     deep(switchRows.map(r=>nodes(r,'Divider').length),[1,1,1,1,1,1,0])
+     for(const row of switchRows){assert.equal(row.props.spacing,0);assert.equal(row.props.background,undefined);assert.equal(row.props.children[0].props.frame.minHeight,48)}
    }
    checkDividers()
-   for(const {id} of reorder().data){
-     const row=rowView(id);assert.ok(nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
+   for(const row of orderRows()){
+     assert.ok(nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
      assert.ok(!nodes(row,'Button').some(n=>['上移','下移'].includes(n.props.title)))
-     assert.ok(row.props.modifiers.steps.some(s=>s[0]==='contentShape'&&s[1].kind==='dragPreview'))
+     assert.equal(row.props.frame.height,48);assert.equal(body(row).frame.maxWidth,'infinity')
    }
-   const original=reorder();drag(0,4);deep(ids(),['up','down','ram','load','disk','connections','cpu'])
-   original.onMove([0],1);assert.equal(ids().at(-1),'cpu');drag(4,0);deep(ids(),initial)
+   const originalTimers={setTimeout:context.setTimeout,clearTimeout:context.clearTimeout},delays=new Map()
+   context.setTimeout=(fn,ms)=>{assert.equal(ms,350);delays.set(1,fn);return 1};context.clearTimeout=id=>delays.delete(id)
+   try{
+     const original=rowView('connections'),send=touchRow(original)
+     fire(send,'began');fire(send,'moved',-20);assert.equal(delays.size,0);fire(send,'ended',-48);deep(ids(),initial)
+     fire(send,'began');delays.get(1)();fire(send,'moved',-51,112)
+     const moving=rowView('connections');assert.equal(form().props.scrollDisabled,true);assert.equal(moving.props.zIndex,1)
+     deep(body(moving).frame,body(original).frame);deep(body(moving).offset,{x:0,y:-51});deep(body(rowView('disk')).offset,{x:0,y:48})
+     assert.equal(body(moving).scaleEffect,undefined);assert.equal(moving.props.scaleEffect,undefined);assert.equal(nodes(moving,'Text')[0].props.font,15)
+     fire(send,'ended',-51,0,'other');deep(ids(),initial);assert.equal(form().props.scrollDisabled,true)
+     fire(send,'cancelled');deep(ids(),initial);assert.equal(form().props.scrollDisabled,false)
+     fire(send,'began');delays.get(1)();fire(send,'moved',-600);deep(body(rowView('connections')).offset,{x:0,y:-192})
+     emitScene('background');fire(send,'ended',-600);emitScene('active');deep(ids(),initial);assert.equal(form().props.scrollDisabled,false)
+     fire(send,'began');const delayed=delays.get(1);form().props.onDisappear();delayed();assert.equal(delays.size,0);form().props.onAppear();assert.equal(form().props.scrollDisabled,false)
+   }finally{Object.assign(context,originalTimers)}
+   drag(0,4);deep(ids(),['up','down','ram','load','disk','connections','cpu']);drag(4,0);deep(ids(),initial)
    drag(0,1);drag(4,3);checkDividers()
    button(rowView('traffic'),'交换上传 · 下载').props.action();button(rowView('resources'),'交换内存 · 负载').props.action()
    deep(ids(),['down','up','cpu','load','ram','connections','disk'])
