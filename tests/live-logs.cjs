@@ -29,8 +29,10 @@ api.openCoreLogs=async(owner,signal)=>{
  return {body:{getReader:()=>s}}
 }
 const last=()=>streams.at(-1),page=(owner=c)=>render(LiveLogsPage,{c:owner})
-const rows=tree=>nodes(nodes(tree,'LazyVStack')[0],'Text').map(text).filter(s=>s.startsWith('['))
-const tap=(title,owner=c)=>button(page(owner),title).props.action()
+const rows=tree=>nodes(nodes(tree,'LazyVStack')[0],'Text').map(n=>{
+ const raw=text(n);assert.match(raw,/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] \[/);return raw.slice(22)
+})
+const tap=(title,owner=c)=>{const t=page(owner);return button(title==='清空'?t.props.toolbar.topBarTrailing:t,title).props.action()}
 function stopped(s){assert.ok(s.signal.aborted);assert.equal(s.cancelled,1);assert.equal(s.released,1)}
 async function mount(next='ok'){
  unmount();assert.equal(sceneListeners.size,0);assert.equal(timers.size,0)
@@ -47,11 +49,19 @@ async function mount(next='ok'){
   for(let i=0;i<raw.length;i++)await s.send(raw.slice(i,i+1),!!(i%2))
   assert.equal(timers.size,1);assert.ok([...timers.values()][0].ms>=250);assert.equal(rows(page()).length,0)
   tick();assert.deepEqual(rows(page()),['[WARNING] Beta','[INFO] 中文🙂 Private_A'])
-  assert.equal(timers.size,0);assert.ok(text(page()).includes('匹配 2 / 2 条'))
+  assert.equal(timers.size,0);assert.ok(text(page()).includes('共 2 条'))
+  const t=page(),sections=nodes(t,'Section');assert.equal(t.type,'Form');assert.equal(t.props.scrollContentBackground,'hidden')
+  assert.equal(t.props.background,'systemGroupedBackground');assert.equal(sections.length,2)
+  assert.ok(sections.every(n=>n.props.listRowBackground.props.fill==='secondarySystemGroupedBackground'))
+  const header=sections[0],body=sections[1];assert.ok(text(header).includes('实时日志'));assert.ok(text(header).includes('更新时间：'))
+  assert.equal(nodes(header,'TextField')[0].props.prompt,'输入关键词');assert.equal(nodes(header,'Picker').length,0)
+  assert.equal(nodes(button(header,'暂停'),'Image')[0].props.systemName,'pause.fill');assert.equal(t.props.toolbar.topBarTrailing.type,'Menu')
+  assert.equal(nodes(body,'LazyVStack')[0].props.spacing,0);assert.equal(nodes(body,'Text').length,2)
+  assert.ok(nodes(body,'Text').every(n=>n.props.font===12&&n.props.foregroundStyle==='label'&&n.props.fixedSize.vertical&&!n.props.background))
  })
  await test('keyword and level combine locally and remain active as new records arrive',async()=>{
   const query=q=>nodes(page(),'TextField')[0].props.onChanged(q)
-  const level=l=>nodes(page(),'Picker')[0].props.onChanged(l)
+  const level=l=>nodes(page().props.toolbar.topBarTrailing,'Picker')[0].props.onChanged(l)
   query('PRIVATE_a');assert.equal(rows(page()).length,1);level('warning');assert.ok(text(page()).includes('没有匹配'))
   await last().send(line('Private_A.','warning')+line('Private_A','error')+line('trace','debug'));tick()
   assert.deepEqual(rows(page()),['[WARNING] Private_A.']);assert.ok(text(page()).includes('匹配 1 / 5 条'))
@@ -97,7 +107,7 @@ async function mount(next='ok'){
   const s=await mount('pending');mode='ok';const other={...c,url:'http://replacement.invalid'}
   page(other);await flush();assert.ok(s.signal.aborted);assert.equal(streams.length,2)
   await last().send(line('replacement'));tick();s.opened.resolve();await flush();stopped(s);assert.equal(s.reads,0)
-  assert.deepEqual(rows(page(other)),['[INFO] replacement']);assert.ok(text(page(other)).includes('已连接'))
+  assert.deepEqual(rows(page(other)),['[INFO] replacement']);assert.ok(text(page(other)).includes('更新时间：'));assert.ok(button(page(other),'暂停'))
  })
  await test('safe open/read errors, missing stream, failed Data conversion and EOF offer explicit retry',async()=>{
   await mount('error');assert.ok(text(page()).includes('连接中断'));assert.ok(!text(page()).includes('PRIVATE'))

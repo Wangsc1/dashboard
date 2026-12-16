@@ -1,4 +1,4 @@
-import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
+import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Menu, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
 import { Controller, NikkiLogKind, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
 import { useDetailPage } from "./router-details"
 import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
@@ -118,7 +118,13 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
 const LIVE_LIMIT=200, LINE_BYTES=8192, BATCH_MS=350
 const LEVELS=[["all","全部"],["debug","调试"],["info","信息"],["warning","警告"],["error","错误"]]
 interface LiveLine { type:string; payload:string }
-interface LiveRow extends LiveLine { id:number }
+interface LiveRow extends LiveLine { id:number; receivedAt:number; display:string }
+function liveRow(line:LiveLine,id:number):LiveRow {
+  const receivedAt=Date.now(),date=new Date(receivedAt)
+  const pad=(n:number)=>String(n).padStart(2,"0")
+  const stamp=`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  return {...line,id,receivedAt,display:`[${stamp}] [${line.type.toUpperCase()}] ${line.payload}`}
+}
 type LiveStatus="连接中"|"已连接"|"已暂停"|"连接中断"
 
 // Split NDJSON at LF bytes before UTF-8 decoding. A split character is never decoded
@@ -228,7 +234,7 @@ export function LiveLogsPage({c}:{c:Controller}){
       const s:LiveStream={abort:new AbortController(),parser:liveParser(line=>{
         if(line){
           if(rows.length===LIVE_LIMIT)rows.shift()
-          rows.push({...line,id:++seq})
+          rows.push(liveRow(line,++seq))
         }else skipped++
         if(s.timer===undefined)s.timer=setTimeout(()=>{
           s.timer=undefined
@@ -259,26 +265,39 @@ export function LiveLogsPage({c}:{c:Controller}){
   const action=failed?"重试":paused?"继续":"暂停"
   const appear=()=>{page.onAppear();owner.appeared=true;owner.sync()}
   const disappear=()=>{owner.appeared=false;page.onDisappear();owner.sync()}
-  return <VStack preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="实时日志" navigationBarTitleDisplayMode="inline" spacing={10} padding={{horizontal:16,top:10}} onAppear={appear} onDisappear={disappear}>
-    <VStack spacing={12} padding={14} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
-      <HStack spacing={12}>
-        <IconBadge icon="waveform.path.ecg" color="systemBlue" size={30}/>
-        <StatusPill text={status} color={failed?"systemRed":paused?"systemOrange":status==="已连接"?"systemGreen":"systemBlue"}/>
-        <Text font={11} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",alignment:"leading"}}>{`最近 ${LIVE_LIMIT} 条`}</Text>
-        <Button title={action} action={()=>{owner.paused=action==="暂停";owner.sync()}}/>
-        <Button title="清空" accessibilityLabel="清空本地日志" action={()=>owner.clear()}/>
+  const last=rows[0]?.receivedAt
+  const count=keyword||level!=="all"?`匹配 ${matches.length} / ${rows.length} 条`:`共 ${rows.length} 条`
+  const toolbar={topBarTrailing:<Menu accessibilityLabel="实时日志选项" label={<Image systemName="ellipsis.circle"/>}>
+    <Picker title="日志等级" pickerStyle="menu" value={level} onChanged={(value:string)=>setFilter({source,query,level:value})}>
+      {LEVELS.map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
+    </Picker>
+    <Button title="清空" accessibilityLabel="清空本地日志" systemImage="trash" action={()=>owner.clear()}/>
+  </Menu>}
+  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="实时日志" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={disappear}>
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+      <HStack spacing={12} padding={{vertical:3}}>
+        <IconBadge icon="waveform.path.ecg" color="systemBlue" size={32}/>
+        <VStack alignment="leading" spacing={3} frame={{maxWidth:"infinity",alignment:"leading"}}>
+          <HStack spacing={6}>
+            <Text font={15} fontWeight="semibold" foregroundStyle="label">实时日志</Text>
+            {status!=="已连接"?<StatusPill text={status} color={failed?"systemRed":paused?"systemOrange":"systemBlue"} dot={false}/>:null}
+          </HStack>
+          <Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.75}>{last!==undefined?`更新时间：${new Date(last).toLocaleString()}`:status==="已连接"?"已连接 · 等待日志":"尚未收到日志"}</Text>
+        </VStack>
+        <Button accessibilityLabel={action} buttonStyle="plain" action={()=>{owner.paused=action==="暂停";owner.sync()}}>
+          <HStack spacing={4} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.12,0.22)}/>}>
+            <Image systemName={failed?"arrow.clockwise":paused?"play.fill":"pause.fill"} font={12} fontWeight="semibold" foregroundStyle="systemBlue"/>
+            <Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue">{action}</Text>
+          </HStack>
+        </Button>
       </HStack>
-      {logSearch(query,value=>setFilter({source,level,query:value}),`匹配 ${matches.length} / ${rows.length} 条`)}
-      <Picker title="日志等级" pickerStyle="segmented" value={level} onChanged={(value:string)=>setFilter({source,query,level:value})}>
-        {LEVELS.map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
-      </Picker>
+      {logSearch(query,value=>setFilter({source,level,query:value}),level==="all"?count:`${LEVELS.find(([id])=>id===level)?.[1]} · ${count}`)}
       {view.source===source&&view.skipped?<Text font={12} foregroundStyle="systemOrange">{`已跳过 ${view.skipped} 条无效或过长的日志`}</Text>:null}
-    </VStack>
-    <ScrollView>
-      <LazyVStack alignment="leading" spacing={6}>
-        {matches.map(row=><Text key={row.id} font={12} foregroundStyle={row.type==="error"?"systemRed":row.type==="warning"?"systemOrange":row.type==="debug"?"secondaryLabel":"label"} frame={{maxWidth:"infinity",alignment:"leading"}} padding={10} background={<RoundedRectangle cornerRadius={10} fill={CARD_BG}/>}>{`[${row.type.toUpperCase()}] ${row.payload}`}</Text>)}
-        {!matches.length?<Text font={13} foregroundStyle="secondaryLabel" padding={12}>{rows.length?"没有匹配的日志":failed?"无法读取实时日志，请重试":paused?"已暂停接收":"等待日志…"}</Text>:null}
-      </LazyVStack>
-    </ScrollView>
-  </VStack>
+    </Section>
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+      {matches.length?<ScrollView><LazyVStack alignment="leading" spacing={0} padding={{vertical:4}}>
+        {matches.map(row=><Text key={row.id} font={12} foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}} frame={{maxWidth:"infinity",alignment:"leading"}}>{row.display}</Text>)}
+      </LazyVStack></ScrollView>:<Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{rows.length?"没有匹配的日志":failed?"无法读取实时日志，请重试":paused?"已暂停接收":"等待日志…"}</Text>}
+    </Section>
+  </Form>
 }
