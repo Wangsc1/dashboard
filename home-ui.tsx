@@ -2,7 +2,7 @@ import { AppEvents, Circle, Divider, HStack, VStack, Text, Image, RoundedRectang
 import { Overview, WrtInfo, fmtBytes, fmtSpeed, fmtUptime } from "./api"
 import { CpuUsage, OverviewHistory } from "./openwrt-metrics"
 import { InlineCanvasPlot, effectiveTheme } from "./plot-view"
-import { getPreferences, subscribePreferences } from "./preferences"
+import { getPreferences, HomeCardId, HomeLayout, homeRowCards, subscribePreferences } from "./preferences"
 export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(shown: boolean) => void> }): "light" | "dark" {
   const [theme, setTheme] = useState(() => getPreferences().theme)
   const system = useColorScheme()
@@ -169,7 +169,7 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
     </ZStack>
   </HomeCard>
 }
-export function TrafficCard({heading,rate,total,history,tone,running}:{heading:string;rate?:number;total?:number;history:number[];tone:string;running:boolean}) {
+export function TrafficCard({heading,rate,total,history,tone,running,fullWidth=false}:{heading:string;rate?:number;total?:number;history:number[];tone:string;running:boolean;fullWidth?:boolean}) {
   const parts=rate===undefined?undefined:fmtSpeed(rate).split(' '),value=parts?Number(parts[0]):undefined,unit=parts?" "+parts.slice(1).join(' '):""
   const shown=value===undefined||!Number.isFinite(value)?"--":value.toFixed(value<100?1:0)
   return <HomeCard>
@@ -178,7 +178,7 @@ export function TrafficCard({heading,rate,total,history,tone,running}:{heading:s
       <Text font={15} fontWeight="semibold" lineLimit={1} fixedSize={{horizontal:true,vertical:false}}>{heading}</Text>
       <Text font={14} fontWeight="semibold" foregroundStyle={tone} monospacedDigit lineLimit={1} minScaleFactor={0.65} frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{`${shown}${unit}`}</Text>
     </HStack>
-    <GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={PLOT_HALF_W}/>
+    <GridPlot samples={history} tone={tone} plotHeight={66} area running={running} plotWidth={fullWidth?PLOT_FULL_W:PLOT_HALF_W}/>
     <HStack spacing={4}><Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{`已用 ${total===undefined?'--':fmtBytes(total)}`}</Text><Spacer/></HStack>
   </HomeCard>
 }
@@ -268,7 +268,32 @@ export function HomeConnectionsCard({count,onOpen}:{count?:number;onOpen?:()=>vo
     </HStack>
   </HomeCard>
 }
-export function HomeDashboard({overview,histories,running,cpuFlipped=false,onToggleCpu}:{overview:Overview|null;histories:OverviewHistory;running:boolean;cpuFlipped?:boolean;onToggleCpu?:()=>void}) {
-  const w=overview?.wrt
-  return <VStack spacing={14}><CpuCard w={w} history={histories.cpu.cpu??[]} running={running} flipped={cpuFlipped} onFlip={onToggleCpu}/><HStack spacing={14} alignment="top"><TrafficCard heading="上传" rate={overview?.traffic.up} total={overview?.upTotal} history={histories.up} tone="#2dbf82" running={running}/><TrafficCard heading="下载" rate={overview?.traffic.down} total={overview?.downTotal} history={histories.down} tone="#27b1cf" running={running}/></HStack><HStack spacing={14} alignment="top" background={<HStack spacing={14}><RoundedRectangle cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/><RoundedRectangle cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/></HStack>}><RamCard w={w}/><LoadCard w={w}/></HStack><DiskCard w={w}/></VStack>
+export function HomeDashboard({ overview, histories, running, cpuFlipped = false, onToggleCpu, onOpenConnections, layout = getPreferences().homeLayout }: {
+  overview: Overview | null; histories: OverviewHistory; running: boolean; cpuFlipped?: boolean
+  onToggleCpu?: () => void; onOpenConnections?: () => void; layout?: HomeLayout
+}) {
+  const w = overview?.wrt
+  function card(id: HomeCardId, fullWidth: boolean) {
+    switch (id) {
+      case "cpu": return <CpuCard key={id} w={w} history={histories.cpu.cpu ?? []} running={running} flipped={cpuFlipped} onFlip={onToggleCpu}/>
+      case "up": return <TrafficCard key={id} heading="上传" rate={overview?.traffic.up} total={overview?.upTotal} history={histories.up} tone="#2dbf82" running={running} fullWidth={fullWidth}/>
+      case "down": return <TrafficCard key={id} heading="下载" rate={overview?.traffic.down} total={overview?.downTotal} history={histories.down} tone="#27b1cf" running={running} fullWidth={fullWidth}/>
+      case "ram": return <RamCard key={id} w={w}/>
+      case "load": return <LoadCard key={id} w={w}/>
+      case "disk": return <DiskCard key={id} w={w}/>
+      case "connections": return <HomeConnectionsCard key={id} count={overview?.connCount} onOpen={onOpenConnections}/>
+    }
+  }
+  return <VStack spacing={14}>{layout.order.map(row => {
+    const visible = homeRowCards(layout, row).filter(id => !layout.hidden.includes(id))
+    if (!visible.length) return null
+    if (row !== "traffic" && row !== "resources") return card(visible[0], true)
+    // Compact cards share a row-height background; paint only occupied columns.
+    const background = row === "resources" ? <HStack spacing={14}>{visible.map(id =>
+      <RoundedRectangle key={id} cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>
+    )}</HStack> : undefined
+    return <HStack key={row} spacing={14} alignment="top" background={background}>
+      {visible.map(id => card(id, visible.length === 1))}
+    </HStack>
+  })}</VStack>
 }

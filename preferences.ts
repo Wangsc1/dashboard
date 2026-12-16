@@ -1,3 +1,26 @@
+const HOME_ROWS = {
+  cpu: ["cpu"], traffic: ["up", "down"], resources: ["ram", "load"], disk: ["disk"], connections: ["connections"],
+} as const
+export type HomeRow = keyof typeof HOME_ROWS
+export type HomeCardId = typeof HOME_ROWS[HomeRow][number]
+export interface HomeLayout { order: HomeRow[]; hidden: HomeCardId[]; reversed: HomeRow[] }
+const HOME_ORDER = Object.keys(HOME_ROWS) as HomeRow[]
+const HOME_CARDS = Object.values(HOME_ROWS).flat()
+
+// Keep hidden cards in their original slots so showing one never resets the order.
+export function homeRowCards(layout: HomeLayout, row: HomeRow): HomeCardId[] {
+  const cards = [...HOME_ROWS[row]]
+  return layout.reversed.includes(row) ? cards.reverse() : cards
+}
+function normalizeHomeLayout(layout: HomeLayout): HomeLayout {
+  const order = Array.isArray(layout.order) ? layout.order.filter(row => HOME_ORDER.includes(row)) : []
+  const hidden = HOME_CARDS.filter(card => Array.isArray(layout.hidden) && layout.hidden.includes(card))
+  const reversed = HOME_ORDER.filter(row => HOME_ROWS[row].length > 1 && Array.isArray(layout.reversed) && layout.reversed.includes(row))
+  return { order: [...new Set([...order, ...HOME_ORDER])], hidden: hidden.length === HOME_CARDS.length ? [] : hidden, reversed }
+}
+function copyHomeLayout({ order, hidden, reversed }: HomeLayout): HomeLayout {
+  return { order: [...order], hidden: [...hidden], reversed: [...reversed] }
+}
 
 export interface Preferences {
   theme: "system" | "light" | "dark"; connectionStyle: "standard" | "compact"; proxyStyle: "list" | "compact"
@@ -5,6 +28,7 @@ export interface Preferences {
   showHidden: boolean; customIcons: boolean; groupIcons: Record<string, string>
   disconnectOnSwitch: boolean; interruptOnRuleDisable: boolean
   defaultPage: "overview" | "proxies" | "rules" | "connections" | "more"
+  homeLayout: HomeLayout
   nestedDelay: boolean; nodeSort: "default" | "delay" | "name" | "nameDesc" | "delayDesc"; showGlobal: boolean
   headersEnabled: boolean; requestTimeout: number; testURL: string; testTimeout: number; logLimit: number; detailedAPI: boolean
 }
@@ -12,6 +36,7 @@ export const DEFAULTS: Preferences = {
   theme: "system", connectionStyle: "standard", proxyStyle: "list", collapseGesture: false,
   delayGreen: 240, delayRed: 500, showHidden: false, customIcons: true, groupIcons: {},
   disconnectOnSwitch: false, interruptOnRuleDisable: false, defaultPage: "overview",
+  homeLayout: { order: [...HOME_ORDER], hidden: [], reversed: [] },
   headersEnabled: true, nestedDelay: false, nodeSort: "default", showGlobal: false, requestTimeout: 8,
   testURL: "https://www.gstatic.com/generate_204", testTimeout: 5000, logLimit: 500, detailedAPI: false,
 }
@@ -23,7 +48,7 @@ export function subscribePreferences(fn: () => void) { listeners.add(fn); return
 let preferenceSnapshot: Preferences | undefined
 export function getPreferences(): Preferences {
   if (!preferenceSnapshot) preferenceSnapshot = normalizePreferences(Storage.get<Partial<Preferences>>(KEY) ?? {})
-  return { ...preferenceSnapshot, groupIcons: { ...preferenceSnapshot.groupIcons } }
+  return { ...preferenceSnapshot, groupIcons: { ...preferenceSnapshot.groupIcons }, homeLayout: copyHomeLayout(preferenceSnapshot.homeLayout) }
 }
 export function normalizePreferences(raw: Partial<Preferences>): Preferences {
   const p = { ...DEFAULTS }
@@ -39,6 +64,7 @@ export function normalizePreferences(raw: Partial<Preferences>): Preferences {
   }
   if (p.delayGreen >= p.delayRed) { p.delayGreen = DEFAULTS.delayGreen; p.delayRed = DEFAULTS.delayRed }
   if (!/^https?:\/\/[^\s]+$/i.test(p.testURL) || /https?:\/\/[^/]*@/i.test(p.testURL)) p.testURL = DEFAULTS.testURL
+  p.homeLayout = normalizeHomeLayout(p.homeLayout)
   if (Array.isArray(p.groupIcons) || typeof p.groupIcons !== "object") p.groupIcons = {}
   p.groupIcons = Object.fromEntries(Object.entries(p.groupIcons).filter(([k, v]) => k.length <= 200 && typeof v === "string" && /^[A-Za-z0-9.]+$/.test(v)))
   return p

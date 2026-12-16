@@ -13,6 +13,36 @@ export function sortedNodes(g: Group, delays = g.delays) {
   return xs
 }
 
+export type ConnectionAxis = "device" | "host" | "node" | "path"
+export type TransferMetric = "traffic" | "down" | "up" | "downSpeed" | "upSpeed" | "count"
+export interface ConnectionBucket {
+  key:string; title:string; path:string[]; items:Conn[]; down:number; up:number; downSpeed:number; upSpeed:number
+}
+export function groupConnections(xs:Conn[],axis:ConnectionAxis,labels:Record<string,string>) {
+  const groups=new Map<string,ConnectionBucket>()
+  for(const x of xs){
+    const device=x.sourceIP||"来源未提供",host=x.host&&x.host!=="-"?x.host.toLowerCase():"目标未提供"
+    // loadConnections reverses Mihomo's chain; the last hop is the actual outbound.
+    const chain=x.chains??[],node=chain[chain.length-1]||"出口未提供"
+    const key=axis==="path"?JSON.stringify([device,chain,host]):axis==="device"?device:axis==="node"?node:host
+    let group=groups.get(key)
+    if(!group){
+      const source=labels[device]?`${labels[device]} · ${device}`:device
+      const path=axis==="path"?[source,...(chain.length?chain:[node]),host]:[]
+      group={key,title:axis==="device"?source:axis==="path"?host:key,path,items:[],down:0,up:0,downSpeed:0,upSpeed:0}
+      groups.set(key,group)
+    }
+    group.items.push(x);group.down+=x.down;group.up+=x.up;group.downSpeed+=x.downSpeed??0;group.upSpeed+=x.upSpeed??0
+  }
+  return Array.from(groups.values())
+}
+export function transferValue(group:ConnectionBucket,metric:TransferMetric) {
+  return metric==="traffic"?group.up+group.down:metric==="count"?group.items.length:group[metric]
+}
+export function rankTransfers(groups:ConnectionBucket[],metric:TransferMetric) {
+  return [...groups].sort((a,b)=>transferValue(b,metric)-transferValue(a,metric)||a.title.localeCompare(b.title))
+}
+
 export class ConnectionHistory {
   active: Conn[] = []; closed: Conn[] = []; private at = 0
   sample(xs: Conn[], at: number) {

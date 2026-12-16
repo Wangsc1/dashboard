@@ -830,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.157'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.158'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1367,8 +1367,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       for(const width of [320,374,430])for(const intrinsic of [100,width,1000]){const result=panelWidth(steps,width,intrinsic);assert.equal(result.reported,width);assert.equal(result.painted,width);assert.equal(result.contentProposal,width-2*inset)}
     }
     const bentoCards=nodes(tree,'HStack').filter(n=>n.props.modifiers?.steps?.some(s=>s[0]==='background'&&s[1]?.props?.cornerRadius===16&&s[1]?.props?.fill==='secondarySystemGroupedBackground'))
-    assert.equal(bentoCards.length,4)
-    assert.deepEqual(bentoCards.map(t=>nodes(t,'Image')[0].props.systemName),['slider.horizontal.3','gearshape','icloud.and.arrow.down','list.bullet'])
+    assert.equal(bentoCards.length,6)
+    assert.deepEqual(bentoCards.map(t=>nodes(t,'Image')[0].props.systemName),['slider.horizontal.3','gearshape','icloud.and.arrow.down','list.bullet','globe','waveform'])
     assert.ok(!text(tree).includes('网页访问'))
     assert.ok(!nodes(tree,'NavigationLink').some(l=>l.props.destination?.type===pages.ManagementPage&&l.props.destination?.props.kind==='log'))
     assert.ok(!nodes(tree,'NavigationLink').some(l=>l.props.destination?.type===ui.LogsPage));for(const removed of ['全局配置','设置（控制器管理）','脚本安全日志'])assert.ok(!text(tree).includes(removed));const wrapper=render(app.MorePage,{active:c,selected:false,onChanged(){}},true);assert.equal(wrapper.props.settings,undefined)

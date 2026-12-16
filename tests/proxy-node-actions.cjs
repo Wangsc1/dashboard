@@ -142,7 +142,7 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
   try{
    calls.length=0;view.render({c:device,name:'display-group',target});await settle();let t=view.render();assert.equal(calls.length,2)
    const words=text(t);assert.ok(!/最近探测结果不是|仅进入页面|仅展示前20条/.test(words));for(const value of ['Subscription A','actual-node','XUDP','TFO','MPTCP','最近探测','存活','当前连接流量','22',api.fmtBytes(2200),api.fmtBytes(4400),api.fmtBytes(6600)])assert.ok(words.includes(value),value)
-   assert.ok(!/延迟历史|98765|NEVER|最高上传|最近错误/.test(words));assert.ok(words.includes('target-19.invalid'));assert.ok(!words.includes('target-20.invalid'))
+   assert.ok(!/NEVER|最高上传|最近错误/.test(words));assert.ok(words.includes('延迟历史')&&words.includes('98765 ms'));assert.ok(words.includes('target-19.invalid'));assert.ok(!words.includes('target-20.invalid'))
    view.render();await settle();assert.equal(calls.length,2,'rerender does not poll')
    failConnections=true;button(t,'刷新快照').props.action();t=view.render();await settle();t=view.render();assert.ok(text(t).includes('Shadowsocks'));assert.ok(text(t).includes('连接快照读取失败'));assert.ok(!text(t).includes('总计'))
    failConnections=false;failDetail=true;button(t,'重试连接快照').props.action();view.render();await settle();t=view.render();assert.ok(text(t).includes('HTTP 404'));assert.ok(text(t).includes('当前连接流量'));assert.ok(text(t).includes('22'))
@@ -162,14 +162,14 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
  })
  await test('native detail unknown fields, HTTP error and late completion safety',async()=>{
   const a=owner(pages.ProxyNodeDetailPage);responder=()=>({body:{type:'VMess',udp:true,alive:false}})
-  let t=a.render({c:device,name});await settle();t=a.render();assert.equal(t.props.navigationTitle,name);assert.ok(text(t).includes('UDP 转发'));assert.ok(text(t).includes('支持'));assert.ok(text(t).includes('最近探测状态'));assert.ok(text(t).includes('未存活'));assert.ok(!/延迟历史|最高|最近错误/.test(text(t)))
+  let t=a.render({c:device,name});await settle();t=a.render();assert.equal(t.props.navigationTitle,name);assert.ok(text(t).includes('UDP 转发'));assert.ok(text(t).includes('支持'));assert.ok(text(t).includes('最近探测状态'));assert.ok(text(t).includes('未存活'));assert.ok(text(t).includes('内核未提供探测记录'));assert.ok(!/最高|最近错误/.test(text(t)))
   assert.equal(t.type,'ScrollView');assert.equal(t.props.background,'systemGroupedBackground');assert.ok(['light','dark'].includes(t.props.preferredColorScheme))
   const box=nodes(t,'VStack').find(n=>n.props.background?.type==='RoundedRectangle'&&text(n).includes('代理类型'));assert.ok(box);assert.equal(box.props.background.props.fill,'secondarySystemGroupedBackground');assert.equal(box.props.background.props.cornerRadius,18)
   assert.equal(nodes(box,'Divider').length,2);assert.equal(nodes(box,'HStack').length,3)
   const rows=nodes(box,'HStack');assert.equal(text(rows[0].props.children[0]),'代理类型');assert.equal(text(rows[0].props.children.at(-1)),'VMess');assert.equal(rows[0].props.children.at(-1).props.foregroundStyle,'secondaryLabel')
   assert.equal(text(rows[1].props.children[0]),'UDP 转发');assert.equal(text(rows[1].props.children.at(-1)),'支持');assert.equal(rows[1].props.children.at(-1).props.foregroundStyle,'secondaryLabel')
   assert.equal(text(rows[2].props.children[0]),'最近探测状态');assert.equal(text(rows[2].props.children.at(-1)),'未存活');a.close()
-  for(const udp of [undefined,false]){const view=owner(pages.ProxyNodeDetailPage);responder=()=>({body:{udp,history:[{delay:99}],xudp:true,alive:true}});view.render({c:device,name});await settle();const tree=view.render();assert.ok(text(tree).includes(udp===false?'不支持':'内核未提供'));assert.ok(!/延迟历史|99/.test(text(tree)));view.close()}
+  for(const udp of [undefined,false]){const view=owner(pages.ProxyNodeDetailPage);responder=()=>({body:{udp,history:[{delay:99}],xudp:true,alive:true}});view.render({c:device,name});await settle();const tree=view.render();assert.ok(text(tree).includes(udp===false?'不支持':'内核未提供'));assert.ok(text(tree).includes('平均 99 ms'));assert.equal(nodes(tree,'SVG').length,1);view.close()}
   for(const kind of ['failure','unmount','disappear','source']){
    const b=owner(pages.ProxyNodeDetailPage),wait=deferred();responder=()=>({wait:wait.promise,status:kind==='failure'?404:200,body:{type:'OLD-DETAIL'}})
    let view=b.render({c:device,name});await settle()

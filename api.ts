@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.157"
+export const VERSION = "1.158"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -13,9 +13,21 @@ export interface Controller {
 export interface ControllerInput { id?: string; name: string; host: string; port: number; https: boolean; username: string; plugin: Plugin; auto: boolean; cport: number }
 export interface ProxyTestTarget { name: string; provider?: string; type?: string }
 export interface Group { name: string; type: string; now: string; all: string[]; delays: Record<string, number>; types?: Record<string, string>; hidden?: boolean; icon?: string; testUrl?: string; testTargets?: Record<string, ProxyTestTarget> }
-export interface Conn { id: string; host: string; src: string; dst: string; network: string; rule: string; chain: string; up: number; down: number; start: number; upSpeed?: number; downSpeed?: number; ruleType?: string; rulePayload?: string; sourceIP?: string; inboundType?: string; chains?: string[]; closedAt?: number }
+export interface ConnectionInfo {
+  sniffHost?: string; process?: string; processPath?: string; dnsMode?: string; inboundName?: string
+  destinationGeoIP?: string; destinationIPASN?: string; remoteDestination?: string
+}
+function connectionInfo(meta:any):ConnectionInfo|undefined {
+  const info:ConnectionInfo={}
+  for(const key of ["sniffHost","process","processPath","dnsMode","inboundName","destinationGeoIP","destinationIPASN","remoteDestination"] as const){
+    const v=meta[key],value=Array.isArray(v)?v.filter(x=>typeof x==="string").join(" · "):v
+    if(typeof value==="string"&&value.trim())info[key]=value.trim()
+  }
+  return Object.keys(info).length?info:undefined
+}
+export interface Conn { info?:ConnectionInfo; id: string; host: string; src: string; dst: string; network: string; rule: string; chain: string; up: number; down: number; start: number; upSpeed?: number; downSpeed?: number; ruleType?: string; rulePayload?: string; sourceIP?: string; inboundType?: string; chains?: string[]; closedAt?: number }
 // index/disabled come from Mihomo GET /rules (index, extra.disabled); absent on kernels without rule toggling.
-export interface Rule { type: string; payload: string; proxy: string; index?: number; disabled?: boolean }
+export interface Rule { hitCount?:number; hitAt?:number; type: string; payload: string; proxy: string; index?: number; disabled?: boolean }
 export interface Traffic { up: number; down: number; upTotal?: number; downTotal?: number }
 export interface WrtInfo { model: string; release: string; uptime: number; load: number[]; memTotal: number; memFree?: number; wan: string; target?: string; kernel?: string; cpu?: number; cpus?: CpuUsage[]; cpuModel?: string; cpuMeta?: Record<string,CpuMeta>; arch?: string; temperature?: number; disk?: DiskUsage | null }
 export interface Overview { version: string; mode: string; traffic: Traffic; upTotal: number; downTotal: number; connCount: number; wrt?: WrtInfo; mem?: number }
@@ -710,6 +722,36 @@ export function joinHostPort(ip: unknown, port: unknown): string {
   if (!p) return h
   return h.includes(":") && !h.startsWith("[") ? `[${h}]:${p}` : `${h}:${p}`
 }
+export interface ExitInfo { ip:string; location:string; isp:string; asn:string }
+export async function checkPhoneExit(signal:AbortController["signal"]):Promise<ExitInfo> {
+  const response=await fetch("https://ipwho.is/",{headers:{},signal,timeout:10,handleRedirect:async()=>null})
+  if(!response.ok)throw new Error("出口检测失败")
+  const data=JSON.parse(await response.text())
+  const field=(v:unknown)=>typeof v==="string"?v.trim().slice(0,120):""
+  const ip=field(data?.ip),blocks=ip.split(":"),compressed=ip.includes("::")
+  const v4=ip.split(".").length===4&&ip.split(".").every(v=>/^\d{1,3}$/.test(v)&&Number(v)<=255)
+  const v6=/^[a-f0-9:]+$/i.test(ip)&&!ip.includes(":::")&&ip.split("::").length<=2&&blocks.every(v=>v.length<=4)&&
+    (compressed?blocks.filter(Boolean).length<8:blocks.length===8&&blocks.every(Boolean))
+  if(data?.success!==true||!(v4||v6))throw new Error("未获得有效的公网地址")
+  const location=Array.from(new Set([data.country,data.region,data.city].map(field).filter(Boolean))).join(" · ")
+  const asn=data.connection?.asn
+  return {ip,location,isp:field(data.connection?.isp)||field(data.connection?.org),asn:Number.isSafeInteger(asn)&&asn>0?`AS${asn}`:""}
+}
+
+export async function openCoreLogs(owner:Controller,signal:AbortController["signal"]):Promise<any> {
+  const key=overviewSource(owner),c=await cc(owner)
+  if(signal.aborted||key!==overviewSource(owner))throw new Error("读取已取消")
+  assertControllerEndpointCurrent(c)
+  const meta=resolvedClashMeta.get(c),secret=meta?meta.secret:getSecret(c.id),headers:Record<string,string>=customHeaders()
+  if(secret)headers.Authorization="Bearer "+secret
+  const response=await fetch(c.url+"/logs?level=debug",{method:"GET",headers,signal,timeout:300,allowInsecureRequest:true,handleRedirect:async()=>null})
+  if(!response.ok||signal.aborted||!response.body?.getReader){
+    try{await response.body?.cancel()}catch{}
+    throw new Error("日志流不可用")
+  }
+  return response
+}
+
 export async function loadConnections(c0: Controller, signal?: AbortController["signal"]): Promise<Conn[]> {
   const c = await cc(c0)
   if (signal?.aborted) throw new Error("Connection read cancelled")
@@ -721,7 +763,7 @@ export async function loadConnections(c0: Controller, signal?: AbortController["
     return (j.connections ?? []).map((x: any): Conn => {
       const m = x.metadata ?? {}
       return {
-        sourceIP: String(m.sourceIP ?? ""), inboundType: String(m.type ?? ""), chains: (x.chains ?? []).slice().reverse().map(String),
+        info: connectionInfo(m), sourceIP: String(m.sourceIP ?? ""), inboundType: String(m.type ?? ""), chains: (x.chains ?? []).slice().reverse().map(String),
         id: String(x.id), host: String(m.host || m.destinationIP || "-"), src: joinHostPort(m.sourceIP, m.sourcePort),
         dst: joinHostPort(m.destinationIP, m.destinationPort), network: String(m.network ?? "").toUpperCase(),
         rule: [x.rule, x.rulePayload].filter(Boolean).join(" · "), ruleType: String(x.rule ?? ""), rulePayload: String(x.rulePayload ?? ""), chain: (x.chains ?? []).slice().reverse().join(" → "),
@@ -752,6 +794,9 @@ export async function loadRules(c0: Controller): Promise<Rule[]> {
     const j = await http(c, "/rules")
     return (j.rules ?? []).map((r: any) => {
       const rule: Rule = { type: String(r.type), payload: String(r.payload ?? ""), proxy: String(r.proxy ?? "") }
+      const count=r.extra?.hitCount,at=typeof r.extra?.hitAt==="string"?Date.parse(r.extra.hitAt):NaN
+      if(Number.isSafeInteger(count)&&count>=0)rule.hitCount=count
+      if(Number.isFinite(at)&&at>0&&count!==0)rule.hitAt=at
       // Only a complete (integer index + boolean extra.disabled) pair means the kernel supports toggling.
       if (Number.isInteger(r.index) && typeof r.extra?.disabled === "boolean") { rule.index = r.index; rule.disabled = r.extra.disabled }
       return rule
@@ -851,11 +896,43 @@ export function delayColor(ms: number | undefined): string {
   return ms < p.delayGreen ? "systemGreen" : ms <= p.delayRed ? "systemOrange" : "systemRed"
 }
 
-export interface Provider { name: string; type: string; vehicleType: string; count: number | null; updatedAt: string; behavior?: string; format?: string }
+export interface Quota { used?:number; total?:number; remaining?:number; expire?:string }
+function quotaBytes(input:unknown):number|undefined {
+  if(typeof input==="number")return Number.isSafeInteger(input)&&input>=0?input:undefined
+  if(typeof input!=="string")return undefined
+  const m=input.trim().match(/^(\d+(?:\.\d+)?)\s*([KMGTPE]?)(?:i?B)?$/i)
+  if(!m)return undefined
+  const bytes=Math.round(Number(m[1])*1024**(" KMGTPE".indexOf(m[2].toUpperCase()||" ")))
+  return Number.isSafeInteger(bytes)?bytes:undefined
+}
+function quota(used:number|undefined,total:number|undefined,expire:unknown,available?:number):Quota|undefined {
+  if(!total)total=undefined
+  const raw=String(expire??"").trim()
+  let date:string|undefined
+  if(/^\d{10}(?:\d{3})?$/.test(raw)){
+    const d=new Date(Number(raw)*(raw.length===10?1000:1))
+    if(d.getTime()>0)date=[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")
+  }else if(/^\d{4}-\d{2}-\d{2}(?:[ T].*)?$/.test(raw)&&raw.slice(0,10)>"1970-01-02"){
+    const d=new Date(raw.slice(0,10)+"T00:00:00Z")
+    if(Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===raw.slice(0,10))date=raw.slice(0,10)
+  }
+  if(!total&&used===undefined&&!date)return undefined
+  const remaining=total===undefined?undefined:available!==undefined&&available<=total?available:used===undefined?undefined:Math.max(0,total-used)
+  return {used,total,remaining,expire:date}
+}
+export function nikkiQuota(s:NikkiSubscription) {
+  return quota(quotaBytes(s.used),quotaBytes(s.total),s.expire,quotaBytes(s.available))
+}
+function providerQuota(info:any) {
+  if(!info)return undefined
+  const up=quotaBytes(info.Upload),down=quotaBytes(info.Download)
+  return quota(up===undefined||down===undefined?undefined:up+down,quotaBytes(info.Total),info.Expire)
+}
+export interface Provider { quota?:Quota; name: string; type: string; vehicleType: string; count: number | null; updatedAt: string; behavior?: string; format?: string }
 export function parseProviders(j: any, kind: "proxies" | "rules"): Provider[] {
   return Object.entries<any>(j?.providers ?? {}).map(([name,p]) => ({ name, type: String(p.type ?? "未提供"), vehicleType: String(p.vehicleType ?? "未提供"),
     count: kind === "proxies" ? (Array.isArray(p.proxies) ? p.proxies.length : null) : (typeof p.ruleCount === "number" ? p.ruleCount : null),
-    updatedAt: typeof p.updatedAt === "string" && Date.parse(p.updatedAt)>0 ? p.updatedAt : "", behavior: p.behavior, format: p.format }))
+    updatedAt: typeof p.updatedAt === "string" && Date.parse(p.updatedAt)>0 ? p.updatedAt : "", behavior: p.behavior, format: p.format, ...(kind==="proxies"&&p.subscriptionInfo?{quota:providerQuota(p.subscriptionInfo)}:{}) }))
 }
 const pendingProviders = new Map<string, Promise<any>>()
 async function fetchProvidersRaw(c: Controller, kind: "proxies" | "rules"): Promise<any> {
@@ -1143,7 +1220,7 @@ export async function queryDNS(c: Controller, name: string, type: string) {
 }
 // Nikki semantics: OpenWrt-nikki 78e1a751, tools/nikki.js + view/nikki/{app,profile,mixin,editor}.js.
 // All bodies, UCI snapshots and drafts stay in memory; never send them to recordEvent/Storage.
-export interface NikkiSubscription { id:string; name:string; url:string; userAgent:string; prefer:string; updated:string; used:string; total:string; expire:string }
+export interface NikkiSubscription { available?:string; id:string; name:string; url:string; userAgent:string; prefer:string; updated:string; used:string; total:string; expire:string }
 export interface NikkiRule { id:string; type:string; matcher:string; node:string; enabled:boolean; noResolve:boolean }
 export interface NikkiFile { key:string; name:string; filename:string; origin:"file"|"subscription"; size:number|null; mtime:number|null }
 export interface NikkiManagement { profile:string; files:NikkiFile[]; subscriptions:NikkiSubscription[]; rules:NikkiRule[]; appendRules:boolean; filesError:boolean }
@@ -1190,7 +1267,7 @@ export async function loadNikkiManagement(c:Controller):Promise<NikkiManagement>
   const [j,local,remote]=await Promise.all([call("uci","get",{config:"nikki"}),call("file","list",{path:"/etc/nikki/profiles"}).catch(()=>null),call("file","list",{path:"/etc/nikki/subscriptions"}).catch(()=>null)])
   if(!j.values||typeof j.values!=="object")return nikkiFail("未能读取 Nikki 配置")
   const vs:any[]=Object.entries(j.values).map(([id,v]:[string,any])=>({...v,".name":id})).sort((a,b)=>(a[".index"]??0)-(b[".index"]??0))
-  const subscriptions:NikkiSubscription[]=vs.filter(x=>x[".type"]==="subscription").map(x=>({id:x[".name"],name:String(x.name||x[".name"]),url:String(x.url??""),userAgent:String(x.user_agent??"clash"),prefer:String(x.prefer??"remote"),updated:String(x.update||"未提供"),used:String(x.used||"未提供"),total:String(x.total||"未提供"),expire:String(x.expire||"未提供")}))
+  const subscriptions:NikkiSubscription[]=vs.filter(x=>x[".type"]==="subscription").map(x=>({id:x[".name"],name:String(x.name||x[".name"]),url:String(x.url??""),userAgent:String(x.user_agent??"clash"),prefer:String(x.prefer??"remote"),updated:String(x.update||"未提供"),used:String(x.used??"未提供"),total:String(x.total??"未提供"),expire:String(x.expire??"未提供"),available:String(x.avaliable??x.available??"")}))
   const safeEntries=(j:any)=>(j?.entries??[]).filter((x:any)=>{try{nikkiFilename(x.name);return x.type==="file"}catch{return false}})
   const localFiles:NikkiFile[]=safeEntries(local).map((x:any)=>({key:"file:"+x.name,name:String(x.name),filename:String(x.name),origin:"file",size:typeof x.size==="number"?x.size:null,mtime:typeof x.mtime==="number"?x.mtime:null}))
   const remoteEntries=safeEntries(remote)

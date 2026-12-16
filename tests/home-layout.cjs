@@ -97,6 +97,27 @@ function slot(n,height){
      }
    }
  })
+ await test('换位或隐藏后：流量曲线跟随原方向，单列全宽、资源底板与列数一致，不保留空行',()=>{
+   const histories={...metrics.newHistory(),up:[10,20],down:[30,40]}
+   const overview={traffic:{up:20,down:40},upTotal:200,downTotal:400,connCount:123}
+   for(const traffic of [[],['up'],['down'],['up','down']])for(const resources of [[],['load'],['ram'],['ram','load']]){
+     const layout={...pref.DEFAULTS.homeLayout,reversed:['traffic','resources'],hidden:[...traffic,...resources]}
+     const tree=home.HomeDashboard({overview,histories,running:true,layout})
+     assert.equal(tree.props.children.length,3+Number(traffic.length<2)+Number(resources.length<2))
+     assert.equal(nodes(tree,home.HomeConnectionsCard)[0].props.count,123)
+     const plots=nodes(tree,home.TrafficCard)
+     deep(plots.map(n=>n.props.heading),['down','up'].filter(id=>!traffic.includes(id)).map(id=>id==='up'?'上传':'下载'))
+     for(const n of plots){
+       const id=n.props.heading==='上传'?'up':'down',grid=nodes(home.TrafficCard(n.props),home.GridPlot)[0]
+       assert.equal(n.props.rate,overview.traffic[id]);assert.equal(n.props.total,overview[id+'Total'])
+       assert.equal(grid.props.samples,histories[id]);assert.equal(grid.props.running,true)
+       assert.equal(grid.props.plotWidth,plots.length===1?home.PLOT_FULL_W:home.PLOT_HALF_W)
+     }
+     const row=tree.props.children.find(n=>n.props.key==='resources')
+     assert.equal(row?.props.background.props.children.length??0,2-resources.length)
+     deep(row?.props.children.map(n=>n.props.key)??[],['load','ram'].filter(id=>!resources.includes(id)))
+   }
+ })
  console.log(count+' home layout contract groups passed; no native pixel/crash claim')
 })().catch(e=>{console.error(e);process.exitCode=1})
 `

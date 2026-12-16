@@ -45,11 +45,31 @@ function respond(url,init){
   failure=true;await button(render(logs.NikkiLogPage,{c,kind:'app'}),'刷新').props.action();await flush();t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes('暂无日志'));assert.ok(text(t).includes(body));failure=false
   t=render(logs.NikkiLogPage,{c:{...c,id:'unsupported',plugin:'other'},kind:'debug'});assert.ok(!text(t).includes(body));await flush();assert.ok(text(render(logs.NikkiLogPage,{c:{...c,id:'unsupported',plugin:'other'},kind:'debug'})).includes('不支持'));unmount()
  })
+ await test('all three snapshots search locally by literal, case-insensitive line and restore exact text',async()=>{
+  const original=body
+  responder=respond
+  for(const kind of ['app','core','debug']){
+   body='  Alpha.[中文]  \r\n\r\nBeta\nALPHA.[中文]'
+   const page=()=>render(logs.NikkiLogPage,{c,kind}), field=()=>nodes(page(),'TextField')[0].props
+   const contents=()=>text(nodes(page(),'ScrollView')[0])
+   page();await flush();assert.equal(contents(),body);assert.ok(text(page()).includes('共 4 行'))
+   const before=calls.length
+   field().onChanged('alpha.[中文]');assert.equal(contents(),'  Alpha.[中文]  \r\nALPHA.[中文]');assert.ok(text(page()).includes('匹配 2 / 4 行'))
+   field().onChanged('not-present');assert.ok(text(page()).includes('没有匹配的日志'));assert.ok(text(page()).includes('匹配 0 / 4 行'))
+   button(page(),'清除搜索').props.action();assert.equal(contents(),body);assert.equal(calls.length,before)
+   field().onChanged('beta');body='first\rBEta\n';button(page(),'刷新').props.action();await flush()
+   assert.equal(contents(),'BEta\n');assert.ok(text(page()).includes('匹配 1 / 2 行'))
+   const switched=render(logs.NikkiLogPage,{c:{...c,id:'changed'},kind})
+   assert.equal(nodes(switched,'TextField')[0].props.value,'');assert.equal(nodes(switched,'ScrollView').length,0)
+   unmount()
+  }
+  body=original
+ })
  await test('background during stat prevents subsequent download; no debug generation or remote writes',async()=>{
   let release;const wait=new Promise(r=>release=r);responder=(url,init)=>{const r=respond(url,init);if(url.endsWith('/ubus')&&JSON.parse(init.body).params[1]==='file')return {...r,wait};return r}
   render(logs.NikkiLogPage,{c,kind:'debug'},true);await flush();let d=downloads;for(const fn of [...sceneListeners])fn('background');release();await flush();assert.equal(downloads,d);unmount()
   assert.ok(!calls.some(x=>x.url.endsWith('/ubus')&&['debug','exec','write','remove'].includes(JSON.parse(x.init.body).params[2])))
  })
- console.log('All 6 Nikki log groups passed (mock IO only).')
+ console.log('All '+count+' Nikki log groups passed (mock IO only).')
 })().catch(e=>{console.error(e);process.exitCode=1})
 `,{require,__dirname,console,process},{filename:__filename})

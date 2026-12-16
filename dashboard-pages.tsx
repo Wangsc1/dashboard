@@ -1,9 +1,11 @@
-import { NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
+import { LiveLogsPage } from "./nikki-logs"
+import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, rankTransfers, transferValue } from "./dashboard-model"
+import { ExitInfo, checkPhoneExit, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
-import { AppEvents, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
+import { AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
 import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, ProxySwitchedDisconnectError, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, isValidDnsQuery, overviewSource, controllerAuthTag, onControllerRemoved } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, TestTimeoutField, TestURLField } from "./settings-ui"
-import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, tintSurface } from "./home-ui"
+import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { NODE_SORT_OPTIONS, savePreferences, getPreferences, cachedIcon, readCachedIcon } from "./preferences"
 import { selectable, sortedNodes, historyFor, SceneVisibility, ConnectionRefreshDiagnostic, filterConnections, clientLabels, saveClientLabel, sourceKey, confirmed } from "./dashboard-model"
 
@@ -57,6 +59,17 @@ async function updateAllProviders(c:Controller,kind:"proxies"|"rules",ps:Provide
 }
 // Same visual label for provider and Nikki refresh actions; color stays caller-owned.
 function providerRefreshLabel(busy:boolean,color:string="systemBlue") {return busy?<ProgressView progressViewStyle="circular" frame={{width:34,height:34}} background={<Circle fill="tertiarySystemFill"/>}/>:<Image systemName="arrow.triangle.2.circlepath" font={14} foregroundStyle={color} frame={{width:34,height:34}} background={<Circle fill="tertiarySystemFill"/>}/>}
+function quotaPanel(q?:Quota) {
+  if(!q)return null
+  const fraction=q.total&&q.used!==undefined?q.used/q.total:undefined
+  const color=fraction!==undefined&&fraction>=0.9?"systemOrange":"systemIndigo"
+  return <VStack spacing={6} alignment="leading" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+    <HStack spacing={6}><Text font={13} fontWeight="semibold" foregroundStyle={color}>{q.remaining===undefined?"剩余未提供":`剩余 ${fmtBytes(q.remaining)}`}</Text><Spacer/>{fraction!==undefined?<MiniPill text={`已用 ${(fraction*100).toFixed(1)}%`} color={color}/>:null}</HStack>
+    {fraction!==undefined?<UsageBar ratio={fraction} color={color}/>:null}
+    <HStack><Hint>{`已用 ${q.used===undefined?"未提供":fmtBytes(q.used)}`}</Hint><Spacer/><Hint>{`总计 ${q.total?fmtBytes(q.total):"未提供"}`}</Hint></HStack>
+    <Hint>{`到期 ${q.expire??"未提供"}`}</Hint>
+  </VStack>
+}
 export function ProviderCard({c,p,kind,onChanged}:{c:Controller;p:Provider;kind:"proxies"|"rules";onChanged:()=>void}) {
   const [busy,setBusy]=useState(false),[guard]=useState({alive:true});useEffect(()=>()=>{guard.alive=false},[])
   const refreshable=["http","file"].includes(p.vehicleType.toLowerCase()), label=p.vehicleType.toLowerCase()==="http"?"远程订阅":p.vehicleType
@@ -67,7 +80,7 @@ export function ProviderCard({c,p,kind,onChanged}:{c:Controller;p:Provider;kind:
     <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
     {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
   </Card>
-  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><Text font={16} fontWeight="semibold">{p.name}</Text><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
+  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><Text font={16} fontWeight="semibold">{p.name}</Text><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{quotaPanel(p.quota)}{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
 }
 function setBounded<K,V>(map:Map<K,V>,key:K,value:V,max:number){if(!map.has(key)&&map.size>=max)map.delete(map.keys().next().value!);map.set(key,value)}
 const testedDelays=new Map<string,Record<string,number>>(),testedNodes=new Map<string,number>(),probing=new Map<string,object>()
@@ -88,6 +101,24 @@ function NodeDetailBox({title,children}:{title?:string;children?:any}) {
 }
 function NodeDetailRow({label,value}:{label:string;value:string}) {
   return <HStack padding={{vertical:14}}><Text font={14} foregroundStyle="label">{label}</Text><Spacer/><Text font={14} foregroundStyle="secondaryLabel">{value}</Text></HStack>
+}
+function delayHistory(samples:ProxyNodeDetail["history"]) {
+  if(!samples.length)return <NodeDetailBox title="延迟历史"><Text font={13} foregroundStyle="secondaryLabel" padding={{vertical:14}}>内核未提供探测记录</Text></NodeDetailBox>
+  const valid=samples.map(h=>h.delay).filter(d=>d>0),max=Math.max(1,...valid),timeouts=samples.length-valid.length
+  const x=(i:number)=>samples.length===1?150:8+284*i/(samples.length-1)
+  const y=(ms:number)=>70-60*ms/max
+  const marks=samples.map(({delay},i)=>{
+    const pos=x(i),prev=samples[i-1]?.delay
+    if(!delay)return `<path d="M${pos-3} 67l6 6m-6 0l6 -6" stroke="#ef4444" stroke-width="2"/>`
+    const line=prev?`<line x1="${x(i-1)}" y1="${y(prev)}" x2="${pos}" y2="${y(delay)}" stroke="#3485eb" stroke-width="2"/>`:""
+    return line+`<circle cx="${pos}" cy="${y(delay)}" r="3.4" fill="#3485eb"/>`
+  }).join("")
+  const chart=`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="80" viewBox="0 0 300 80"><path d="M6 10H294M6 40H294M6 70H294" stroke="#8e8e93" stroke-opacity="0.25"/>${marks}</svg>`
+  return <NodeDetailBox title="延迟历史"><VStack alignment="leading" spacing={8} padding={{vertical:12}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+    <HStack><Hint>{`最近 ${samples.length} 次 · 从旧到新`}</Hint><Spacer/><MiniPill text={`超时 ${timeouts} 次`} color={timeouts?"systemRed":"systemGreen"}/></HStack>
+    <SVG code={chart} resizable frame={{height:80}}/>
+    <Text font={12} fontWeight="medium" monospacedDigit>{valid.length?`平均 ${Math.round(valid.reduce((a,b)=>a+b,0)/valid.length)} ms · 最低 ${Math.min(...valid)} · 最高 ${max} ms`:"暂无成功探测"}</Text>
+  </VStack></NodeDetailBox>
 }
 export function ProxyNodeDetailPage({c,name,target}:{c:Controller;name:string;target?:ProxyTestTarget}) {
   const pageScheme = usePageColorScheme()
@@ -139,6 +170,7 @@ export function ProxyNodeDetailPage({c,name,target}:{c:Controller;name:string;ta
       {!data&&!error?<NodeDetailBox><Text padding={{vertical:14}} foregroundStyle="secondaryLabel">正在读取代理信息…</Text></NodeDetailBox>:null}
       {data?<>
         <NodeDetailBox title="基本信息"><NodeDetailRow label="代理类型" value={data.type||"内核未提供"}/><Divider/><NodeDetailRow label="UDP 转发" value={capability(data.udp)}/><Divider/><NodeDetailRow label="最近探测状态" value={aliveLabel}/></NodeDetailBox>
+        {delayHistory(data.history)}
         <NodeDetailBox title="来源"><NodeDetailRow label="所属订阅" value={target?.provider??"未指定提供者（全局代理接口）"}/>{target&&target.name!==name?<><Divider/><NodeDetailRow label="实际节点" value={target.name}/></>:null}</NodeDetailBox>
         <NodeDetailBox title="协议能力">{(["xudp","tfo","mptcp"] as const).map((key,i)=><VStack key={key} spacing={0} frame={{maxWidth:"infinity"}}>{i?<Divider/>:null}<NodeDetailRow label={key.toUpperCase()} value={capability(data[key])}/></VStack>)}</NodeDetailBox>
       </>:null}
@@ -193,7 +225,7 @@ type ProxyNodeActions=ReturnType<typeof useProxyNodeActions>
 export function GroupChevron({expanded}:{expanded:boolean}) {
   return <Image systemName={expanded?"chevron.down":"chevron.right"} contentTransition="symbolEffect" font={12} foregroundStyle="tertiaryLabel" frame={{width:28,height:28}}/>
 }
-export function GroupSection({c,g,onChanged,expanded=false,nodeActions,autoTest=true,autoCurrent,autoEpoch=0}:{c:Controller;g:Group;onChanged:()=>void;expanded?:boolean;nodeActions?:ProxyNodeActions;autoTest?:boolean;autoCurrent?:()=>boolean;autoEpoch?:number}) {
+export function GroupSection({c,g,onChanged,expanded=false,query="",hideTimeouts=false,nodeActions,autoTest=true,autoCurrent,autoEpoch=0}:{c:Controller;g:Group;onChanged:()=>void;expanded?:boolean;query?:string;hideTimeouts?:boolean;nodeActions?:ProxyNodeActions;autoTest?:boolean;autoCurrent?:()=>boolean;autoEpoch?:number}) {
   const prefs=usePreferences(["nodeSort","collapseGesture","customIcons","proxyStyle","delayGreen","delayRed"]),[busy,setBusy]=useState(false),storeKey=`${sourceKey(c)}|${g.name}`,merged=()=>{const o:Record<string,number>={...g.delays};for(const n of g.all){const v=testedNodes.get(`${sourceKey(c)}|${n}`);if(v!==undefined&&o[n]===undefined)o[n]=v}return{...o,...(testedDelays.get(storeKey)??{})}},[delays,setDelays]=useState(merged),[open,setOpen]=useState(false),[nodeLimit,setNodeLimit]=useState(40),[now,setNow]=useState(g.now),[failed,setFailed]=useState<Set<string>>(new Set()),[guard]=useState({alive:true});useEffect(()=>()=>{guard.alive=false},[])
   useEffect(()=>{
     const cached=testedDelays.get(storeKey)
@@ -204,7 +236,7 @@ export function GroupSection({c,g,onChanged,expanded=false,nodeActions,autoTest=
     }
     setDelays(merged())
   },[g.delays,storeKey]);useEffect(()=>setNow(g.now),[g.now]);const d=delays[now]
-  const isOpen=expanded||open
+  const isOpen=expanded||open||!!query
   useEffect(()=>{
     if(!autoTest)return
     let alive=true;const current=()=>alive&&guard.alive&&(autoCurrent?.()??true)
@@ -231,11 +263,15 @@ export function GroupSection({c,g,onChanged,expanded=false,nodeActions,autoTest=
     let listeners=nodeDelayListeners.get(source);if(!listeners){listeners=new Set();nodeDelayListeners.set(source,listeners)}listeners.add(notify)
     return()=>{listeners!.delete(notify);if(!listeners!.size)nodeDelayListeners.delete(source)}
   },[JSON.stringify(c),g.all,storeKey])
-  const sorted=useMemo(()=>isOpen?sortedNodes(g,delays):[],[isOpen,g.all,delays,prefs.nodeSort])
+  const sorted=useMemo(()=>{
+    if(!isOpen)return []
+    const groupMatch=g.name.toLowerCase().includes(query)
+    return sortedNodes(g,delays).filter(n=>(groupMatch||n.toLowerCase().includes(query))&&(!hideTimeouts||!(delays[n]===0||delays[n]===undefined&&failed.has(n))))
+  },[isOpen,g.all,g.name,delays,prefs.nodeSort,query,hideTimeouts,failed])
   const toggleOpen=()=>{setOpen(v=>!v)}
   return <Card><HStack onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}><Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}><HStack spacing={12} frame={{maxWidth:"infinity",alignment:"leading"}} contentShape="rect">{prefs.customIcons ? <GroupIcon g={g}/> : null}<VStack alignment="leading" spacing={4}><Text font={16} fontWeight="semibold">{g.name}</Text><HStack spacing={10}><Text font={12} foregroundStyle="secondaryLabel">{now||"内核未提供当前节点"}</Text>{d!==undefined?<><Text font={12} foregroundStyle={delayColor(d) as any}>{d>0?`${d}ms`:"超时"}</Text></>:null}</HStack></VStack><Spacer/></HStack></Button><Button title="" systemImage="bolt.fill" tint="systemOrange" action={async()=>{if(busy)return;setBusy(true);await attempt(async()=>{const save=(k:string,v:number)=>{setBounded(testedDelays,storeKey,{...(testedDelays.get(storeKey)??{}),[k]:v},64);setBounded(testedNodes,`${sourceKey(c)}|${k}`,v,512)};const d=await testGroup(c,g,(k,v)=>{save(k,v);if(guard.alive)setDelays(merged())});for(const[k,v]of Object.entries(d))save(k,v);if(guard.alive){setDelays(merged());onChanged()}});if(guard.alive)setBusy(false)}}/><Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:44,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button></HStack>
     {prefs.collapseGesture?<Button title={open?"收起预览":"展开预览"} action={()=>setOpen(!open)}/>:null}
-    {expanded||open?<>{(()=>{const ns=sorted.slice(0,nodeLimit),rows:string[][]=[];for(let i=0;i<ns.length;i+=2)rows.push(ns.slice(i,i+2));return rows.map(r=><HStack key={r[0]} spacing={8}>{r.map(n=>{const on=now===n,dn=delays[n];return <VStack key={n} spacing={0} frame={{maxWidth:"infinity"}} contextMenu={nodeActions?{menuItems:<><Button title="详细信息" systemImage="info.circle" action={()=>nodeActions.show(n,g.testTargets?.[n])}/><Button title={nodeActions.busy===n?"测速中…":"延迟测试"} systemImage="speedometer" disabled={!!nodeActions.busy} action={()=>nodeActions.test(n,g.testTargets?.[n])}/></>}:undefined}><Button key={n} buttonStyle="plain" disabled={!selectable(g)} frame={{maxWidth:"infinity"}} action={()=>{if(n===now)return;const prev=now;setNow(n);void (async()=>{try{await selectProxy(c,g.name,n);if(guard.alive)onChanged()}catch(e){if(e instanceof ProxySwitchedDisconnectError){if(guard.alive)onChanged();await Dialog.alert({title:"提示",message:e.message});return}if(guard.alive)setNow(prev);await Dialog.alert({title:"操作未完成",message:safeError()})}})()}}><VStack alignment="leading" spacing={9} frame={{maxWidth:"infinity",alignment:"leading"}} padding={{horizontal:11,vertical:12}} background={<RoundedRectangle cornerRadius={12} fill={on?tintSurface("#3485eb",0.11,0.22):"tertiarySystemGroupedBackground"} stroke={on?{shapeStyle:{light:"rgba(52,133,235,0.52)",dark:"rgba(100,168,255,0.62)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}><Text font={prefs.proxyStyle==="compact"?11.5:12.5} fontWeight="semibold" lineLimit={1} frame={{maxWidth:"infinity",alignment:"leading"}} foregroundStyle={on?{light:"#1d6fd6",dark:"#68aeff"}:"label"}>{n}</Text><HStack spacing={4} frame={{maxWidth:"infinity"}}><Text font={11} lineLimit={1} foregroundStyle={on?{light:"#3485eb",dark:"#8cc0ff"}:"secondaryLabel"}>{g.types?.[n]||"协议未知"}</Text><Spacer/><Text font={11} fontWeight="medium" foregroundStyle={dn!==undefined?delayColor(dn) as any:"secondaryLabel"}>{nodeActions?.busy===n?"测速中…":dn===undefined?(failed.has(n)?"超时":"未测速"):dn>0?`${dn}ms`:"超时"}</Text></HStack></VStack></Button></VStack>})}{r.length<2?<Spacer frame={{maxWidth:"infinity"}}/>:null}</HStack>)})()}<Pages hideCount limit={nodeLimit} total={g.all.length} more={()=>setNodeLimit(nodeLimit+40)}/></>:null}
+    {isOpen?<>{!sorted.length&&(query||hideTimeouts)?<Hint>暂无匹配节点</Hint>:null}{(()=>{const ns=sorted.slice(0,nodeLimit),rows:string[][]=[];for(let i=0;i<ns.length;i+=2)rows.push(ns.slice(i,i+2));return rows.map(r=><HStack key={r[0]} spacing={8}>{r.map(n=>{const on=now===n,dn=delays[n];return <VStack key={n} spacing={0} frame={{maxWidth:"infinity"}} contextMenu={nodeActions?{menuItems:<><Button title="详细信息" systemImage="info.circle" action={()=>nodeActions.show(n,g.testTargets?.[n])}/><Button title={nodeActions.busy===n?"测速中…":"延迟测试"} systemImage="speedometer" disabled={!!nodeActions.busy} action={()=>nodeActions.test(n,g.testTargets?.[n])}/></>}:undefined}><Button key={n} buttonStyle="plain" disabled={!selectable(g)} frame={{maxWidth:"infinity"}} action={()=>{if(n===now)return;const prev=now;setNow(n);void (async()=>{try{await selectProxy(c,g.name,n);if(guard.alive)onChanged()}catch(e){if(e instanceof ProxySwitchedDisconnectError){if(guard.alive)onChanged();await Dialog.alert({title:"提示",message:e.message});return}if(guard.alive)setNow(prev);await Dialog.alert({title:"操作未完成",message:safeError()})}})()}}><VStack alignment="leading" spacing={9} frame={{maxWidth:"infinity",alignment:"leading"}} padding={{horizontal:11,vertical:12}} background={<RoundedRectangle cornerRadius={12} fill={on?tintSurface("#3485eb",0.11,0.22):"tertiarySystemGroupedBackground"} stroke={on?{shapeStyle:{light:"rgba(52,133,235,0.52)",dark:"rgba(100,168,255,0.62)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}><Text font={prefs.proxyStyle==="compact"?11.5:12.5} fontWeight="semibold" lineLimit={1} frame={{maxWidth:"infinity",alignment:"leading"}} foregroundStyle={on?{light:"#1d6fd6",dark:"#68aeff"}:"label"}>{n}</Text><HStack spacing={4} frame={{maxWidth:"infinity"}}><Text font={11} lineLimit={1} foregroundStyle={on?{light:"#3485eb",dark:"#8cc0ff"}:"secondaryLabel"}>{g.types?.[n]||"协议未知"}</Text><Spacer/><Text font={11} fontWeight="medium" foregroundStyle={dn!==undefined?delayColor(dn) as any:"secondaryLabel"}>{nodeActions?.busy===n?"测速中…":dn===undefined?(failed.has(n)?"超时":"未测速"):dn>0?`${dn}ms`:"超时"}</Text></HStack></VStack></Button></VStack>})}{r.length<2?<Spacer frame={{maxWidth:"infinity"}}/>:null}</HStack>)})()}<Pages hideCount limit={nodeLimit} total={sorted.length} more={()=>setNodeLimit(nodeLimit+40)}/></>:null}
   </Card>
 }
 const PROXY_MODE_OPTIONS = [["rule","规则模式"],["direct","直连模式"],["global","全局模式"]] as const
@@ -343,6 +379,8 @@ function usePageScene(){
 export function ProxiesPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
   const p=usePreferences(["showHidden","showGlobal","nestedDelay","nodeSort","customIcons","disconnectOnSwitch"]),cacheKey=active?sourceKey(active):"",cached=hydrateProxyCache(cacheKey),[groups,setGroups]=useState<Group[]>(cached?.groups??[]),[groupSource,setGroupSource]=useState(cacheKey),[providers,setProviders]=useState<Provider[]>(cached?.providers??[]),[loaded,setLoaded]=useState(!!cached),[providersLoaded,setProvidersLoaded]=useState(!!cached),[err,setErr]=useState(""),[providerErr,setProviderErr]=useState(""),[tick,setTick]=useState(0),[expanded,setExpanded]=useState(false),[showProviders,setShowProviders]=useState(true),[limit,setLimit]=useState(40),[visible,setVisible]=useState(selected),[confirmedMode,setConfirmedMode]=useState<{key:string;mode:string|null}>(()=>({key:cacheKey,mode:proxyModeCache.get(cacheKey)??null})),globalMode=confirmedMode.key===cacheKey&&confirmedMode.mode==="global"
   const {scene,revision}=usePageScene(),autoEpoch=scene.epoch
+  const [findOpen,setFindOpen]=useState(false),[searchNodes,setSearchNodes]=useState(""),[hideTimeouts,setHideTimeouts]=useState(false)
+  const needle=searchNodes.trim().toLowerCase()
   const nodeActions=useProxyNodeActions(active,selected&&scene.active)
   scene.restore=()=>{if(selected)setVisible(true)}
   useEffect(()=>setVisible(selected),[selected])
@@ -350,9 +388,15 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   useEffect(()=>{if(!active||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch,current=()=>alive&&scene.active&&scene.epoch===epoch;setErr("");loadGroups(active,{includeGlobal:globalMode}).then(x=>{if(current()){setGroups(x);setLoaded(true);setErr("");setProxyCache(cacheKey,{groups:x,providers:proxyCache.get(cacheKey)?.providers??[]})}}).catch(()=>{if(current())setErr(safeError())});return()=>{alive=false}},[active&&sourceKey(active),version,tick,p.showHidden,p.showGlobal,globalMode,p.nestedDelay,selected,visible,revision])
   useEffect(()=>{if(!active||!showProviders||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch,current=()=>alive&&scene.active&&scene.epoch===epoch;setProviderErr("");loadProviders(active,"proxies").then(x=>{if(current()){setProviders(x);setProvidersLoaded(true);setProviderErr("");setProxyCache(cacheKey,{groups:proxyCache.get(cacheKey)?.groups??[],providers:x})}}).catch(e=>{if(current())setProviderErr(providerLoadError(e))});return()=>{alive=false}},[active&&sourceKey(active),version,tick,showProviders,selected,visible,revision])
   const remote=providers.filter(x=>x.vehicleType.toLowerCase()==="http")
-  const shownGroups=groupSource===cacheKey?groups.filter(g=>g.name!=="GLOBAL"||p.showGlobal||globalMode):[]
+  const shownGroups=useMemo(()=>groupSource===cacheKey?groups.filter(g=>(g.name!=="GLOBAL"||p.showGlobal||globalMode)&&(!needle||g.name.toLowerCase().includes(needle)||g.all.some(n=>n.toLowerCase().includes(needle)))):[],[groupSource,cacheKey,groups,p.showGlobal,globalMode,needle])
   const menu=<Menu label={<Image systemName="ellipsis.circle"/>}><Picker title="节点排序" pickerStyle="menu" value={p.nodeSort} onChanged={(v:string)=>savePreferences({nodeSort:v as any})}>{NODE_SORT_OPTIONS.map(([key, label]) => <Text key={key} tag={key}>{label}</Text>)}</Picker><Toggle title="展示全部代理组" value={expanded} onChanged={setExpanded}/><Toggle title="显示代理来源" value={showProviders} onChanged={setShowProviders}/><Toggle title="显示隐藏组" value={p.showHidden} onChanged={(v:boolean)=>savePreferences({showHidden:v})}/><Toggle key="customIcons" title="显示图标" value={p.customIcons} onChanged={(v:boolean)=>updatePreference({customIcons:v})}/><Toggle key="disconnectOnSwitch" title="自动断开旧连接" value={p.disconnectOnSwitch} onChanged={(v:boolean)=>updatePreference({disconnectOnSwitch:v})}/></Menu>
-  return Shell({title:active?.name??"代理",toolbar:rootToolbar("proxies",onClose,menu),navigationDestination:nodeActions.destination,onAppear:()=>{nodeActions.appear();scene.vis.appear();setVisible(true)},onDisappear:()=>{nodeActions.disappear();if(scene.vis.disappear(Date.now()))setVisible(false)},children:<>{!active?<Empty/>:<><ProxyModeControl key={JSON.stringify(active)+controllerAuthTag(active)} c={active} enabled={selected&&visible&&scene.active} version={version} resume={revision} onMode={mode=>setConfirmedMode({key:cacheKey,mode})}/><SectionTitle>策略组</SectionTitle>{err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>未读取到策略组</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
+  return Shell({title:active?.name??"代理",toolbar:rootToolbar("proxies",onClose,menu),navigationDestination:nodeActions.destination,onAppear:()=>{nodeActions.appear();scene.vis.appear();setVisible(true)},onDisappear:()=>{nodeActions.disappear();if(scene.vis.disappear(Date.now()))setVisible(false)},children:<>{!active?<Empty/>:<><ProxyModeControl key={JSON.stringify(active)+controllerAuthTag(active)} c={active} enabled={selected&&visible&&scene.active} version={version} resume={revision} onMode={mode=>setConfirmedMode({key:cacheKey,mode})}/><HStack spacing={6}><Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{leading:6}}>策略组</Text><Spacer/>
+    <Button buttonStyle="plain" accessibilityLabel="隐藏超时节点" action={()=>setHideTimeouts(!hideTimeouts)}>{listControlIcon("line.3.horizontal.decrease.circle",hideTimeouts)}</Button>
+    <Button buttonStyle="plain" accessibilityLabel="搜索节点与策略组" action={()=>{if(findOpen){setSearchNodes("");setLimit(40)}setFindOpen(!findOpen)}}>{listControlIcon("magnifyingglass",findOpen)}</Button>
+  </HStack>
+  {findOpen?listSearch("搜索节点或策略组...",searchNodes,v=>{setSearchNodes(v);setLimit(40)},"清除节点搜索"):null}
+  {hideTimeouts?<Hint>已隐藏超时节点，未测速节点仍显示</Hint>:null}
+  {err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
 }
 function ruleColor(type:string) { return /AND|OR|NOT|MATCH/.test(type)?"systemRed":/PROCESS/i.test(type)?"systemPurple":/IP|GEOIP/i.test(type)?"systemGreen":"systemBlue" }
 const rulesSnap=snapshotStore("dashboard_rules_snapshot_v1"),rulesCache=new Map<string,{rules:Rule[];providers:Provider[]}>()
@@ -372,7 +416,7 @@ export function prefetchRules(active:Controller|null){
 }
 const CONN_SNAPSHOT_MAX_AGE=600000,connSnap=snapshotStore("dashboard_connections_snapshot_v1"),connCache=new Map<string,{at:number;conns:Conn[]}>()
 let connPersistedAt=0
-function frozenConns(xs:Conn[]){return xs.slice(0,300).map(x=>({...x,upSpeed:0,downSpeed:0}))}
+function frozenConns(xs:Conn[]){return xs.slice(0,300).map(({info:_info,...x})=>({...x,upSpeed:0,downSpeed:0}))}
 // Connections are live data: a saved list is only shown briefly (and only if recent) until the first real sample replaces it.
 function hydrateConns(key:string):Conn[]|undefined{
   if(!key)return undefined
@@ -408,11 +452,27 @@ function listSearch(prompt:string,value:string,onChange:(value:string)=>void,cle
     {value.length>0?<Button buttonStyle="plain" accessibilityLabel={clearLabel} action={()=>onChange("")} padding={{trailing:4}}><Image systemName="xmark.circle.fill" font={16} foregroundStyle="secondaryLabel" frame={{width:32,height:32}}/></Button>:null}
   </HStack>
 }
+const defaultRuleFilters={type:"",policy:"",status:"",order:""}
+function rulePicker(title:string,value:string,values:string[][],change:(value:string)=>void) {
+  return <Picker title={title} pickerStyle="menu" value={value} onChanged={change}>
+    {values.map(([id,text])=><Text key={id||"all"} tag={id}>{text}</Text>)}
+  </Picker>
+}
+function compareHits(a:Rule,b:Rule,order:string) {
+  const left=order==="recent"?a.hitAt:a.hitCount,right=order==="recent"?b.hitAt:b.hitCount
+  if(left===undefined||right===undefined)return Number(left===undefined)-Number(right===undefined)
+  return order==="least"?left-right:right-left
+}
 function ruleListCard(r:Rule&{no:number},pending:boolean,onToggle:(value:boolean)=>void) {
   return <Card key={String(r.no)} compact>
     <HStack spacing={6}><MiniPill text={`#${r.no}`}/><MiniPill text={r.type} color={ruleColor(r.type)}/><Spacer/>{ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={pending} scaleEffect={0.75} frame={{width:46}} onChanged={onToggle}/>:null}</HStack>
     <Text font={14} fontWeight="medium" opacity={r.disabled?0.45:1} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{r.payload||"—"}</Text>
     <HStack spacing={5} opacity={r.disabled?0.45:1}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemBlue"/><Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{r.proxy}</Text></HStack>
+    <HStack spacing={6}>
+      <Text font={11} foregroundStyle="secondaryLabel" monospacedDigit>{r.hitCount===undefined?"命中未提供":`命中 ${r.hitCount} 次`}</Text>
+      <Spacer/>
+      <Text font={11} foregroundStyle="secondaryLabel">{r.hitCount===0?"从未命中":r.hitAt?`最近 ${formatAgo(r.hitAt)}`:"最近命中未提供"}</Text>
+    </HStack>
   </Card>
 }
 // A rule index is meaningful only in the current kernel snapshot.
@@ -423,6 +483,10 @@ const ruleWrites=new Map<string,Promise<void>>()
 export function RulesPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
   const prefs=usePreferences(["interruptOnRuleDisable"])
   const rulesKey=active?sourceKey(active):"",rulesCached=hydrateRules(rulesKey),[rules,setRules]=useState<Rule[]>(rulesCached?.rules??[]),[providers,setProviders]=useState<Provider[]>(rulesCached?.providers??[]),[tab,setTab]=useState("rules"),[qRules,setQRules]=useState(""),[qProv,setQProv]=useState(""),[search,setSearch]=useState(false),[limit,setLimit]=useState(80),[pendingRules,setPendingRules]=useState<Map<number,Rule>>(()=>new Map()),[tick,setTick]=useState(0),[err,setErr]=useState(""),[providerErr,setProviderErr]=useState(""),[visible,setVisible]=useState(selected)
+  const [filterOpen,setFilterOpen]=useState(false),[filters,setFilters]=useState(defaultRuleFilters)
+  const filtered=Object.values(filters).some(Boolean)
+  const options=useMemo(()=>({types:Array.from(new Set(rules.map(r=>r.type).filter(Boolean))),policies:Array.from(new Set(rules.map(r=>r.proxy).filter(Boolean)))}),[rules])
+  function updateFilters(patch:Partial<typeof filters>){setFilters(old=>({...old,...patch}));setLimit(80)}
   const {scene,revision}=usePageScene()
   scene.restore=()=>{if(selected)setVisible(true)}
   useEffect(()=>setVisible(selected),[selected])
@@ -511,17 +575,29 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
   const shown=useMemo(()=>{
     const needle=qRules.toLowerCase(),matches:(Rule&{no:number})[]=[]
     // Keep original rule numbers, but allocate indexed copies only for matches.
-    for(let i=0;i<rules.length;i++){const r=rules[i];if([r.type,r.payload,r.proxy].join(" ").toLowerCase().includes(needle))matches.push({...r,no:i+1})}
+    for(let i=0;i<rules.length;i++){
+      const r=rules[i]
+      if(filters.type&&filters.type!==r.type||filters.policy&&filters.policy!==r.proxy)continue
+      if(filters.status==="on"&&r.disabled!==false||filters.status==="off"&&r.disabled!==true||filters.status==="never"&&r.hitCount!==0)continue
+      if([r.type,r.payload,r.proxy].join(" ").toLowerCase().includes(needle))matches.push({...r,no:i+1})
+    }
+    if(filters.order)matches.sort((a,b)=>compareHits(a,b,filters.order)||a.no-b.no)
     return matches
-  },[rules,qRules])
+  },[rules,qRules,filters])
   const shownProviders=useMemo(()=>{const needle=qProv.toLowerCase();return needle?providers.filter(p=>[p.name,p.type,p.vehicleType].join(" ").toLowerCase().includes(needle)):providers},[providers,qProv])
   return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now()))setVisible(false)},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>savePreferences({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:<>{listControls(<>
       <HStack spacing={6}>
         {(["rules","providers"] as const).map(k=>listSegment(k,k==="rules"?"规则":"提供者",k==="rules"?rules.length:providers.length,tab===k,()=>{setTab(k);setLimit(80)}))}
         <Spacer/>
         <Button buttonStyle="plain" accessibilityLabel="搜索规则与提供者" action={()=>{if(search){setQRules("");setQProv("");setLimit(80)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
+        {tab==="rules"?<Button buttonStyle="plain" accessibilityLabel="规则筛选与排序" action={()=>setFilterOpen(!filterOpen)}>{listControlIcon("line.3.horizontal.decrease.circle",filterOpen||filtered)}</Button>:null}
       </HStack>
       {search?listSearch(tab==="providers"?"搜索提供者...":"搜索规则...",tab==="providers"?qProv:qRules,v=>{if(tab==="providers")setQProv(v);else setQRules(v);setLimit(80)},tab==="providers"?"清除提供者搜索":"清除规则搜索"):null}
+      {tab==="rules"&&filterOpen?<VStack spacing={6}>
+        <HStack>{rulePicker("规则类型",filters.type,[["","全部类型"],...options.types.map(x=>[x,x])],type=>updateFilters({type}))}<Spacer/>{rulePicker("目标策略",filters.policy,[["","全部策略"],...options.policies.map(x=>[x,x])],policy=>updateFilters({policy}))}</HStack>
+        <HStack>{rulePicker("规则状态",filters.status,[["","全部状态"],["on","已启用"],["off","已禁用"],["never","从未命中"]],status=>updateFilters({status}))}<Spacer/>{rulePicker("规则排序",filters.order,[["","默认顺序"],["most","命中最多"],["least","命中最少"],["recent","最近命中"]],order=>updateFilters({order}))}</HStack>
+      </VStack>:null}
+      {tab==="rules"&&filtered?<HStack><Hint>{`匹配 ${shown.length} 条`}</Hint><Spacer/><Button title="重置筛选与排序" action={()=>updateFilters(defaultRuleFilters)}/></HStack>:null}
     </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={p.name} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
       const pending=pendingRules.get(r.index as number)
       return ruleListCard(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,!ready||!session.ready||!!pending,v=>toggleRule(r,!v))
@@ -573,6 +649,9 @@ export function ConnectionDetailPage({x,onDisconnect}:{x:Conn;onDisconnect:(x:Co
     <Section listRowBackground={panelRowBackground()} header={<Text>目标地址</Text>}><DetailRow stacked title="地址" value={x.host}/><DetailRow title="端口" value={dstPort}/><DetailRow stacked title="目标IP" value={dstIP}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>源信息</Text>}><DetailRow stacked title="源地址" value={x.src}/><DetailRow title="网络" value={x.network}/><DetailRow title="类型" value={x.inboundType??""}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>规则</Text>}><DetailRow stacked title="规则" value={x.rule}/><DetailRow stacked title="链路" value={(x.chains??[]).join(" → ")}/></Section>
+    {x.info?<Section listRowBackground={panelRowBackground()} header={<Text>内核信息</Text>}>
+      {([['嗅探域名',x.info.sniffHost],['进程',x.info.process],['进程路径',x.info.processPath],['DNS 模式',x.info.dnsMode],['入站',x.info.inboundName],['目标地区',x.info.destinationGeoIP],['目标 ASN',x.info.destinationIPASN],['远端地址',x.info.remoteDestination]] as const).map(([name,value])=>value?<DetailRow key={name} stacked title={name} value={value}/>:null)}
+    </Section>:null}
     <Section listRowBackground={panelRowBackground()} header={<Text>标识</Text>}><DetailRow stacked title="ID" value={x.id}/></Section>
   </Form>
 }
@@ -582,8 +661,35 @@ function connectionTransfer(icon:string,color:string,value:string) {
 function connectionTraffic(title:string,down:string,up:string) {
   return <HStack spacing={8}><Text font={11} foregroundStyle="secondaryLabel" frame={{width:44,alignment:"leading"}}>{title}</Text>{connectionTransfer("arrow.down","systemBlue",down)}{connectionTransfer("arrow.up","systemGreen",up)}</HStack>
 }
+type ConnectionView="list"|"group"|"rank"|"path"
+const connectionViews={list:"列表",group:"分组",rank:"排行",path:"拓扑"}
+const axes={device:"设备",host:"域名",node:"节点"}
+const rankMetrics={traffic:"总流量",down:"下载流量",up:"上传流量",count:"连接数",downSpeed:"下载速率",upSpeed:"上传速率"}
+function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric,rank:number,active:boolean,open:boolean,toggle:()=>void){
+  const n=transferValue(g,metric),value=metric==="count"?`${n} 条`:metric.endsWith("Speed")?fmtSpeed(n):fmtBytes(n)
+  return <Button key={`bucket:${g.key}`} buttonStyle="plain" accessibilityLabel={`展开连接分组 ${g.title}`} action={toggle}>
+    <VStack frame={{minWidth:0,maxWidth:"infinity"}} contentShape="rect"><Card compact>
+      <HStack spacing={7}>
+        {view==="rank"?<MiniPill text={`#${rank}`} color={rank<=3?"systemOrange":"secondaryLabel"}/>:null}
+        <Text font={14} fontWeight="semibold" lineLimit={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{g.title}</Text>
+        <MiniPill text={`${g.items.length} 条`} color="systemBlue"/>
+        <Image systemName={open?"chevron.up":"chevron.down"} font={11} foregroundStyle="secondaryLabel"/>
+      </HStack>
+      {view==="path"?g.path.map((part,i)=><HStack key={String(i)} spacing={7}>
+        <Image systemName={i===0?"laptopcomputer":i===g.path.length-1?"globe":"arrow.turn.down.right"} foregroundStyle={i===0?"systemIndigo":i===g.path.length-1?"systemBlue":"systemOrange"} font={11} frame={{width:16}}/>
+        <Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>
+      </HStack>):null}
+      {view==="rank"?<HStack><Hint>{rankMetrics[metric]}</Hint><Spacer/><Text font={15} fontWeight="semibold" foregroundStyle="systemBlue" monospacedDigit>{value}</Text></HStack>:null}
+      {active?connectionTraffic("速率",fmtSpeed(g.downSpeed),fmtSpeed(g.upSpeed)):null}
+      {connectionTraffic("累计",fmtBytes(g.down),fmtBytes(g.up))}
+    </Card></VStack>
+  </Button>
+}
 export function ConnectionsPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
   const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(()=>active?hydrateConns(sourceKey(active))??[]:[]),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[err,setErr]=useState(""),[query,setQuery]=useState({text:"",exactHost:false}),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
+  const [view,setView]=useState<ConnectionView>("list"),[axis,setAxis]=useState<Exclude<ConnectionAxis,"path">>("device"),[metric,setMetric]=useState<TransferMetric>("traffic")
+  const [expandedKey,setExpandedKey]=useState<string|null>(null),[childLimit,setChildLimit]=useState(60)
+  function resetGroups(){setExpandedKey(null);setChildLimit(60);setLimit(60)}
   const [detail,setDetail]=useState<{key:string;x:Conn;closing:boolean}|null>(null)
   const detailShown=!!active&&detail?.key===sourceKey(active)
   const visible=selected&&!detailShown
@@ -594,7 +700,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   // repeated active). Every resume needs a new owner after epoch invalidation.
   useEffect(()=>{const changed=(phase:"active"|"inactive"|"background")=>{scene.active=phase==="active";scene.epoch++;diagnostic.add("scene",{scene:scene.active,epoch:scene.epoch});scene.stop?.();setForeground(scene.active);if(scene.active){setResume(n=>n+1);setErr("");setFresh({})}};AppEvents.scenePhase.addListener(changed);return()=>{scene.stop?.();AppEvents.scenePhase.removeListener(changed)}},[])
   scene.selected=selected
-  useEffect(()=>{diagnostic.add("source-change");setDetail(null);if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(hydrateConns(sourceKey(active))??[]);setClosed(historyFor(active).closed);setClient("")},[active&&sourceKey(active)])
+  useEffect(()=>{diagnostic.add("source-change");setDetail(null);resetGroups();if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(hydrateConns(sourceKey(active))??[]);setClosed(historyFor(active).closed);setClient("")},[active&&sourceKey(active)])
   useEffect(()=>{if(active&&selected&&visible&&foreground)historyFor(active).resume()},[active&&sourceKey(active),selected,visible,foreground,resume])
   useEffect(()=>{
     // Delays belong to this poll owner, not to the retained page. A restart must
@@ -661,6 +767,12 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     const source=(tab==="active"?conns:closed).filter(x=>!fresh[(tab==="active"?"a:":"c:")+x.id])
     return [...filterConnections(source,query.text,client,labels,query.exactHost)].sort(CONN_SORT_FNS[sort])
   },[conns,closed,tab,fresh,query,client,labels,sort])
+  const ranking=tab==="closed"&&metric.endsWith("Speed")?"traffic":metric
+  const groups=useMemo(()=>{
+    if(view==="list")return []
+    const buckets=groupConnections(shown,view==="path"?"path":axis,labels)
+    return view==="rank"?rankTransfers(buckets,ranking):buckets
+  },[shown,view,axis,labels,ranking])
   diagnostic.render(conns,shown.length,Object.keys(fresh).length)
   const clients=useMemo(()=>Array.from(new Set([...conns,...closed].map(x=>x.sourceIP??"").filter(Boolean))),[conns,closed])
   async function close(x?:Conn,owner?:typeof detail){
@@ -685,28 +797,8 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   function openDetail(x:Conn){if(!active)return;scene.detail=true;scene.stop?.();setDetail({key:sourceKey(active),x,closing:false})}
   const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
   const now=Date.now()
-  return Shell({title:active?.name??"连接",refresh:pullConnections,navigationDestination:destination,onAppear:()=>{diagnostic.add("appear")},onDisappear:()=>{diagnostic.add("disappear")}, toolbar:rootToolbar("connections",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Button title="客户端标签" action={()=>setLabelsOpen(!labelsOpen)}/><Button title="清理已断开连接" action={async()=>{if(active)await confirmed(`${active.name} · 本地历史`,"清理本脚本已观察到的已断开历史，不操作远端连接。",async()=>{historyFor(active).clear();setClosed([])})}}/><Button title="打断全部连接" action={()=>close()}/></Menu>),children:<>{!active?<Empty/>:<>{listControls(<>
-      <HStack spacing={6}>
-        {(["active","closed"] as const).map(k=>listSegment(k,k==="active"?"活动中":"已关闭",k==="active"?conns.length:closed.length,tab===k,()=>{setTab(k);setLimit(60)},k==="active"?"systemGreen":"systemGray",k==="active"&&tab===k?"systemGreen":"tertiaryLabel"))}
-        <Spacer minLength={0}/>
-        <Button buttonStyle="plain" accessibilityLabel="搜索连接" action={()=>{if(search){setQuery({text:"",exactHost:false});setLimit(60)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
-        <Menu label={listControlIcon("arrow.up.arrow.down",sort!=="new")}><Button title={sort==="new"?"✓ 最新优先":"最新优先"} action={()=>setSort("new")}/><Button title={sort==="old"?"✓ 最早优先":"最早优先"} action={()=>setSort("old")}/><Button title={sort==="down"?"✓ 下载速率":"下载速率"} action={()=>setSort("down")}/><Button title={sort==="up"?"✓ 上传速率":"上传速率"} action={()=>setSort("up")}/><Button title={sort==="traffic"?"✓ 累计流量":"累计流量"} action={()=>setSort("traffic")}/></Menu>
-      </HStack>
-      {search?listSearch("搜索连接...",query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
-      {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
-    </>)}{err?<Hint>{err}</Hint>:null}{labelsOpen?<Card>
-      <HStack spacing={8}><IconBadge icon="tag" color="systemIndigo"/><Text font={15} fontWeight="semibold">客户端标签</Text></HStack>
-      <Hint>标签仅保存在本地，按来源 IP 匹配，不修改路由器。</Hint>
-      <VStack alignment="leading" spacing={8} padding={10} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
-        <Picker title="来源地址" pickerStyle="menu" value={labelIP} onChanged={(v:string)=>{setLabelIP(v);setLabel(labels[v]||"")}}><Text tag="">选择客户端</Text>{clients.map(ip=><Text key={ip} tag={ip}>{ip}</Text>)}</Picker>
-        <Divider/>
-        <TextField title="客户端标签" prompt="输入标签" value={label} onChanged={setLabel}/>
-      </VStack>
-      <Button accessibilityLabel="保存本地标签" buttonStyle="plain" disabled={!labelIP} action={async()=>{try{saveClientLabel(active,labelIP,label);setLabels(clientLabels(active))}catch(e:any){await Dialog.alert({title:"保存未完成",message:String(e?.message||"本地标签保存失败")})}}}>
-        <HStack spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"center"}} padding={{vertical:8}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemIndigo",0.10,0.20)}/>}><Image systemName="checkmark" font={12} foregroundStyle="systemIndigo"/><Text font={13} fontWeight="semibold" foregroundStyle="systemIndigo">保存本地标签</Text></HStack>
-      </Button>
-    </Card>:null}
-    {shown.slice(0,limit).map(x=>{const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
+  function connectionCard(x:Conn){
+      const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
       const closeButton=x.closedAt?undefined:<Button title="" accessibilityLabel="关闭此连接" buttonStyle="plain" systemImage="xmark.circle.fill" foregroundStyle="tertiaryLabel" frame={{width:28,height:28}} padding={{top:11,trailing:13}} action={()=>close(x)}/>
       return <VStack spacing={0} frame={{maxWidth:"infinity"}} key={x.id+(x.closedAt??"")} contextMenu={{menuItems:<>{!x.closedAt?<Button title="关闭连接" systemImage="xmark.circle" action={()=>void close(x)}/>:null}<Button title="筛选同源连接" systemImage="laptopcomputer" disabled={!x.sourceIP} action={()=>{if(x.sourceIP){setClient(x.sourceIP);setLimit(60)}}}/><Button title="筛选同域名连接" systemImage="globe" action={()=>{setQuery({text:x.host,exactHost:true});setSearch(true);setLimit(60)}}/><Button title="复制连接信息" systemImage="doc.on.doc" action={()=>{void Pasteboard.setString([dh+dp,x.src,x.network,chain.join(" > "),x.rule].filter(Boolean).join("\n"))}}/></>}} overlay={closeButton?{alignment:"topTrailing",content:closeButton}:undefined}>
         <Button buttonStyle="plain" accessibilityLabel="查看连接详情" contentShape="rect" action={()=>openDetail(x)}>
@@ -730,7 +822,73 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
             </Card>
           </VStack>
         </Button>
-      </VStack>})}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+60)}/></>}</>})
+      </VStack>}
+  return Shell({title:active?.name??"连接",refresh:pullConnections,navigationDestination:destination,onAppear:()=>{diagnostic.add("appear")},onDisappear:()=>{diagnostic.add("disappear")}, toolbar:rootToolbar("connections",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Button title="客户端标签" action={()=>setLabelsOpen(!labelsOpen)}/><Button title="清理已断开连接" action={async()=>{if(active)await confirmed(`${active.name} · 本地历史`,"清理本脚本已观察到的已断开历史，不操作远端连接。",async()=>{historyFor(active).clear();setClosed([])})}}/><Button title="打断全部连接" action={()=>close()}/></Menu>),children:<>{!active?<Empty/>:<>{listControls(<>
+      <HStack spacing={6}>
+        {(["active","closed"] as const).map(k=>listSegment(k,k==="active"?"活动中":"已关闭",k==="active"?conns.length:closed.length,tab===k,()=>{setTab(k);resetGroups()},k==="active"?"systemGreen":"systemGray",k==="active"&&tab===k?"systemGreen":"tertiaryLabel"))}
+        <Spacer minLength={0}/>
+        <Button buttonStyle="plain" accessibilityLabel="搜索连接" action={()=>{if(search){setQuery({text:"",exactHost:false});setLimit(60)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
+        <Menu label={listControlIcon("arrow.up.arrow.down",sort!=="new")}><Button title={sort==="new"?"✓ 最新优先":"最新优先"} action={()=>setSort("new")}/><Button title={sort==="old"?"✓ 最早优先":"最早优先"} action={()=>setSort("old")}/><Button title={sort==="down"?"✓ 下载速率":"下载速率"} action={()=>setSort("down")}/><Button title={sort==="up"?"✓ 上传速率":"上传速率"} action={()=>setSort("up")}/><Button title={sort==="traffic"?"✓ 累计流量":"累计流量"} action={()=>setSort("traffic")}/></Menu>
+      </HStack>
+      <Picker title="连接视图" labelsHidden pickerStyle="segmented" value={view} onChanged={(v:ConnectionView)=>{setView(v);resetGroups()}}>
+        {Object.entries(connectionViews).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
+      </Picker>
+      {view==="group"||view==="rank"?<HStack spacing={8}>
+        <Picker title="分组依据" pickerStyle="menu" value={axis} onChanged={(v:typeof axis)=>{setAxis(v);resetGroups()}}>{Object.entries(axes).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}</Picker>
+        <Spacer/>
+        {view==="rank"?<Picker title="排行指标" pickerStyle="menu" value={ranking} onChanged={(v:TransferMetric)=>{setMetric(v);resetGroups()}}>{Object.entries(rankMetrics).filter(([key])=>tab==="active"||!key.endsWith("Speed")).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}</Picker>:null}
+      </HStack>:null}
+      {search?listSearch("搜索连接...",query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
+      {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
+    </>)}{err?<Hint>{err}</Hint>:null}{labelsOpen?<Card>
+      <HStack spacing={8}><IconBadge icon="tag" color="systemIndigo"/><Text font={15} fontWeight="semibold">客户端标签</Text></HStack>
+      <Hint>标签仅保存在本地，按来源 IP 匹配，不修改路由器。</Hint>
+      <VStack alignment="leading" spacing={8} padding={10} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
+        <Picker title="来源地址" pickerStyle="menu" value={labelIP} onChanged={(v:string)=>{setLabelIP(v);setLabel(labels[v]||"")}}><Text tag="">选择客户端</Text>{clients.map(ip=><Text key={ip} tag={ip}>{ip}</Text>)}</Picker>
+        <Divider/>
+        <TextField title="客户端标签" prompt="输入标签" value={label} onChanged={setLabel}/>
+      </VStack>
+      <Button accessibilityLabel="保存本地标签" buttonStyle="plain" disabled={!labelIP} action={async()=>{try{saveClientLabel(active,labelIP,label);setLabels(clientLabels(active))}catch(e:any){await Dialog.alert({title:"保存未完成",message:String(e?.message||"本地标签保存失败")})}}}>
+        <HStack spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"center"}} padding={{vertical:8}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemIndigo",0.10,0.20)}/>}><Image systemName="checkmark" font={12} foregroundStyle="systemIndigo"/><Text font={13} fontWeight="semibold" foregroundStyle="systemIndigo">保存本地标签</Text></HStack>
+      </Button>
+    </Card>:null}
+    {view==="list"?shown.slice(0,limit).map(connectionCard):<>
+      <Hint>{tab==="active"?"当前筛选的活动连接 · 累计仅含这些连接，不是全天用量":"仅统计脚本已观察到的关闭记录，不是全天用量"}</Hint>
+      {groups.length===0?<Hint>暂无匹配连接</Hint>:null}
+      {groups.slice(0,limit).map((g,i)=>{
+        const open=g.key===expandedKey
+        return <VStack key={g.key} spacing={8}>
+          {bucketCard(g,view,ranking,i+1,tab==="active",open,()=>{setExpandedKey(open?null:g.key);setChildLimit(60)})}
+          {open?<>{g.items.slice(0,childLimit).map(connectionCard)}<Pages hideCount limit={childLimit} total={g.items.length} more={()=>setChildLimit(childLimit+60)}/></>:null}
+        </VStack>
+      })}
+    </>}<Pages hideCount limit={limit} total={view==="list"?shown.length:groups.length} more={()=>setLimit(limit+60)}/></>}</>})
+}
+export function PhoneExitPage() {
+  const scheme=usePageColorScheme(),[owner]=useState({active:false,request:null as AbortController|null})
+  const [info,setInfo]=useState<ExitInfo|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false)
+  const stop=()=>{owner.active=false;owner.request?.abort();owner.request=null}
+  useEffect(()=>()=>stop(),[])
+  async function check(){
+    if(owner.request||!owner.active)return
+    const req=new AbortController();owner.request=req;setBusy(true);setError(false);setInfo(null)
+    try{
+      const result=await checkPhoneExit(req.signal)
+      if(owner.request===req)setInfo(result)
+    }catch{if(owner.request===req)setError(true)}
+    finally{if(owner.request===req){owner.request=null;setBusy(false)}}
+  }
+  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" onAppear={()=>{owner.active=true;if(!owner.request)setBusy(false)}} onDisappear={stop}>
+    <Section listRowBackground={panelRowBackground()} header={<Text>本机网络</Text>}>
+      <Text font={13} foregroundStyle="secondaryLabel">点击检测后，iPhone 将直接请求 ipwho.is，对方会看到此次请求的公网 IP。结果取决于当前网络与分流规则，不代表路由器或指定节点的出口。</Text>
+      <Button title={busy?"检测中…":info?"重新检测":"检测出口 IP"} disabled={busy} action={check}/>
+      {error?<Hint>未获取到有效结果，请检查当前网络或稍后重试。</Hint>:null}
+    </Section>
+    {info?<Section listRowBackground={panelRowBackground()} header={<Text>本次结果 · ipwho.is</Text>}>
+      <DetailRow title={info.ip.includes(":")?"IPv6":"IPv4"} value={info.ip} stacked/>
+      <DetailRow title="地区" value={info.location}/><DetailRow title="运营商" value={info.isp}/><DetailRow title="ASN" value={info.asn}/>
+    </Section>:null}
+  </Form>
 }
 export function DNSPage({c}:{c:Controller}) {
   const pageScheme = usePageColorScheme()
@@ -1014,6 +1172,11 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
       </HStack>
     </MorePanel>
     </>}
+    <MoreHeading>网络诊断</MoreHeading>
+    <HStack spacing={10} frame={{minWidth:0,maxWidth:"infinity"}}>
+      <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<PhoneExitPage/>}><MoreBentoCard title="出口 IP" subtitle="检测手机当前出口" icon="globe" color="systemTeal"/></NavigationLink>
+      {active?<NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LiveLogsPage c={active}/>}><MoreBentoCard title="实时日志" subtitle="内核 · 搜索与过滤" icon="waveform" color="systemIndigo"/></NavigationLink>:null}
+    </HStack>
     <MoreHeading>主题及启动</MoreHeading>
     <MorePanel>
       <HStack spacing={12} padding={{horizontal:15,vertical:10}}><IconBadge icon="paintbrush" color="systemPurple" size={28}/><Choice title="外观模式" value={p.theme} values={[["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]]} onChanged={v=>updatePreference({theme:v as any})}/></HStack>
@@ -1205,6 +1368,7 @@ function subscriptionCard({s,busy,updating,edit,update,remove}:{s:NikkiSubscript
       <Image systemName="link" font={11.5} foregroundStyle="secondaryLabel"/>
       <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{s.url||"未设置URL"}</Text>
     </HStack>
+    {quotaPanel(nikkiQuota(s))}
     <HStack spacing={10}>
       <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={busy} action={edit}>{nikkiEditLabel()}</Button>
       <Spacer/>

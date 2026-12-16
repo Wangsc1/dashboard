@@ -1,7 +1,28 @@
-import { AppEvents, Button, Form, HStack, Image, Section, Text, ScrollView, RoundedRectangle, VStack, useEffect, useState } from "scripting"
-import { Controller, NikkiLogKind, readNikkiLog, overviewSource } from "./api"
+import { AppEvents, Button, Form, HStack, Image, LazyVStack, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
+import { Controller, NikkiLogKind, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
 import { useDetailPage } from "./router-details"
 import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
+
+function logSearch(value:string,onChanged:(value:string)=>void,count:string){
+  return <HStack spacing={8}>
+    <Image systemName="magnifyingglass" foregroundStyle="secondaryLabel"/>
+    <TextField title="搜索日志" prompt="输入关键词" labelsHidden textFieldStyle="plain" value={value} onChanged={onChanged} autocorrectionDisabled textInputAutocapitalization="never"/>
+    {value?<Button accessibilityLabel="清除搜索" buttonStyle="plain" action={()=>onChanged("")}><Image systemName="xmark.circle.fill" foregroundStyle="secondaryLabel"/></Button>:null}
+    <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{count}</Text>
+  </HStack>
+}
+
+function filterSnapshot(text:string,query:string){
+  const keyword=query.trim().toLowerCase(),selected:string[]=[]
+  // Preserve the original line endings and avoid splitting a whole file into an array just to count it.
+  const lines=/[^\r\n]*(?:\r\n?|\n|$)/g
+  let total=0,line:RegExpExecArray|null
+  while((line=lines.exec(text))&&line[0]){
+    total++
+    if(keyword&&line[0].toLowerCase().includes(keyword))selected.push(line[0])
+  }
+  return keyword?{text:selected.join(""),count:`匹配 ${selected.length} / ${total} 行`}:{text,count:`共 ${total} 行`}
+}
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
 const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
@@ -37,6 +58,9 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
     return()=>{alive=false;epoch++;page.listeners.delete(visibility);AppEvents.scenePhase.removeListener(phase)}
   },[source,page,supported])
   const shown=view.source===source?view:null
+  const [search,setSearch]=useState({source,value:""})
+  const query=search.source===source?search.value:""
+  const filtered=useMemo(()=>filterSnapshot(shown?.text??"",query),[shown?.text,query])
   const [icon,color]=LOG_META[kind]
   const pageScheme=usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={nikkiLogTitles[kind]} navigationBarTitleDisplayMode="inline" onAppear={page.onAppear} onDisappear={page.onDisappear}>
@@ -57,7 +81,179 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
           </HStack>
         </Button>
       </HStack>
+      {logSearch(query,value=>setSearch({source,value}),shown?.loaded?filtered.count:"")}
     </Section>
-    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>{shown?.loaded&&shown.text?<ScrollView><Text font={12} foregroundStyle="label" padding={{vertical:4}}>{shown.text}</Text></ScrollView>:<Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.loaded?"（空日志）":"尚无可显示的日志"}</Text>}</Section>
+    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+      {filtered.text?<ScrollView><Text font={12} foregroundStyle="label" padding={{vertical:4}}>{filtered.text}</Text></ScrollView>:
+        <Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.text?"没有匹配的日志":shown?.loaded?"（空日志）":"尚无可显示的日志"}</Text>}
+    </Section>
   </Form>
+}
+
+const LIVE_LIMIT=200, LINE_BYTES=8192, BATCH_MS=350
+const LEVELS=[["all","全部"],["debug","调试"],["info","信息"],["warning","警告"],["error","错误"]]
+interface LiveLine { type:string; payload:string }
+interface LiveRow extends LiveLine { id:number }
+type LiveStatus="连接中"|"已连接"|"已暂停"|"连接中断"
+
+// Split NDJSON at LF bytes before UTF-8 decoding. A split character is never decoded
+// on its own; even an unterminated or oversized line uses one fixed-size buffer.
+function liveParser(emit:(line:LiveLine|null)=>void){
+  const buffer=new Uint8Array(LINE_BYTES)
+  let length=0,discard=false
+  function finish(){
+    if(length&&!discard){
+      const text=Data.fromUint8Array(buffer.slice(0,length))?.toRawString("utf-8")
+      if(text===null||text===undefined)emit(null)
+      else if(text.trim()){
+        let data:{type?:unknown;payload?:unknown}|null=null
+        try{data=JSON.parse(text)}catch{}
+        const type=typeof data?.type==="string"?data.type.toLowerCase():""
+        const level=type==="warn"?"warning":type==="fatal"?"error":type
+        if(["debug","info","warning","error"].includes(level)&&typeof data?.payload==="string")emit({type:level,payload:data.payload})
+        else emit(null)
+      }
+    }
+    length=0;discard=false
+  }
+  return {
+    push(bytes:Uint8Array){
+      for(let start=0;start<bytes.length;){
+        const lf=bytes.indexOf(10,start),end=lf<0?bytes.length:lf
+        if(!discard){
+          if(length+end-start>LINE_BYTES){discard=true;emit(null)}
+          else{buffer.set(bytes.subarray(start,end),length);length+=end-start}
+        }
+        if(lf<0)break
+        finish();start=lf+1
+      }
+    },
+    finish,
+    clear(){if(length)discard=true;length=0},
+  }
+}
+
+interface LiveReader {
+  read():Promise<{done:boolean;value?:Uint8Array|{toUint8Array():Uint8Array|null}}>
+  cancel():Promise<void>
+  releaseLock():void
+}
+interface LiveStream {
+  abort:AbortController
+  reader?:LiveReader
+  parser:ReturnType<typeof liveParser>
+  timer?:ReturnType<typeof setTimeout>
+}
+function closeReader(reader:LiveReader){
+  try{void reader.cancel().catch(()=>{})}catch{}
+  try{reader.releaseLock()}catch{}
+}
+
+export function LiveLogsPage({c}:{c:Controller}){
+  const page=useDetailPage(),pageScheme=usePageColorScheme(page)
+  const source=JSON.stringify(c)+controllerAuthTag(c)
+  // Native navigation may build a destination before the user opens it. Only
+  // onAppear can arm this page, independently of useDetailPage's initial visibility.
+  const [owner]=useState({source,appeared:false,foreground:true,paused:false,sync:()=>{},clear:()=>{}})
+  owner.source=source
+  const [view,setView]=useState({source,status:"连接中" as LiveStatus,rows:[] as LiveRow[],skipped:0})
+  const [filter,setFilter]=useState({source,query:"",level:"all"})
+  useEffect(()=>{
+    const rows:LiveRow[]=[]
+    let alive=true,seq=0,skipped=0,stream:LiveStream|null=null,status:LiveStatus="连接中"
+    const visible=()=>alive&&page.alive&&page.visible&&owner.appeared&&owner.foreground&&owner.source===source
+    const publish=(next:LiveStatus=status)=>{
+      status=next
+      setView({source,status,rows:rows.slice().reverse(),skipped})
+    }
+    const stop=()=>{
+      const old=stream
+      if(!old)return
+      stream=null
+      if(old.timer!==undefined)clearTimeout(old.timer)
+      old.abort.abort()
+      if(old.reader)closeReader(old.reader)
+    }
+    const receive=async(s:LiveStream)=>{
+      const current=()=>stream===s&&visible()
+      try{
+        const response=await openCoreLogs(c,s.abort.signal)
+        const reader:LiveReader=response.body.getReader()
+        if(!current()){closeReader(reader);return}
+        s.reader=reader
+        publish("已连接")
+        while(current()){
+          const {done,value}=await reader.read()
+          if(!current())return
+          if(done){s.parser.finish();break}
+          const bytes=value&&"toUint8Array" in value?value.toUint8Array():value
+          if(!bytes||!ArrayBuffer.isView(bytes)||bytes.BYTES_PER_ELEMENT!==1)throw Error()
+          s.parser.push(bytes)
+        }
+      }catch{
+        // Never surface a transport exception, URL, response body or malformed record.
+      }finally{
+        if(stream===s){stop();if(visible())publish("连接中断")}
+      }
+    }
+    const sync=()=>{
+      if(!visible()){stop();return}
+      if(owner.paused){stop();publish("已暂停");return}
+      if(stream)return
+      const s:LiveStream={abort:new AbortController(),parser:liveParser(line=>{
+        if(line){
+          if(rows.length===LIVE_LIMIT)rows.shift()
+          rows.push({...line,id:++seq})
+        }else skipped++
+        if(s.timer===undefined)s.timer=setTimeout(()=>{
+          s.timer=undefined
+          if(stream===s&&visible())publish()
+        },BATCH_MS)
+      })}
+      stream=s;publish("连接中");void receive(s)
+    }
+    const phase=(value:string)=>{
+      const active=value==="active"
+      if(owner.foreground===active)return
+      owner.foreground=active;sync()
+    }
+    owner.sync=sync
+    owner.clear=()=>{
+      if(!visible())return
+      stream?.parser.clear();rows.length=0;skipped=0;publish()
+    }
+    AppEvents.scenePhase.addListener(phase)
+    sync()
+    return ()=>{alive=false;stop();AppEvents.scenePhase.removeListener(phase)}
+  },[source,page])
+
+  const {query,level}=filter.source===source?filter:{query:"",level:"all"}
+  const rows=view.source===source?view.rows:[],keyword=query.trim().toLowerCase()
+  const matches=rows.filter(row=>(level==="all"||row.type===level)&&(!keyword||row.payload.toLowerCase().includes(keyword)))
+  const status=view.source===source?view.status:"连接中",failed=status==="连接中断",paused=status==="已暂停"
+  const action=failed?"重试":paused?"继续":"暂停"
+  const appear=()=>{page.onAppear();owner.appeared=true;owner.sync()}
+  const disappear=()=>{owner.appeared=false;page.onDisappear();owner.sync()}
+  return <VStack preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="实时日志" navigationBarTitleDisplayMode="inline" spacing={10} padding={{horizontal:16,top:10}} onAppear={appear} onDisappear={disappear}>
+    <VStack spacing={12} padding={14} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
+      <HStack spacing={12}>
+        <IconBadge icon="waveform.path.ecg" color="systemBlue" size={30}/>
+        <StatusPill text={status} color={failed?"systemRed":paused?"systemOrange":status==="已连接"?"systemGreen":"systemBlue"}/>
+        <Text font={11} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",alignment:"leading"}}>{`最近 ${LIVE_LIMIT} 条`}</Text>
+        <Button title={action} action={()=>{owner.paused=action==="暂停";owner.sync()}}/>
+        <Button title="清空" accessibilityLabel="清空本地日志" action={()=>owner.clear()}/>
+      </HStack>
+      {logSearch(query,value=>setFilter({source,level,query:value}),`匹配 ${matches.length} / ${rows.length} 条`)}
+      <Picker title="日志等级" pickerStyle="segmented" value={level} onChanged={(value:string)=>setFilter({source,query,level:value})}>
+        {LEVELS.map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
+      </Picker>
+      {view.source===source&&view.skipped?<Text font={12} foregroundStyle="systemOrange">{`已跳过 ${view.skipped} 条无效或过长的日志`}</Text>:null}
+    </VStack>
+    <ScrollView>
+      <LazyVStack alignment="leading" spacing={6}>
+        {matches.map(row=><Text key={row.id} font={12} foregroundStyle={row.type==="error"?"systemRed":row.type==="warning"?"systemOrange":row.type==="debug"?"secondaryLabel":"label"} frame={{maxWidth:"infinity",alignment:"leading"}} padding={10} background={<RoundedRectangle cornerRadius={10} fill={CARD_BG}/>}>{`[${row.type.toUpperCase()}] ${row.payload}`}</Text>)}
+        {!matches.length?<Text font={13} foregroundStyle="secondaryLabel" padding={12}>{rows.length?"没有匹配的日志":failed?"无法读取实时日志，请重试":paused?"已暂停接收":"等待日志…"}</Text>:null}
+      </LazyVStack>
+    </ScrollView>
+  </VStack>
 }

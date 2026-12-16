@@ -1,5 +1,5 @@
 import { detailReads, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
-import { HOME_BG, CARD_STROKE, HomeBadge, HomeCard, HomeConnectionsCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
+import { HOME_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
@@ -17,7 +17,7 @@ import { confirmed, sourceKey, SceneVisibility } from "./dashboard-model"
 import { DOCKER_PNG_BASE64 } from "./docker-icon"
 import { requestPlotKick } from "./plot-view"
 import { panelRowBackground, PanelSettingsSections, LogsPage, usePageColorScheme, usePreferences } from "./settings-ui"
-import { getPreferences, controllerHealth, recordEvent } from "./preferences"
+import { getPreferences, savePreferences, DEFAULTS, HomeCardId, HomeLayout, HomeRow, homeRowCards, controllerHealth, recordEvent } from "./preferences"
 
 const msg = (e: any) => sanitizeErrorText(e, "未知错误")
 
@@ -191,7 +191,10 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, s
   const shownOv=currentFrame?.overview??(sampleSource===source?ov:null)
   const shownHistory=currentFrame?.histories??(sampleSource===source?histories:newHistory())
   const toggleCpu=useMemo(()=>()=>setCpuFlipped(v=>!v),[])
-  const homeContent=useMemo(()=><HomeDashboard overview={shownOv} histories={shownHistory} running={showCharts&&visible} cpuFlipped={cpuFlipped} onToggleCpu={toggleCpu}/>,[shownOv,shownHistory,showCharts&&visible,cpuFlipped,toggleCpu])
+  const { homeLayout } = usePreferences(["homeLayout"])
+  const homeContent = useMemo(() => <HomeDashboard overview={shownOv} histories={shownHistory} running={showCharts&&visible}
+    cpuFlipped={cpuFlipped} onToggleCpu={toggleCpu} onOpenConnections={onOpenConnections} layout={homeLayout}/>,
+    [shownOv, shownHistory, showCharts&&visible, cpuFlipped, toggleCpu, onOpenConnections, homeLayout])
   const rawError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : err
   const quietTimeout = !!shownOv && /^请求超时[。.!！]?$/.test(rawError.trim())
   const shownError = quietTimeout ? "" : rawError
@@ -209,7 +212,6 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, s
         {all.length>1?<HomeCard><HStack spacing={8}><HomeBadge icon="server.rack" color="#3485eb"/><Picker title="当前路由器" pickerStyle="menu" value={active.id} onChanged={(v:string)=>{setActive(v);onSwitch()}}>{all.map(c=><Text key={c.id} tag={c.id}>{c.name}</Text>)}</Picker></HStack></HomeCard>:null}
         {shownError?<HomeCard><HStack spacing={10}><IconBadge icon="exclamationmark.triangle.fill" color="systemRed" size={26}/><Text font={12.5} foregroundStyle="systemRed" frame={{maxWidth:"infinity",alignment:"leading"}}>{shownError}</Text></HStack></HomeCard>:null}
         {homeContent}
-        <HomeConnectionsCard count={shownOv?.connCount} onOpen={onOpenConnections}/>
       </VStack>
     </ScrollView>
   </VStack>
@@ -915,6 +917,68 @@ function SettingsRow({ icon, color, title, subtitle, customIcon }: { icon?: stri
     </VStack>
   </HStack>
 }
+const HOME_TITLES: Record<HomeCardId, string> = {
+  cpu: "CPU", up: "上传", down: "下载", ram: "内存", load: "负载", disk: "磁盘", connections: "活动连接",
+}
+function HomeLayoutPage() {
+  const pageScheme = usePageColorScheme()
+  const { homeLayout } = usePreferences(["homeLayout"])
+  const [toggleRevision, setToggleRevision] = useState(0)
+  const rows = homeLayout.order.map(row => ({ row, cards: homeRowCards(homeLayout, row) }))
+  const cards = rows.flatMap(r => r.cards)
+  function reject(message: string) {
+    // Rebind native switches to the last accepted snapshot after a failed change.
+    setToggleRevision(n => n + 1)
+    void Dialog.alert({ message })
+  }
+  function save(next: HomeLayout) {
+    if (next.hidden.length === cards.length) return reject("主页至少保留一张卡片")
+    try { savePreferences({ homeLayout: next }) } catch { reject("主页卡片保存失败，请重试") }
+  }
+  // Read a fresh copy for each action, including taps before the next render.
+  function move(row: HomeRow, direction: -1 | 1) {
+    const next = getPreferences().homeLayout
+    const index = next.order.indexOf(row), target = index + direction
+    if (target < 0 || target >= next.order.length) return
+    next.order.splice(index, 1)
+    next.order.splice(target, 0, row)
+    save(next)
+  }
+  function reverse(row: HomeRow) {
+    const next = getPreferences().homeLayout
+    next.reversed = next.reversed.includes(row) ? next.reversed.filter(r => r !== row) : [...next.reversed, row]
+    save(next)
+  }
+  function show(id: HomeCardId, visible: boolean) {
+    const next = getPreferences().homeLayout
+    next.hidden = next.hidden.filter(card => card !== id)
+    if (!visible) next.hidden.push(id)
+    save(next)
+  }
+  return <Form preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline">
+    <Section listRowBackground={panelRowBackground()} header={<Text>排列顺序</Text>} footer={<Text>上移或下移整行，交换同一行的两张卡片。更改自动保存。</Text>}>
+      {rows.map(({ row, cards }, index) => {
+        const title = cards.map(id => HOME_TITLES[id]).join(" · ")
+        return <HStack key={row} spacing={14}>
+          <Text font={15} lineLimit={1} minimumScaleFactor={0.75}>{title}</Text><Spacer/>
+          {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless" action={() => reverse(row)}/> : null}
+          <Button title="上移" accessibilityLabel={`上移${title}`} buttonStyle="borderless" disabled={index === 0} action={() => move(row, -1)}/>
+          <Button title="下移" accessibilityLabel={`下移${title}`} buttonStyle="borderless" disabled={index === rows.length - 1} action={() => move(row, 1)}/>
+        </HStack>
+      })}
+    </Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>显示卡片</Text>} footer={<Text>并排的卡片只显示一张时会占满整行。主页至少保留一张卡片。</Text>}>
+      {cards.map(id => {
+        const visible = !homeLayout.hidden.includes(id)
+        return <Toggle key={`${id}:${toggleRevision}`} title={HOME_TITLES[id]} value={visible}
+          disabled={visible && homeLayout.hidden.length === cards.length - 1} onChanged={(value: boolean) => show(id, value)}/>
+      })}
+    </Section>
+    <Section listRowBackground={panelRowBackground()}>
+      <Button title="恢复默认布局" action={() => save(DEFAULTS.homeLayout)}/>
+    </Section>
+  </Form>
+}
 function SettingsPage({ active, onChanged }: { active: Controller | null; onChanged: () => void }) {
   const [revealed, setRevealed] = useState<string[]>([])
   const [list, setList] = useState(listControllers())
@@ -962,6 +1026,9 @@ function SettingsPage({ active, onChanged }: { active: Controller | null; onChan
           <Text font={15} fontWeight="medium" foregroundStyle="systemBlue">添加 OpenWrt</Text>
         </HStack>
       </NavigationLink>
+    </Section>
+    <Section listRowBackground={panelRowBackground()}>
+      <NavigationLink destination={<HomeLayoutPage />}><SettingsRow icon="rectangle.grid.2x2" color="systemIndigo" title="主页卡片" subtitle="选择显示的卡片，调整排列顺序" /></NavigationLink>
     </Section>
     {!shownActive ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
       <NavigationLink destination={<LogsPage />}><SettingsRow icon="doc.text" color="systemGray" title="运行日志" subtitle="本地安全事件摘要与偏好" /></NavigationLink>
