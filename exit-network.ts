@@ -43,7 +43,6 @@ export function exitAssessment(info: ExitInfo, other: string, tunnel: boolean | 
   const vpn=[tunnel?"检测到隧道接口":"",split?"疑似分流":"",proxy?"代理服务商特征":""].filter(Boolean).join(" · ") ||
     (comparable && tunnel===false ? "未见明显特征" : "无法确定")
   const line=proxy?"代理网络特征":hosting?"数据中心特征":home?"疑似家宽":"未知"
-  // This is a local signal score, not a probability, a reputation lookup or proof of native routing.
   const evidence=(split?50:0)+(tunnel?40:0)+(proxy?35:hosting?25:0)-(home&&!hosting?20:0)
   const confidence=Math.min(95,50+(hosting?30:0)+(proxy?20:0)-(home?20:0)+Math.max(0,evidence))
   const proxySignal=split||evidence>=60

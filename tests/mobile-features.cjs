@@ -76,21 +76,26 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   assert.ok(dest.includes(pages.PhoneExitPage)&&dest.includes(load('nikki-logs').LogCenterPage));unmount()
   pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true});calls.length=0
   let t=render(pages.PhoneExitPage,{},true);await flush();t.props.onAppear();assert.equal(calls.length,0)
-  const exit=load('exit-network'),row=(tree,title)=>nodes(tree,'Section').flatMap(n=>n.props.children).find(r=>r.props.title===title)?.props.value
+  const exit=load('exit-network'),draw=()=>render(pages.PhoneExitPage,{})
+  const address=tree=>nodes(tree,'Section')[0].props.children[1]
+  assert.equal(nodes(t,'Toggle').length,0);assert.ok(nodes(t,'Section').every(s=>!s.props.footer))
+  assert.equal(nodes(button(address(t),'显示完整 IP'),'Image')[0].props.systemName,'eye.slash')
   context.MapCameraPosition={region:o=>o};scripting.Device.networkInterfaces=()=>({utun3:[{address:'10.0.0.7',isInternal:false}]})
   responder=url=>url.includes('3322')?{text:'2001:db8:0:0:0:0:0:2'}:{body:{success:true,ip:'2001:db8::1',connection:{asn:64512,isp:'Fixture ISP'},country:'Demo',city:'City',latitude:31.2,longitude:121.3}}
   await button(t,'检测出口 IP').props.action();assert.deepEqual(calls.map(x=>x.url),['https://ipwho.is/','https://ip.3322.net/']);for(const call of calls)assert.deepEqual(call.init.headers,{})
-  t=render(pages.PhoneExitPage,{});assert.equal(row(t,'ASN'),'AS64512');assert.ok(!JSON.stringify([...store]).includes('Fixture ISP'))
-  assert.equal(row(t,'IPv6'),'2001:0db8:0000:0000::/64');assert.equal(row(t,'出口对比'),'不同');assert.ok(row(t,'VPN / 代理').includes('隧道'))
+  t=render(pages.PhoneExitPage,{});assert.ok(text(t).includes('AS64512'));assert.ok(!JSON.stringify([...store]).includes('Fixture ISP'))
+  assert.ok(text(address(t)).includes('2001:0db8:0000:0000::/64'));assert.ok(!text(t).includes('2001:db8::1'));assert.ok(text(t).includes('不同')&&text(t).includes('隧道'))
   assert.equal(nodes(t,'MapCircle')[0].props.radius,3500);assert.equal(nodes(t,'Marker')[0].props.coordinate.latitude,31.2)
   await button(t,'在地图中打开').props.action();assert.ok(openedURLs.at(-1).includes('31.2000,121.3000'))
-  nodes(t,'Toggle')[0].props.onChanged(false);t=render(pages.PhoneExitPage,{});assert.equal(row(t,'IPv6'),'2001:db8::1');assert.equal(exit.exitPrivacy(),false)
-  nodes(t,'Toggle')[0].props.onChanged(true);assert.equal(exit.displayExitIP('203.0.113.8',true),'203.0.x.x');assert.equal(exit.displayExitIP('bad',true),'—')
+  button(address(t),'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),false)
+  assert.equal(nodes(button(address(t),'隐藏 IP'),'Image')[0].props.systemName,'eye');assert.equal(address(t).props.children.at(-1).type,'Button')
+  button(address(t),'隐藏 IP').props.action();t=draw();assert.ok(!text(t).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),true);assert.equal(calls.length,2)
+  assert.equal(exit.displayExitIP('203.0.113.8',true),'203.0.x.x');assert.equal(exit.displayExitIP('bad',true),'—')
   const assessment=exit.exitAssessment({ip:'2001:db8::1',isp:'unknown',org:''},'203.0.113.55',null);assert.equal(assessment.score,null);assert.ok(!assessment.vpn.includes('分流'))
-  responder=()=>({body:{success:true,ip:'203.0.113.11',latitude:100,longitude:20}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.equal(nodes(t,'MapCircle').length,0)
+  responder=()=>({body:{success:true,ip:'203.0.113.11',latitude:100,longitude:20}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.equal(nodes(t,'MapCircle').length,0);assert.ok(text(address(t)).includes('203.0.x.x'));button(t,'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('203.0.113.11'))
   responder=()=>({body:{success:false}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.ok(text(t).includes('未获取到有效结果'))
   let release;const wait=new Promise(r=>release=r);responder=()=>({wait,body:{success:true,ip:'203.0.113.8'}});const pending=button(t,'检测出口 IP').props.action();t.props.onDisappear();release();await pending
-  t.props.onAppear();assert.equal(row(render(pages.PhoneExitPage,{}),'IP'),'—');unmount();pref.savePreferences({headersEnabled:false})
+  t.props.onAppear();assert.ok(text(address(draw())).includes('—'));unmount();const reopened=draw();assert.ok(button(reopened,'隐藏 IP'));button(reopened,'隐藏 IP').props.action();unmount();pref.savePreferences({headersEnabled:false})
  })
  console.log(count+' mobile feature groups passed')
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>unmount())

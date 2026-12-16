@@ -12,9 +12,7 @@ export const EXIT_SERVICES:readonly Service[] = [
   {id:"chatgpt",name:"ChatGPT",group:"ai",url:"https://chatgpt.com/",extra:"trace"},
   {id:"claude",name:"Claude",group:"ai",url:"https://claude.ai/",extra:"trace"},
   {id:"gemini",name:"Gemini",group:"ai",url:"https://gemini.google.com/"},
-  {id:"deepseek",name:"DeepSeek",group:"ai",url:"https://chat.deepseek.com/"},
   {id:"grok",name:"Grok",group:"ai",url:"https://grok.com/",extra:"trace"},
-  {id:"perplexity",name:"Perplexity",group:"ai",url:"https://www.perplexity.ai/",extra:"trace"},
 ]
 export interface ServiceCheck {
   state:"可用"|"受限"|"失败"|"未知"; status:number|null; ms:number|null; reason:string
@@ -47,7 +45,7 @@ function pageRegion(id:string,raw:string,path:string) {
     const value=/["']vXmutd["']\s*:\s*("(?:\\.|[^"\\])*")/.exec(script)?.[1]
     try{return value?country(/^%\.@\."([A-Z]{2})","[A-Z]{2}"(?:,|\])/.exec(JSON.parse(value))?.[1]):""}catch{return ""}
   }
-  if(!["netflix","youtube","prime","tiktok","deepseek"].includes(id))return ""
+  if(!["netflix","youtube","prime","tiktok"].includes(id))return ""
   let text=raw
   for(let n=0;n<3;n++){
     const decoded=text.replace(/&amp;/gi,"&").replace(/&quot;|&#0*34;|&#x0*22;|\\u0022|\\x22/gi,'"').replace(/&apos;|&#0*39;/gi,"'").replace(/\\u003a/gi,":").replace(/\\(["'\\/])/g,"$1")
@@ -61,9 +59,7 @@ function pageRegion(id:string,raw:string,path:string) {
   }
   if(id==="youtube")return field("INNERTUBE_CONTEXT_GL")||field("contentRegion")
   if(id==="prime")return field("currentTerritory")||field("recordTerritory")
-  if(id==="tiktok")return field("VRegion")||field("data-region")
-  const tags=text.match(/<meta\b[^>]{0,2048}>/gi)?.filter(tag=>/\sname\s*=\s*["']region["']/i.test(tag))
-  return field("content",tags?.join("\n")||"")
+  return field("VRegion")||field("data-region")
 }
 function sameSite(service:Service,url:string) {
   const host=/^https:\/\/([a-z0-9.-]+)(?:\/|$)/i.exec(url)?.[1].toLowerCase()
@@ -141,7 +137,6 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
       const result=await probe(service,signal).catch(():ServiceCheck=>({state:"未知",status:null,ms:null,reason:"连接失败或超时",region:"",source:""}))
       if(signal.aborted)return
       publish(service.id,result)
-      // A trace or anonymous configuration only supplies region, never availability.
       if(service.extra&&!result.region&&!signal.aborted){
         const region=await supplement(service,signal).catch(()=>"")
         if(region&&!signal.aborted)publish(service.id,{...result,region,source:service.extra==="spotify"?"匿名配置":"同域观测"})

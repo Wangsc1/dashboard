@@ -14,7 +14,7 @@ const demo={
  spotify:{text:'no market'},tiktok:{text:'{&quot;VRegion&quot;:&quot;HK&quot;}'},
  youtube:{text:'{"INNERTUBE_CONTEXT_GL":"TW"}'},prime:{text:'{"currentTerritory":"uk"}'},
  chatgpt:{status:403},claude:{status:429},gemini:{text:'window.WIZ_global_data={"vXmutd":'+JSON.stringify('%.@."DE","ZZ","fixture"]')+'};'},
- deepseek:{text:'<meta content = "CN" name = "region">'},grok:{text:'<title>Just a moment</title>'},perplexity:{text:'OK'}
+ grok:{text:'<title>Just a moment</title>'}
 }
 function mock(pages,extras={}){
  context.fetch=async(url,init)=>{
@@ -27,11 +27,13 @@ function mock(pages,extras={}){
  }
 }
 ;(async()=>{
- await test('12 个服务与 5 个地区辅助来源，禁止请求带出控制器头，受限不被辅助响应覆盖',async()=>{
+ await test('10 个服务与 4 个地区辅助来源，禁止请求带出控制器头，受限不被辅助响应覆盖',async()=>{
   pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true})
   mock(demo);const r=await probe()
-  assert.equal(calls.length,17);assert.equal(Object.keys(r).length,12)
-  assert.deepEqual(Object.fromEntries(Object.entries(r).map(([id,v])=>[id,v.region])),{netflix:'JP',disney:'SG',spotify:'FR',tiktok:'HK',youtube:'TW',prime:'GB',chatgpt:'US',claude:'US',gemini:'DE',deepseek:'CN',grok:'US',perplexity:'US'})
+  assert.equal(calls.length,14);assert.equal(Object.keys(r).length,10)
+  assert.deepEqual(Array.from(list.filter(s=>s.group==='ai'),s=>s.name),['ChatGPT','Claude','Gemini','Grok'])
+  assert.ok(calls.every(c=>!/deepseek|perplexity/i.test(c.url)))
+  assert.deepEqual(Object.fromEntries(Object.entries(r).map(([id,v])=>[id,v.region])),{netflix:'JP',disney:'SG',spotify:'FR',tiktok:'HK',youtube:'TW',prime:'GB',chatgpt:'US',claude:'US',gemini:'DE',grok:'US'})
   for(const s of list){
    const v=r[s.id];assert.equal(v.state,['grok','chatgpt','claude'].includes(s.id)?'受限':'可用');assert.equal(v.status,demo[s.id].status||200);assert.ok(v.ms>=0&&v.source);assert.equal(calls.filter(c=>c.url===s.url).length,1)
   }
@@ -40,14 +42,14 @@ function mock(pages,extras={}){
   pref.savePreferences({headersEnabled:false})
  })
  await test('限制、未完成跳转、错误、超时、部分读取失败、冲突地区和错误域名隔离',async()=>{
-  mock({netflix:{text:'{"requestCountry":{},"choices":[{"id":"US"}]}',url:'https://netflix.com.evil.invalid/us/'},disney:{status:451},tiktok:{text:'{"VRegion":"JP","VRegion":"US"}'},youtube:{status:302},prime:{throw:'private failure'},chatgpt:{status:503},claude:{broken:true,headers:{'x-country-code':'CA'}},gemini:{text:'not available in your country'},grok:{headers:{'x-region-code':'VA'}},perplexity:{text:'verify you are human'}},{contentType:'text/html'})
+  mock({netflix:{text:'{"requestCountry":{},"choices":[{"id":"US"}]}',url:'https://netflix.com.evil.invalid/us/'},disney:{status:451},tiktok:{text:'{"VRegion":"JP","VRegion":"US"}'},youtube:{status:302},prime:{throw:'private failure'},chatgpt:{status:503},claude:{broken:true,headers:{'x-country-code':'CA'}},gemini:{text:'not available in your country'},grok:{headers:{'x-region-code':'VA'},text:'verify you are human'}},{contentType:'text/html'})
   const r=await probe();assert.equal(r.netflix.state,'未知');assert.equal(r.netflix.region,'');assert.equal(r.disney.state,'受限');assert.equal(r.tiktok.region,'');assert.equal(r.youtube.state,'未知');assert.equal(r.prime.ms,null);assert.equal(r.prime.status,null)
-  assert.equal(r.chatgpt.state,'失败');assert.equal(r.claude.state,'未知');assert.equal(r.claude.region,'CA');assert.equal(r.gemini.state,'受限');assert.equal(r.grok.region,'');assert.equal(r.perplexity.state,'受限');assert.ok(!JSON.stringify(r).includes('private'))
+  assert.equal(r.chatgpt.state,'失败');assert.equal(r.claude.state,'未知');assert.equal(r.claude.region,'CA');assert.equal(r.gemini.state,'受限');assert.equal(r.grok.region,'');assert.equal(r.grok.state,'受限');assert.ok(!JSON.stringify(r).includes('private'))
  })
  await test('分组独立检测，同站重定向、错误页面地区、六路并发与中止',async()=>{
   mock({netflix:{url:'https://www.netflix.com/sg-zh/title/81215567'},prime:{text:'{"ratings":{"countryCode":"US"}}'}})
   const media=await probe('media');assert.equal(Object.keys(media).length,6);assert.equal(media.netflix.region,'SG');assert.equal(media.prime.region,'');assert.ok(!media.chatgpt)
-  mock(demo,{text:'loc=JP\nloc=US\n'});const ai=await probe('ai');assert.equal(Object.keys(ai).length,6);assert.equal(ai.chatgpt.region,'');assert.ok(!ai.netflix)
+  mock(demo,{text:'loc=JP\nloc=US\n'});const ai=await probe('ai');assert.equal(Object.keys(ai).length,4);assert.equal(ai.chatgpt.region,'');assert.ok(!ai.netflix)
   calls.length=0;let release;const wait=new Promise(r=>release=r),gate={aborted:false},updates=[]
   mock(Object.fromEntries(list.map(s=>[s.id,{wait}])))
   const task=service.inspectServices('all',gate,(id)=>updates.push(id));await flush();assert.equal(calls.length,6);gate.aborted=true;release();await task;assert.equal(calls.length,6);assert.equal(updates.length,0)
@@ -55,11 +57,14 @@ function mock(pages,extras={}){
  await test('出口 IP 页面整合：初始零请求、分组、全部、计数、失败隔离和取消',async()=>{
   const draw=()=>render(pages.PhoneExitPage,{}),go=(t,title)=>button(t,title).props.action(),tool=(t,title)=>button(t.props.toolbar.topBarTrailing,title).props.action()
   calls.length=0;mock(demo);const first=render(pages.PhoneExitPage,{},true);await flush();first.props.onAppear();assert.equal(calls.length,0)
-  const headers=nodes(first,'Section').map(s=>text(s.props.header));assert.ok(headers.includes('流媒体连通性')&&headers.includes('AI 服务连通性'))
+  const sections=nodes(first,'Section');assert.equal(sections.length,4);assert.ok(sections.every(s=>!s.props.footer))
+  assert.ok(text(sections[2]).includes('流媒体连通性'));assert.ok(text(sections[3]).includes('AI 服务连通性'))
+  assert.equal(sections[2].props.children[1].props.children.length,3);assert.equal(sections[3].props.children[1].props.children.length,2)
+  assert.ok(!/DeepSeek|Perplexity|隐私模式/.test(text(first)))
   for(const s of list)assert.ok(text(first).includes(s.name))
   await go(first,'检测流媒体连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 6 / 6'));assert.ok(text(draw()).includes('匿名配置'))
-  calls.length=0;await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,10);assert.ok(text(draw()).includes('可用 3 / 6'));assert.ok(text(draw()).includes('HTTP 403'));assert.ok(text(draw()).includes('可用 6 / 6'))
-  calls.length=0;await tool(draw(),'全部检测');assert.equal(calls.length,19);assert.ok(text(draw()).includes('未获取到有效结果'));assert.ok(text(draw()).includes('可用 3 / 6'))
+  calls.length=0;await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 1 / 4'));assert.ok(text(draw()).includes('HTTP 403'));assert.ok(text(draw()).includes('可用 6 / 6'))
+  calls.length=0;await tool(draw(),'全部检测');assert.equal(calls.length,16);assert.ok(text(draw()).includes('未获取到有效结果'));assert.ok(text(draw()).includes('可用 1 / 4'))
   for(const mode of ['cancel','background','leave']){
    let release;const wait=new Promise(r=>release=r);mock(Object.fromEntries(list.map(s=>[s.id,{wait}])));calls.length=0
    const old=draw(),task=go(old,'检测流媒体连通性');await flush();assert.equal(calls.length,6);await go(old,'检测AI 服务连通性');assert.equal(calls.length,6)

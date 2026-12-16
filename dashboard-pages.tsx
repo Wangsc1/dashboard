@@ -864,61 +864,90 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       })}
     </>}<Pages hideCount limit={limit} total={view==="list"?shown.length:groups.length} more={()=>setLimit(limit+60)}/></>}</>})
 }
+type ExitAction=ServiceGroup|"exit"|"all"
+function exitHeading(title:string,icon:string,color:string,action?:{label:string;accessibility:string;disabled:boolean;run:()=>void},count?:string){
+  return <HStack spacing={10} padding={{vertical:3}}>
+    <IconBadge icon={icon} color={color} size={30}/>
+    <VStack alignment="leading" spacing={3} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+      <Text font={15} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.85}>{title}</Text>
+      {count?<Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{count}</Text>:null}
+    </VStack>
+    {action?<Button accessibilityLabel={action.accessibility} buttonStyle="plain" disabled={action.disabled} action={action.run}>
+      <HStack spacing={4} foregroundStyle="systemBlue" padding={{horizontal:10,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue")}/>}>
+        <Image systemName="arrow.clockwise" font={12} fontWeight="semibold"/>
+        <Text font={12.5} fontWeight="medium" lineLimit={1}>{action.label}</Text>
+      </HStack>
+    </Button>:null}
+  </HStack>
+}
 function exitMap(point: NonNullable<ExitReport["point"]>, location:string) {
   const {latitude,longitude,radius}=point,center={latitude,longitude},span=radius/43750
   const coordinates=`${latitude.toFixed(4)},${longitude.toFixed(4)}`
-  return <Section listRowBackground={panelRowBackground()} footer={<Text>红圈表示 IP 的大致归属范围，不是手机定位。</Text>}>
+  return <VStack spacing={9} padding={{vertical:3}}>
     {typeof MapCameraPosition!=="undefined" && ExitMap ? <ExitMap key={coordinates}
       initialCameraPosition={MapCameraPosition.region({center,span:{latitudeDelta:span,longitudeDelta:span}})}
       mapStyle={{style:"standard",elevation:"realistic",showsTraffic:false}} annotationTitles="visible"
       controls={<><MapCompass/><MapScaleView/></>}
-      modifiers={modifiers().frame({height:360}).frame({maxWidth:"infinity"}).clipShape({type:"rect",cornerRadius:16})}>
-      <MapCircle center={center} radius={radius} fillColor="rgba(255,59,48,0.16)" strokeColor="systemRed" strokeStyle={{lineWidth:1}}/>
+      modifiers={modifiers().frame({height:206}).frame({maxWidth:"infinity"}).clipShape({type:"rect",cornerRadius:14})}>
+      <MapCircle center={center} radius={radius} fillColor="rgba(255,59,48,0.12)" strokeColor="systemRed" strokeStyle={{lineWidth:1}}/>
       <Marker title={location||"出口位置"} coordinate={center} systemImage="network" tint="systemRed"/>
     </ExitMap> : null}
-    <Button title="在地图中打开" systemImage="map" buttonStyle="borderless" action={async()=>{
+    <Button accessibilityLabel="在地图中打开" buttonStyle="plain" action={async()=>{
       try{if(await Safari.openURL(`https://maps.apple.com/?ll=${coordinates}&q=${coordinates}`))return}catch{}
       await Dialog.alert({message:"未能打开地图"})
-    }}/>
-  </Section>
+    }}>
+      <HStack spacing={6}>
+        <Image systemName="mappin.and.ellipse" foregroundStyle="systemRed" font={13}/>
+        <Text monospacedDigit font={12} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`}</Text>
+        <Spacer/>
+        <Text font={12} fontWeight="medium" foregroundStyle="systemBlue">打开地图</Text>
+        <Image systemName="arrow.up.right" foregroundStyle="systemBlue" font={11}/>
+      </HStack>
+    </Button>
+  </VStack>
 }
-type ExitAction=ServiceGroup|"exit"|"all"
+function exitMetric(icon:string,title:string,value:string,color="secondaryLabel"){
+  return <HStack spacing={9} padding={{vertical:2}}>
+    <Image systemName={icon} font={14} foregroundStyle="secondaryLabel" frame={{width:18}}/>
+    <Text font={14} foregroundStyle="label" fixedSize={{horizontal:true,vertical:false}}>{title}</Text>
+    <Text font={13} fontWeight="medium" foregroundStyle={color as any} multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}
+      frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{value||"—"}</Text>
+  </HStack>
+}
 function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>){
   const services=EXIT_SERVICES.filter(s=>s.group===group),active=busy==="all"||busy===group
   const title=group==="media"?"流媒体连通性":"AI 服务连通性"
   const done=services.filter(s=>results[s.id]).length,available=services.filter(s=>results[s.id]?.state==="可用").length
+  const count=active||done>0&&done<services.length?`已检测 ${done} / ${services.length}`:done?`可用 ${available} / ${services.length}`:`共 ${services.length} 项`
   function cell(index:number){
     const item=services[index],result=results[item.id]
     const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
-    return <VStack key={item.id} alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+    return <VStack key={item.id} alignment="leading" spacing={7}
+      modifiers={modifiers().frame({minWidth:0,maxWidth:"infinity",minHeight:result||active?62:26,alignment:"leading"}).padding(10)
+        .background(<RoundedRectangle cornerRadius={13} fill="tertiarySystemFill"/>)}>
       <HStack spacing={4}>
-        <Text font={13} fontWeight="medium" lineLimit={1} minimumScaleFactor={0.75} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{item.name}</Text>
+        <Text font={13.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.75} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{item.name}</Text>
         {active&&!result?<ProgressView controlSize="mini"/>:<MiniPill text={result?.state||"待测"} color={color}/>}
       </HStack>
-      <HStack spacing={4}>
-        <Text font={10.5} foregroundStyle="secondaryLabel">地区</Text>
-        <Text font={11} fontWeight="semibold" foregroundStyle={result?.region?"systemBlue":"secondaryLabel"}>{result?.region||"—"}</Text>
-        {result?.source?<Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>{result.source}</Text>:null}
-      </HStack>
-      <Text font={11} monospacedDigit foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>
-        {result?.status!=null?`HTTP ${result.status} · ${result.ms} ms`:result?.reason||(active?"检测中…":"未检测")}
-      </Text>
+      {result||active?<HStack spacing={5}>
+        <Text font={11.5} fontWeight="semibold" foregroundStyle={result?.region?"systemBlue":"secondaryLabel"}>{result?.region||"—"}</Text>
+        <Text font={10.5} foregroundStyle="secondaryLabel" lineLimit={1}>{result?.source||"地区"}</Text>
+      </HStack>:null}
+      {result||active?<Text font={11} monospacedDigit foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>
+        {result?.status!=null?`HTTP ${result.status} · ${result.ms} ms`:result?.reason||"检测中…"}
+      </Text>:null}
       {result?.status!=null&&result.reason?<Text font={10.5} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
     </VStack>
   }
-  return <Section listRowBackground={panelRowBackground()} header={<Text>{title}</Text>}
-    footer={group==="ai"?<Text>仅测试公开页面连通性，地区来自服务响应，不代表账号地区、播放或对话权限。</Text>:null}>
-    <HStack spacing={8}>
-      <IconBadge icon={group==="media"?"play.rectangle":"sparkles"} color={group==="media"?"systemOrange":"systemIndigo"} size={28}/>
-      <Text font={13} fontWeight="medium" monospacedDigit>{active||done>0&&done<services.length?`已检测 ${done} / ${services.length}`:done?`可用 ${available} / ${services.length}`:`共 ${services.length} 项`}</Text>
-      <Spacer/>
-      <Button accessibilityLabel={`检测${title}`} buttonStyle="borderless" disabled={busy!==null} action={()=>check(group)}>
-        <Text font={13} fontWeight="medium" foregroundStyle="systemBlue">{active?"检测中…":done?"重新检测":"检测"}</Text>
-      </Button>
-    </HStack>
-    {services.map((item,i)=>i%2===0?<HStack key={item.id} alignment="top" spacing={12} padding={{vertical:6}}>
-      {cell(i)}<Divider/>{cell(i+1)}
-    </HStack>:null)}
+  return <Section listRowBackground={panelRowBackground()}>
+    {exitHeading(title,group==="media"?"play.rectangle":"sparkles",group==="media"?"systemOrange":"systemIndigo",{
+      label:active?"检测中…":done?"重新检测":"检测",accessibility:`检测${title}`,disabled:busy!==null,run:()=>check(group)
+    },count)}
+    <VStack spacing={9} padding={{vertical:4}}>
+      {services.map((item,i)=>i%2===0?<HStack key={item.id} alignment="top" spacing={9}>
+        {cell(i)}{cell(i+1)}
+      </HStack>:null)}
+    </VStack>
   </Section>
 }
 export function PhoneExitPage() {
@@ -962,28 +991,32 @@ export function PhoneExitPage() {
   const score=info?.score,reading=(busy==="exit"||busy==="all")&&!info&&!error
   const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{cancel();setBusy(null)}}/>:<Button title="全部检测" action={()=>check("all")}/>}
   return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null)}} onDisappear={stop}>
-    {info?.point?exitMap(info.point,info.location):null}
-    <Section listRowBackground={panelRowBackground()} header={<Text>当前出口</Text>}
-      footer={<Text>出口检测由 iPhone 请求 ipwho.is 和 ip.3322.net。全部检测还会访问下方服务，站点看到的出口可能因分流而不同。</Text>}>
-      <Button title={reading?"检测中…":info?"重新检测":"检测出口 IP"} systemImage="arrow.clockwise" disabled={busy!==null} action={()=>check("exit")}/>
-      {error?<Hint>未获取到有效结果，请检查当前网络或稍后重试。</Hint>:null}
-      <DetailRow title={info?(info.ip.includes(":")?"IPv6":"IPv4"):"IP"} value={info?displayExitIP(info.ip,privacy):reading?"加载中…":"—"} color="label"/>
-      <DetailRow title="位置" value={info?.location||"—"}/>
-      <DetailRow title="网络" value={info?.isp||"—"}/>
-      <DetailRow title="ASN" value={info?.asn||"—"}/>
-      {info?.point?<DetailRow title="坐标" value={`${info.point.latitude.toFixed(4)}, ${info.point.longitude.toFixed(4)}`}/>:null}
+    <Section listRowBackground={panelRowBackground()}>
+      {exitHeading("当前出口","globe","systemTeal",{label:reading?"检测中…":info?"重新检测":"检测",accessibility:info?"重新检测":"检测出口 IP",disabled:busy!==null,run:()=>check("exit")})}
+      <HStack spacing={9}>
+        <MiniPill text={info?(info.ip.includes(":")?"IPv6":"IPv4"):"IP"} color="systemTeal"/>
+        <Text font={16} fontWeight="semibold" monospacedDigit foregroundStyle="label" minimumScaleFactor={0.8}
+          fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{info?displayExitIP(info.ip,privacy):reading?"加载中…":"—"}</Text>
+        <Button accessibilityLabel={privacy?"显示完整 IP":"隐藏 IP"} buttonStyle="plain" action={()=>{
+          const next=!privacy
+          setPrivacy(next)
+          if(!saveExitPrivacy(next))void Dialog.alert({message:"隐私设置仅本次生效，未能保存。"})
+        }}>
+          <Image systemName={privacy?"eye.slash":"eye"} font={17} foregroundStyle="systemBlue" frame={{width:40,height:40}} contentShape="rect"/>
+        </Button>
+      </HStack>
+      {error?<Text font={13} foregroundStyle="systemOrange">未获取到有效结果，请稍后重试。</Text>:null}
+      {info?.point?exitMap(info.point,info.location):null}
+      {exitMetric("location","位置",info?.location||"—")}
+      {exitMetric("network","网络",info?.isp||"—")}
+      {exitMetric("number","ASN",info?.asn||"—")}
     </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>隐私</Text>} footer={<Text>仅遮盖 IP 地址：IPv4 保留前两段，IPv6 保留 /64 前缀。</Text>}>
-      <Toggle title="隐私模式" systemImage="eye.slash" value={privacy} onChanged={(value:boolean)=>{
-        setPrivacy(value)
-        if(!saveExitPrivacy(value))void Dialog.alert({message:"隐私设置仅本次生效，未能保存。"})
-      }}/>
-    </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>状态</Text>} footer={<Text>依据出口差异、隧道接口和运营商特征估算，不代表 IP 信誉或实际代理路径。</Text>}>
-      <DetailRow title="VPN / 代理" value={info?.vpn||"—"}/>
-      <DetailRow title="出口对比" value={info?.comparison||"—"}/>
-      <DetailRow title="线路" value={info?.line||"—"}/>
-      <DetailRow title="风险估算" value={score==null?(info?"未知":"—"):`${score} / 100`} color={score==null?"secondaryLabel":score>60?"systemRed":score>20?"systemOrange":"systemGreen"}/>
+    <Section listRowBackground={panelRowBackground()}>
+      {exitHeading("网络状态","waveform.path.ecg","systemBlue")}
+      {exitMetric("lock.shield","VPN / 代理",info?.vpn||"—")}
+      {exitMetric("arrow.left.arrow.right","出口对比",info?.comparison||"—")}
+      {exitMetric("cable.connector","线路",info?.line||"—")}
+      {exitMetric("speedometer","风险估算",score==null?(info?"未知":"—"):`${score} / 100`,score==null?"secondaryLabel":score>60?"systemRed":score>20?"systemOrange":"systemGreen")}
     </Section>
     {serviceGrid("media",results,busy,check)}
     {serviceGrid("ai",results,busy,check)}
