@@ -7,7 +7,7 @@ declare module "scripting" {
   export const Device: {networkInterfaces():Record<string,{isInternal:boolean;address:string;family:string}[]>;screen:{width:number;height:number;scale:number};colorScheme:"light"|"dark"};
   export const GeometryReader: any, gradient: any, Divider:any;
   export function Editor(props:{controller:EditorController;scriptName?:string;showAccessoryView?:boolean;disabled?:boolean;frame?:{maxWidth?:string|number;maxHeight?:string|number}}):any;
-  export const AppEvents: { scenePhase: { addListener(fn: (phase: "active" | "inactive" | "background") => void): void; removeListener(fn: (phase: "active" | "inactive" | "background") => void): void } }, Safari: any, LazyVStack: any, TabView: any, Tab: any, Slider: any, Transition: any, Circle: any, Animation: any, withAnimation: any, GlassEffectContainer: any, ProgressView: any, RoundedRectangle: any, ScrollView: any, SVG: any, ZStack: any, TimelineCanvas: any, modifiers: any, Image: any, Menu: any, Button: any, ForEach: any, Form: any, HStack: any, Label: any, Navigation: any, NavigationLink: any, NavigationStack: any, NavigationDestination: any, Picker: any, Script: any, Section: any, SecureField: any, Spacer: any, Text: any, TextField: any, Toggle: any, VStack: any
+  export const AppEvents: { scenePhase: { addListener(fn: (phase: "active" | "inactive" | "background") => void): void; removeListener(fn: (phase: "active" | "inactive" | "background") => void): void } }, LazyVStack: any, TabView: any, Tab: any, Slider: any, Transition: any, Circle: any, Animation: any, withAnimation: any, GlassEffectContainer: any, ProgressView: any, RoundedRectangle: any, ScrollView: any, SVG: any, ZStack: any, TimelineCanvas: any, modifiers: any, Image: any, Menu: any, Button: any, ForEach: any, Form: any, HStack: any, Label: any, Navigation: any, NavigationLink: any, NavigationStack: any, NavigationDestination: any, Picker: any, Script: any, Section: any, SecureField: any, Spacer: any, Text: any, TextField: any, Toggle: any, VStack: any
   export function useObservable<T>(v: T | (() => T)): { value: T; setValue(v: T): void; subscribe(fn: (v: T, old: T) => void): void; unsubscribe(fn: (v: T, old: T) => void): void }
   export function useColorScheme(): "light"|"dark";
   export function useRef<T>(v: T): { current: T }
@@ -52,3 +52,4 @@ declare var Keyboard: {readonly visible:boolean;hide():void};
 declare var UIGlass: {regular():any;clear():any;identity():any};
 
 declare const MapCameraPosition: {region(o:{center:{latitude:number;longitude:number};span:{latitudeDelta:number;longitudeDelta:number}}):unknown}
+declare const Safari: { openURL(url:string):Promise<boolean>; present(url:string,fullscreen?:boolean):Promise<void> }

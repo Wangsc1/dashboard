@@ -50,8 +50,7 @@ export function exitAssessment(info: ExitInfo, other: string, tunnel: boolean | 
   const risk=(connected||proxy?confidence/2:0)+(hosting?20:0)-(home?15:0)+(regional?25:0)
   const score=Math.round(Math.max(0,Math.min(100,risk)))
   const line=`${risk<50?"原生":"非原生"} · ${home?"家宽":"非家宽"}`
-  const comparison=!other?"未取得对照地址":other.includes(":")!==info.ip.includes(":")?"地址族不同":split?"不同":"相同"
-  return {vpn,line,score,comparison}
+  return {vpn,line,score}
 }
 export type ExitReport = ExitInfo & ReturnType<typeof exitAssessment>
 export async function inspectExit(signal: AbortController["signal"]): Promise<ExitReport> {

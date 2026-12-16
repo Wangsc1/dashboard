@@ -4,7 +4,7 @@ import { EXIT_SERVICES, ServiceCheck, ServiceGroup, inspectServices } from "./ex
 import { ExitReport, inspectExit, displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
 import { Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
-import { Map as ExitMap, MapCircle, MapCompass, MapScaleView, Marker, Safari, AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
+import { Map as ExitMap, MapCircle, MapCompass, MapScaleView, Marker, AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
 import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, ProxySwitchedDisconnectError, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, isValidDnsQuery, overviewSource, controllerAuthTag, onControllerRemoved } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, TestTimeoutField, TestURLField } from "./settings-ui"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
@@ -885,7 +885,7 @@ async function openExitMap(latitude:number,longitude:number){
   const options=[
     {label:"苹果地图",web:`https://maps.apple.com/?ll=${pair}&q=${pair}`},
     {label:"高德地图",app:`iosamap://viewMap?sourceApplication=dashboard&poiname=${title}&lat=${lat}&lon=${lon}&dev=1`,
-      web:`https://uri.amap.com/marker?position=${lon},${lat}&name=${title}&coordinate=wgs84&src=dashboard`},
+      web:`https://uri.amap.com/marker?position=${lon},${lat}&name=${title}&coordinate=wgs84&callnative=1&src=dashboard`},
     {label:"百度地图",app:`baidumap://map/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&src=dashboard`,
       web:`https://api.map.baidu.com/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&output=html&src=dashboard`},
     {label:"腾讯地图",web:`https://apis.map.qq.com/uri/v1/marker?marker=coord:${pair};title:${title}&coord_type=1&referer=dashboard`},
@@ -896,6 +896,9 @@ async function openExitMap(latitude:number,longitude:number){
   const selected=options[choice]
   if(selected.app){try{if(await Safari.openURL(selected.app))return}catch{}}
   try{if(await Safari.openURL(selected.web))return}catch{}
+  if(selected.label==="高德地图"){
+    try{await Safari.present(selected.web,false);return}catch{}
+  }
   await Dialog.alert({message:`未能打开${selected.label}`})
 }
 function exitMap(point: NonNullable<ExitReport["point"]>, location:string) {
@@ -1030,7 +1033,6 @@ export function PhoneExitPage() {
     <Section listRowBackground={panelRowBackground()}>
       {exitHeading("网络状态","waveform.path.ecg","systemBlue",{...exitAction,accessibility:"检测网络状态"})}
       {exitMetric("lock.shield","VPN / 代理",info?.vpn||"—")}
-      {exitMetric("arrow.left.arrow.right","出口对比",info?.comparison||"—")}
       {exitMetric("cable.connector","线路",info?.line||"—")}
       {exitMetric("speedometer","风险",score==null?"—":`${score}%`,score==null?"secondaryLabel":score>60?"systemRed":score>20?"systemOrange":"systemGreen")}
     </Section>
