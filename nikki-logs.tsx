@@ -13,17 +13,30 @@ function logSearch(value:string,onChanged:(value:string)=>void,count:string){
   </HStack>
 }
 
+// Bound both the native text height and the number of views sent across the bridge.
 function filterSnapshot(text:string,query:string){
-  const keyword=query.trim().toLowerCase(),selected:string[]=[]
-  // Preserve the original line endings and avoid splitting a whole file into an array just to count it.
+  const keyword=query.trim().toLowerCase(),blocks:string[]=[]
   const lines=/[^\r\n]*(?:\r\n?|\n|$)/g
-  let total=0,line:RegExpExecArray|null
+  let total=0,matched=0,line:RegExpExecArray|null,block="",lineCount=0
+  const flush=()=>{if(block)blocks.push(block);block="";lineCount=0}
   while((line=lines.exec(text))&&line[0]){
     total++
-    if(keyword&&line[0].toLowerCase().includes(keyword))selected.push(line[0])
+    const value=line[0]
+    if(keyword&&!value.toLowerCase().includes(keyword))continue
+    matched++
+    if(lineCount>=12||block.length+value.length>1200)flush()
+    let start=0
+    while(value.length-start>1200){
+      let end=start+1200
+      if(/[\uD800-\uDBFF]/.test(value[end-1])||value[end-1]==="\r"&&value[end]==="\n")end--
+      blocks.push(value.slice(start,end));start=end
+    }
+    block+=value.slice(start);lineCount++
   }
-  return keyword?{text:selected.join(""),count:`匹配 ${selected.length} / ${total} 行`}:{text,count:`共 ${total} 行`}
+  flush()
+  return {blocks,count:keyword?`匹配 ${matched} / ${total} 行`:`共 ${total} 行`}
 }
+const BLOCKS_PER_PAGE=8
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
 const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
@@ -64,6 +77,7 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const page=useDetailPage(),source=`${overviewSource(c)}:${kind}`
   const [view,setView]=useState({source,text:"",status:"尚未读取",loaded:false,busy:false,mtime:null as number|null})
   const [owner]=useState({source,refresh:()=>{}})
+  const [pageIndex,setPageIndex]=useState(0)
   owner.source=source
   const supported=c.kind==="openwrt"&&c.plugin==="nikki"
   useEffect(()=>{
@@ -88,6 +102,7 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
     const phase=(p:string)=>{foreground=p==="active";epoch++;if(foreground)void refresh();else pending=false}
     owner.refresh=()=>{void refresh()}
     setView({source,text:"",status:supported?"尚未读取":"仅支持 OpenWrt Nikki，当前来源不支持",loaded:false,busy:false,mtime:null})
+    setPageIndex(0)
     page.listeners.add(visibility);AppEvents.scenePhase.addListener(phase);void refresh()
     return()=>{alive=false;epoch++;page.listeners.delete(visibility);AppEvents.scenePhase.removeListener(phase)}
   },[source,page,supported])
@@ -95,6 +110,8 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const [search,setSearch]=useState({source,value:""})
   const query=search.source===source?search.value:""
   const filtered=useMemo(()=>filterSnapshot(shown?.text??"",query),[shown?.text,query])
+  const pageCount=Math.ceil(filtered.blocks.length/BLOCKS_PER_PAGE)
+  const activePage=Math.max(0,Math.min(pageIndex,pageCount-1)),start=activePage*BLOCKS_PER_PAGE
   const [icon,color]=LOG_META[kind]
   const pageScheme=usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={nikkiLogTitles[kind]} navigationBarTitleDisplayMode="inline" onAppear={page.onAppear} onDisappear={page.onDisappear}>
@@ -115,11 +132,20 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
           </HStack>
         </Button>
       </HStack>
-      {logSearch(query,value=>setSearch({source,value}),shown?.loaded?filtered.count:"")}
+      {logSearch(query,value=>{setPageIndex(0);setSearch({source,value})},shown?.loaded?filtered.count:"")}
     </Section>
     <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      {filtered.text?<ScrollView><Text font={12} foregroundStyle="label" padding={{vertical:4}}>{filtered.text}</Text></ScrollView>:
-        <Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.text?"没有匹配的日志":shown?.loaded?"（空日志）":"尚无可显示的日志"}</Text>}
+      {pageCount>1?<HStack spacing={10}>
+        <Button buttonStyle="borderless" accessibilityLabel="日志首页" systemImage="backward.end" disabled={activePage===0} action={()=>setPageIndex(0)}/>
+        <Button buttonStyle="borderless" title="上一页" disabled={activePage===0} action={()=>setPageIndex(activePage-1)}/>
+        <Text font={12} foregroundStyle="secondaryLabel" monospacedDigit frame={{minWidth:0,maxWidth:"infinity"}}>{`${activePage+1} / ${pageCount}`}</Text>
+        <Button buttonStyle="borderless" title="下一页" disabled={activePage===pageCount-1} action={()=>setPageIndex(activePage+1)}/>
+        <Button buttonStyle="borderless" accessibilityLabel="日志末页" systemImage="forward.end" disabled={activePage===pageCount-1} action={()=>setPageIndex(pageCount-1)}/>
+      </HStack>:null}
+      {pageCount?<VStack key={String(activePage)} alignment="leading" spacing={0} padding={{vertical:4}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+        {filtered.blocks.slice(start,start+BLOCKS_PER_PAGE).map((part,i)=><Text key={String(start+i)} font={12} foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>)}
+      </VStack>:
+        <Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.text?"没有匹配的日志":shown?.busy?"正在读取日志…":shown?.loaded?"（空日志）":shown?.status==="暂无日志"?"读取失败，请检查文件或权限后重试":"尚无可显示的日志"}</Text>}
     </Section>
   </Form>
 }

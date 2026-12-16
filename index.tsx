@@ -4,7 +4,7 @@ import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Divider, Form, HStack, type TouchGestureEvent, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  AppEvents, Button, Divider, Form, HStack, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
@@ -922,13 +922,13 @@ const HOME_TITLES: Record<HomeCardId, string> = {
 }
 const HOME_ROW_HEIGHT = 48
 type HomeDrag = { from: number; to: number; offset: number }
-type HomeTouch = { id: string; from: number; started: boolean; timer?: ReturnType<typeof setTimeout> }
+type HomeDragEvent = { translation: { height: number }; startLocation: { x: number; y: number } }
 function HomeLayoutPage() {
   const pageScheme = usePageColorScheme()
   const { homeLayout } = usePreferences(["homeLayout"])
   const [layoutRevision, setLayoutRevision] = useState(0)
   const [drag, setDrag] = useState<HomeDrag | null>(null)
-  const [touch] = useState({ current: null as HomeTouch | null, visible: true, foreground: true })
+  const [touch] = useState({ current: null as { row: HomeRow; x: number; y: number } | null, visible: true, foreground: true })
   const rows = useMemo(() => homeLayout.order.map(id => ({ id, cards: homeRowCards(homeLayout, id) })), [homeLayout])
   const cards = rows.flatMap(r => r.cards)
   function reject(message: string) {
@@ -939,13 +939,8 @@ function HomeLayoutPage() {
     if (next.hidden.length === cards.length) return reject("主页至少保留一张卡片")
     try { savePreferences({ homeLayout: next }) } catch { reject("主页卡片保存失败，请重试") }
   }
-  function release() {
-    const current = touch.current
-    touch.current = null
-    if (current?.timer !== undefined) clearTimeout(current.timer)
-  }
   function cancel() {
-    release()
+    touch.current = null
     setDrag(null)
   }
   useEffect(() => {
@@ -954,43 +949,37 @@ function HomeLayoutPage() {
       if (!touch.foreground) cancel()
     }
     AppEvents.scenePhase.addListener(phase)
-    return () => { touch.visible = false; release(); AppEvents.scenePhase.removeListener(phase) }
+    return () => { touch.visible = false; touch.current = null; AppEvents.scenePhase.removeListener(phase) }
   }, [touch])
-  function handleTouch(index: number, event: TouchGestureEvent) {
-    if (!touch.visible || !touch.foreground) return
-    if (event.phase === "began") {
-      if (touch.current) return
-      const press: HomeTouch = { id: event.touchId, from: index, started: false }
-      touch.current = press
-      press.timer = setTimeout(() => {
-        if (touch.current !== press) return
-        press.started = true
-        setDrag({ from: index, to: index, offset: 0 })
-      }, 350)
-      return
+  const gestures = useMemo(() => rows.map(({ id }, index) => {
+    function update(event: HomeDragEvent, ended: boolean) {
+      if (!touch.visible || !touch.foreground) return
+      const { x, y } = event.startLocation
+      if (!touch.current && !ended) touch.current = { row: id, x, y }
+      const current = touch.current
+      if (!current || current.row !== id || current.x !== x || current.y !== y) return
+      const height = event.translation.height
+      if (!Number.isFinite(height)) return cancel()
+      const offset = Math.max(-index * HOME_ROW_HEIGHT, Math.min(height, (rows.length - 1 - index) * HOME_ROW_HEIGHT))
+      const to = Math.round(index + offset / HOME_ROW_HEIGHT)
+      if (!ended) {
+        setDrag({ from: index, to, offset })
+        return
+      }
+      cancel()
+      if (to === index) return
+      const next = getPreferences().homeLayout
+      if (rows.some((row, i) => next.order[i] !== row.id)) return
+      next.order.splice(index, 1)
+      next.order.splice(to, 0, id)
+      save(next)
     }
-    const press = touch.current
-    if (!press || press.id !== event.touchId || press.from !== index) return
-    if (event.phase === "cancelled") return cancel()
-    const { width, height } = event.translation
-    if (!press.started) {
-      if (event.phase === "ended" || Math.hypot(width, height) > 10) release()
-      return
+    return {
+      minDistance: 0, coordinateSpace: "global" as const,
+      onChanged: (event: HomeDragEvent) => update(event, false),
+      onEnded: (event: HomeDragEvent) => update(event, true),
     }
-    const offset = Math.max(-index * HOME_ROW_HEIGHT, Math.min(height, (rows.length - 1 - index) * HOME_ROW_HEIGHT))
-    const to = Math.round(index + offset / HOME_ROW_HEIGHT)
-    if (event.phase === "moved") {
-      setDrag({ from: index, to, offset })
-      return
-    }
-    cancel()
-    if (event.phase !== "ended" || to === index) return
-    const next = getPreferences().homeLayout
-    if (rows.some(({ id }, i) => next.order[i] !== id)) return
-    next.order.splice(index, 1)
-    next.order.splice(to, 0, rows[index].id)
-    save(next)
-  }
+  }), [rows])
   function rowOffset(index: number) {
     if (!drag) return 0
     if (index === drag.from) return drag.offset
@@ -1019,16 +1008,17 @@ function HomeLayoutPage() {
           const moving = drag?.from === index, offset = { x: 0, y: rowOffset(index) }
           return <ZStack key={id} alignment="trailing" zIndex={moving ? 1 : 0} frame={{height:HOME_ROW_HEIGHT}}>
             {index < rows.length - 1 ? <VStack spacing={0}><Spacer/><Divider/></VStack> : null}
-            <VStack spacing={0} onTouchGesture={{onEvent: (event: TouchGestureEvent) => handleTouch(index, event)}}>
+            <VStack spacing={0} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT}}
+              background="clear" contentShape="rect" onDragGesture={gestures[index]}>
               <HStack spacing={12} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT,alignment:"leading"}}
                 background={<RoundedRectangle cornerRadius={10} fill={moving ? {light:"#e5f0ff",dark:"#233952"} : "clear"}/>} offset={offset}>
                 <Text font={15} foregroundStyle="label" lineLimit={1}>{title}</Text>
                 <Spacer/>
-                <Image systemName="line.3.horizontal" font={17} foregroundStyle={moving ? "systemBlue" : "secondaryLabel"}/>
+                <Image systemName="line.3.horizontal" font={17} foregroundStyle={moving ? "systemBlue" : "secondaryLabel"} frame={{width:44,height:HOME_ROW_HEIGHT}}/>
               </HStack>
             </VStack>
             {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless"
-              padding={{trailing:36}} offset={offset} action={() => { if (!touch.current) reverse(id) }}/> : null}
+              offset={{x:-48,y:offset.y}} action={() => { if (!touch.current) reverse(id) }}/> : null}
           </ZStack>
         })}
       </VStack>

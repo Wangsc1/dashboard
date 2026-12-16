@@ -3,6 +3,7 @@ const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => 
 vm.runInNewContext(harness+String.raw`
 const logs=load('nikki-logs'),c={id:'nikki-log-test',kind:'openwrt',plugin:'nikki',name:'Router',url:'http://offline.invalid'}
 let body='PRIVATE log body',failure=false,size=20,downloads=0
+const blocks=tree=>nodes(nodes(tree,'Section')[1],'Text').filter(n=>n.props.fixedSize?.vertical).map(text)
 function respond(url,init){
  if(url.endsWith('/cgi-bin/cgi-download')){downloads++;return failure?{status:403,text:'PRIVATE secret response'}:{text:body}}
  const p=JSON.parse(init.body).params
@@ -91,7 +92,7 @@ function respond(url,init){
   }finally{unmount();responder=previous}
  })
  await test('page loads actual snapshots, refreshes, retains navigation; hidden/background pauses and source isolates',async()=>{
-  responder=respond;let initial=render(logs.NikkiLogPage,{c,kind:'app'},true);assert.ok(!text(initial).includes('读取中'));assert.equal(nodes(initial,'ScrollView').length,0);const empty=nodes(initial,'Text').find(n=>text(n)==='尚无可显示的日志');assert.equal(empty.props.frame.minHeight,32);assert.equal(empty.props.frame.alignment,'leading');await flush();let t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes(body));assert.equal(nodes(t,'ScrollView').length,1);assert.ok(text(t).includes('更新时间：'));assert.ok(!text(t).includes('文件修改时间'));assert.ok(!text(t).includes('已读取日志快照'));assert.ok(!text(t).includes('/var/log/nikki'));assert.ok(nodes(t,'Section').every(x=>!x.props.footer))
+  responder=respond;let initial=render(logs.NikkiLogPage,{c,kind:'app'},true);assert.ok(!text(initial).includes('读取中'));assert.equal(nodes(initial,'ScrollView').length,0);const empty=nodes(initial,'Text').find(n=>text(n)==='尚无可显示的日志');assert.equal(empty.props.frame.minHeight,32);assert.equal(empty.props.frame.alignment,'leading');await flush();let t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes(body));assert.equal(nodes(t,'ScrollView').length,0);assert.equal(blocks(t).join(''),body);assert.ok(text(t).includes('更新时间：'));assert.ok(!text(t).includes('文件修改时间'));assert.ok(!text(t).includes('已读取日志快照'));assert.ok(!text(t).includes('/var/log/nikki'));assert.ok(nodes(t,'Section').every(x=>!x.props.footer))
   t.props.onDisappear();let n=calls.length;await button(t,'刷新').props.action();await flush();assert.equal(calls.length,n)
   t.props.onAppear();await flush();assert.ok(calls.length>n)
   for(const fn of [...sceneListeners])fn('background');n=calls.length;await button(render(logs.NikkiLogPage,{c,kind:'app'}),'刷新').props.action();await flush();assert.equal(calls.length,n)
@@ -105,7 +106,7 @@ function respond(url,init){
   for(const kind of ['app','core','debug']){
    body='  Alpha.[中文]  \r\n\r\nBeta\nALPHA.[中文]'
    const page=()=>render(logs.NikkiLogPage,{c,kind}), field=()=>nodes(page(),'TextField')[0].props
-   const contents=()=>text(nodes(page(),'ScrollView')[0])
+   const contents=()=>blocks(page()).join('')
    page();await flush();assert.equal(contents(),body);assert.ok(text(page()).includes('共 4 行'))
    const before=calls.length
    field().onChanged('alpha.[中文]');assert.equal(contents(),'  Alpha.[中文]  \r\nALPHA.[中文]');assert.ok(text(page()).includes('匹配 2 / 4 行'))
@@ -118,6 +119,29 @@ function respond(url,init){
    unmount()
   }
   body=original
+ })
+ await test('核心日志 2479 行：分块限高、首尾翻页、超长行、完整检索和恢复',async()=>{
+  const original=body,oldSize=size,draw=()=>render(logs.NikkiLogPage,{c,kind:'core'})
+  const rows=Array.from({length:2479},(_,i)=>'line-'+(i+1)+' 中文 '+(i===23?'a'.repeat(1188)+'🙂'.repeat(3200):'x'.repeat(i%80))+(i%2?'\r\n':'\n'))
+  body=rows.join('');size=require('node:buffer').Buffer.byteLength(body);let release;const wait=new Promise(r=>release=r)
+  responder=(u,i)=>({...respond(u,i),wait})
+  try{
+   draw();await flush();assert.ok(text(draw()).includes('正在读取日志'));release();await flush();await flush()
+   let tree=draw();assert.ok(text(tree).includes('共 2479 行'));assert.equal(nodes(tree,'ScrollView').length,0)
+   const before=calls.length;let content='',pages=0
+   while(true){
+    const parts=blocks(tree);assert.ok(parts.length>0&&parts.length<=8);assert.ok(parts.every(t=>t.length<=1200&&!/[\uD800-\uDBFF]$/.test(t)))
+    content+=parts.join('');pages++;assert.ok(pages<100)
+    const next=button(tree,'下一页');if(next.props.disabled)break
+    next.props.action();tree=draw()
+   }
+   assert.ok(pages>1);assert.equal(content,body);assert.ok(blocks(tree).join('').includes('line-2479 '))
+   button(tree,'日志首页').props.action();assert.ok(blocks(draw())[0].startsWith('line-1 '))
+   button(draw(),'日志末页').props.action();assert.ok(button(draw(),'下一页').props.disabled)
+   nodes(draw(),'TextField')[0].props.onChanged('LINE-2479 ');assert.equal(blocks(draw()).join(''),rows.at(-1));assert.ok(text(draw()).includes('匹配 1 / 2479 行'))
+   button(draw(),'清除搜索').props.action();assert.ok(blocks(draw())[0].startsWith('line-1 '));assert.equal(calls.length,before)
+   body='';size=0;button(draw(),'刷新').props.action();await flush();await flush();assert.ok(text(draw()).includes('（空日志）'))
+  }finally{release();unmount();body=original;size=oldSize;responder=respond}
  })
  await test('background during stat prevents subsequent download; no debug generation or remote writes',async()=>{
   let release;const wait=new Promise(r=>release=r);responder=(url,init)=>{const r=respond(url,init);if(url.endsWith('/ubus')&&JSON.parse(init.body).params[1]==='file')return {...r,wait};return r}
