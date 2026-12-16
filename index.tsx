@@ -1,4 +1,5 @@
-import { detailReads, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
+import { LuCIEntry, LuCIGroup, loadLuCIMenu, luciPageURL } from "./luci-menu"
+import { detailReads, readDetail, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
 import { HOME_BG, CARD_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
@@ -1115,6 +1116,63 @@ function HomeLayoutPage() {
     </VStack>
   </ScrollView>
 }
+const nativeMenu: LuCIGroup[] = [
+  { key: "status", title: "状态", items: [{ key: "leases", title: "在线设备", readonly: false, web: false }] },
+  { key: "system", title: "系统", items: [{ key: "package-manager", title: "软件管理", readonly: false, web: false }] },
+  { key: "services", title: "服务", items: [
+    { key: "dockerman", title: "Docker 管理", readonly: false, web: false },
+    { key: "frpc", title: "FRP 管理", readonly: false, web: false },
+  ] },
+  { key: "network", title: "网络", items: [{ key: "network", title: "网络接口", readonly: false, web: false }] },
+]
+const menuIcons: Record<string, string> = {
+  overview: "gauge.with.dots.needle.50percent", routes: "arrow.triangle.branch", routesj: "arrow.triangle.branch",
+  logs: "doc.text", processes: "cpu", realtime: "waveform.path.ecg", firewall: "shield", nftables: "shield", iptables: "shield",
+  admin: "person.badge.key", startup: "power", crontab: "calendar", mounts: "internaldrive", flash: "externaldrive", reboot: "arrow.clockwise",
+  wireless: "wifi", dhcp: "network", dns: "globe", diagnostics: "stethoscope", nikki: "point.3.connected.trianglepath.dotted",
+}
+function useLuCIMenu(active: Controller | null) {
+  const source = active?.kind === "openwrt" ? overviewSource(active) : ""
+  const [owner] = useState({ visible: false, foreground: true, source, visit: 0, busy: false, opening: false, mounted: true })
+  const [view, setView] = useState({ source: "", groups: null as LuCIGroup[] | null, error: false })
+  if (owner.source !== source) { owner.source = source; owner.visit++; owner.busy = false }
+  const current = () => !!active && !!source && owner.mounted && owner.visible && owner.foreground && owner.source === source && overviewSource(active) === source
+  async function refresh() {
+    if (!active || !current() || owner.busy) return
+    const visit = ++owner.visit, valid = () => current() && owner.visit === visit
+    owner.busy = true
+    try {
+      const groups = await readDetail(active, "luciMenu", current => loadLuCIMenu(active, current), valid)
+      if (valid()) setView({ source, groups, error: false })
+    } catch {
+      if (valid()) setView({ source, groups: null, error: true })
+    } finally { if (owner.visit === visit) owner.busy = false }
+  }
+  const cancel = () => { owner.visit++; owner.busy = false }
+  useEffect(() => () => { owner.mounted = false }, [])
+  useEffect(() => {
+    const phase = (value: string) => {
+      owner.foreground = value === "active"
+      if (owner.foreground) void refresh(); else cancel()
+    }
+    AppEvents.scenePhase.addListener(phase)
+    void refresh()
+    return () => { cancel(); AppEvents.scenePhase.removeListener(phase) }
+  }, [source])
+  async function open(group: string, key: string) {
+    if (!active || !current() || owner.opening) return
+    const saved = listControllers().find(c => c.id === active.id)
+    if (!saved || overviewSource(saved) !== source) return
+    owner.opening = true
+    try { await Safari.present(luciPageURL(active, group, key), false) }
+    catch { if (current()) await Dialog.alert({ message: "未能打开 LuCI 页面，请检查路由器地址与连接" }) }
+    finally { owner.opening = false; if (current()) void refresh() }
+  }
+  return {
+    groups: view.source === source ? view.groups : null, error: view.source === source && view.error,
+    refresh, open, appear: () => { owner.visible = true; void refresh() }, disappear: () => { owner.visible = false; cancel() },
+  }
+}
 function SettingsPage({ active, onChanged, isHomeSelected }: { active: Controller | null; onChanged: () => void; isHomeSelected?: () => boolean }) {
   const [revealed, setRevealed] = useState<string[]>([])
   const [list, setList] = useState(() => listControllers())
@@ -1135,7 +1193,40 @@ function SettingsPage({ active, onChanged, isHomeSelected }: { active: Controlle
   }
 
   const pageScheme = usePageColorScheme()
-  return <Form preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板设置" navigationBarTitleDisplayMode="inline">
+  const menu = useLuCIMenu(shownActive)
+  function menuRow(c: Controller, group: string, item: LuCIEntry) {
+    const key = item.key, id = `${group}/${key}`, source = overviewSource(c)
+    const webAction = () => menu.open(group, key)
+    const contextMenu = item.web ? { menuItems: <Button title="在 LuCI 中打开" systemImage="safari" action={webAction}/> } : undefined
+    if (group === "status" && ["leases", "clients", "devices", "dhcpleases"].includes(key))
+      return <NavigationLink key={id} contextMenu={contextMenu} destination={<WrtLeasesPage key={source} active={c} version={0} />}><SettingsRow icon="laptopcomputer.and.iphone" color="systemGreen" title="在线设备" subtitle="DHCP 租约与局域网终端" /></NavigationLink>
+    if (group === "network" && ["network", "interfaces"].includes(key))
+      return <NavigationLink key={id} contextMenu={contextMenu} destination={<WrtInterfacesPage key={source} active={c} version={0} />}><SettingsRow icon="network" color="systemBlue" title="网络接口" subtitle="WAN / LAN 连接状态与 IPv4" /></NavigationLink>
+    if (!item.readonly && group === "system" && ["package-manager", "opkg", "software"].includes(key))
+      return <NavigationLink key={id} contextMenu={contextMenu} destination={<SoftwarePage key={source} active={c} />}><SettingsRow icon="shippingbox" color="systemOrange" title="软件管理" subtitle="已安装软件包与可用更新" /></NavigationLink>
+    if (!item.readonly && group === "services" && ["docker", "dockerman", "dockerman-js"].includes(key))
+      return <NavigationLink key={id} contextMenu={contextMenu} destination={<DockerPage key={source} active={c} />}><SettingsRow title="Docker 管理" subtitle="容器、镜像与引擎参数" customIcon={<ZStack frame={{ width: 30, height: 30 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={20} /></ZStack>} /></NavigationLink>
+    if (!item.readonly && group === "services" && ["frpc", "frp", "frp-client"].includes(key))
+      return <NavigationLink key={id} contextMenu={contextMenu} destination={<FrpPage key={source} active={c} />}><SettingsRow icon="arrow.left.arrow.right" color="systemIndigo" title="FRP 管理" subtitle="内网穿透服务与转发规则" /></NavigationLink>
+    const [icon,color] = group === "status" ? ["chart.bar", "systemGreen"] : group === "system" ? ["gearshape", "systemOrange"] : group === "network" ? ["network", "systemBlue"] : ["square.grid.2x2", "systemIndigo"]
+    return <Button key={id} buttonStyle="plain" accessibilityLabel={item.title} action={webAction}>
+      <HStack spacing={12} padding={{ vertical: 3 }}>
+        <IconBadge icon={Object.prototype.hasOwnProperty.call(menuIcons,key) ? menuIcons[key] : icon} color={color} size={30}/>
+        <Text font={15} fontWeight="medium" foregroundStyle="label" frame={{ minWidth:0,maxWidth:"infinity",alignment:"leading" }}>{item.title}</Text>
+        {item.readonly ? <MiniPill text="只读"/> : null}
+        <Image systemName="arrow.up.right" font={12} foregroundStyle="secondaryLabel"/>
+      </HStack>
+    </Button>
+  }
+  function menuGroup(c: Controller, group: LuCIGroup) {
+    const showLeases = group.key === "status" && group.items.some(item => item.key === "overview") && !group.items.some(item => ["leases", "clients", "devices", "dhcpleases"].includes(item.key))
+    return <Section listRowBackground={panelRowBackground()} key={group.key} header={<Text>{group.title}</Text>}>
+      {group.items.map(item => menuRow(c, group.key, item))}
+      {showLeases ? menuRow(c, group.key, nativeMenu[0].items[0]) : null}
+    </Section>
+  }
+  return <Form preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板设置" navigationBarTitleDisplayMode="inline"
+    onAppear={menu.appear} onDisappear={menu.disappear} refreshable={shownActive?.kind === "openwrt" ? menu.refresh : undefined}>
     <Section listRowBackground={panelRowBackground()} header={<HStack><Text>OpenWrt</Text><Spacer /><Text font={11} fontWeight="medium" foregroundStyle="secondaryLabel" padding={{ horizontal: 7, vertical: 2 }} background={<RoundedRectangle cornerRadius={6} fill="tertiarySystemFill" />}>{`v${VERSION}`}</Text></HStack>}>
       {list.map(c => {
         const health = controllerHealth[c.id], offline = health === false, current = shownActive?.id === c.id
@@ -1171,13 +1262,14 @@ function SettingsPage({ active, onChanged, isHomeSelected }: { active: Controlle
     <Section listRowBackground={panelRowBackground()} header={<Text>卡片设置</Text>}>
       <NavigationLink destination={<HomeLayoutPage />}><SettingsRow icon="rectangle.grid.2x2" color="systemIndigo" title="主页卡片" subtitle="选择显示的卡片，调整排列顺序" /></NavigationLink>
     </Section>
-    {shownActive ? <Section listRowBackground={panelRowBackground()} header={<Text>路由器详情</Text>}>
-      <NavigationLink destination={<WrtInterfacesPage key={overviewSource(shownActive)} active={shownActive} version={0} />}><SettingsRow icon="network" color="systemBlue" title="网络接口" subtitle="WAN / LAN 连接状态与 IPv4" /></NavigationLink>
-      <NavigationLink destination={<WrtLeasesPage key={overviewSource(shownActive)} active={shownActive} version={0} />}><SettingsRow icon="laptopcomputer.and.iphone" color="systemGreen" title="在线设备" subtitle="DHCP 租约与局域网终端" /></NavigationLink>
-      <NavigationLink destination={<DockerPage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow title="Docker 管理" subtitle="容器、镜像与引擎参数" customIcon={<ZStack frame={{ width: 30, height: 30 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={20} /></ZStack>} /></NavigationLink>
-      <NavigationLink destination={<FrpPage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow icon="arrow.left.arrow.right" color="systemIndigo" title="FRP 管理" subtitle="内网穿透服务与转发规则" /></NavigationLink>
-      <NavigationLink destination={<SoftwarePage key={overviewSource(shownActive)} active={shownActive} />}><SettingsRow icon="shippingbox" color="systemOrange" title="软件管理" subtitle="已安装软件包与可用更新" /></NavigationLink>
-    </Section> : null}
+    {shownActive?.kind === "openwrt" ? <>
+      {menu.error || menu.groups?.length === 0 ? <Section listRowBackground={panelRowBackground()}>
+        <HStack><Text font={13} foregroundStyle="secondaryLabel">{menu.error ? "LuCI 菜单读取失败" : "当前账号没有可见菜单"}</Text><Spacer/>
+          <Button title="重试" buttonStyle="borderless" action={menu.refresh}/>
+        </HStack>
+      </Section> : null}
+      {(menu.groups ?? nativeMenu).map(group => menuGroup(shownActive, group))}
+    </> : null}
     <PanelSettingsSections />
   </Form>
 }

@@ -830,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.177'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.178'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1199,10 +1199,15 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(maskUrl('http://192.0.2.66:8008'), 'http://192.0.*.*:8008'); assert.equal(maskUrl('https://10.0.0.1'), 'https://10.0.*.*'); assert.equal(maskUrl('http://router.example.com:80'), 'http://router.example.com:80')
     assert.ok(src.includes('{maskUrl(c.url)}')); assert.ok(src.includes('{maskUrl(info.server)}')); assert.equal(maskUrl('192.0.2.66:8055'), '192.0.*.*:8055'); assert.ok(!src.includes('maskToken')); assert.ok(src.includes('<Field title="Token" value={token}')); assert.ok(src.includes('token: token.trim()')); assert.ok(src.includes('useState(info.common.token)'))
   })
-  await test('面板设置保留路由器详情和缓存管理，不再重复面板日志入口', () => {
+  await test('面板设置按 LuCI 分组，保留原生入口与缓存管理，不再重复面板日志入口', () => {
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'), body = src.slice(src.indexOf('function SettingsPage'), src.indexOf('function MorePage'))
     const at = s => body.indexOf(s)
-    assert.ok(at('>添加 OpenWrt<') < at('<Text>路由器详情</Text>')); assert.ok(!src.includes('AppearancePage'))
+    assert.ok(at('>添加 OpenWrt<') < at('menu.groups ?? nativeMenu')); assert.ok(!src.includes('AppearancePage'))
+    const tree = render(app.SettingsPage, {active:{id:'menu-fallback',kind:'openwrt',url:'http://menu.invalid'},onChanged(){}}, true)
+    const groups = nodes(tree,'Section').slice(2)
+    assert.deepEqual(groups.map(g=>text(g.props.header)),['状态','系统','服务','网络'])
+    for (const [i,label] of ['在线设备','软件管理','Docker 管理','网络接口'].entries()) assert.ok(text(groups[i]).includes(label))
+    assert.ok(text(groups[2]).includes('FRP 管理'));unmount()
     assert.ok(!body.includes('全局配置')); assert.ok(!body.includes('<LogsPage')); assert.ok(at('title="软件管理"')>=0&&at('<PanelSettingsSections')>at('title="软件管理"'))
     assert.ok(!src.includes('page === "appearance"') && !src.includes('page === "global"') && !src.includes('setPage("appearance")') && !src.includes('setPage("global")'))
   })

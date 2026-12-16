@@ -10,7 +10,7 @@ export const detailReads = {
   frp: (c:Controller) => api.loadFrp(c), installed: (c:Controller) => api.loadInstalledPkgs(c),
   available: (c:Controller) => api.loadAvailablePkgs(c,true), disk: (c:Controller) => api.loadDiskUsage(c),
 }
-export type DetailKey = keyof typeof detailReads | `container:${string}`
+export type DetailKey = keyof typeof detailReads | "luciMenu" | `container:${string}`
 type Entry = { value?: any; pending?: Promise<any>; epoch:number; readers?: Set<()=>boolean>; requestPhase?:number }
 const snapshots = new Map<string, Map<string,Entry>>()
 const sourceByControllerId = new Map<string, Set<string>>()
@@ -50,7 +50,7 @@ export function invalidateDetails(c:Controller,group:'docker'|'frp'|'software',s
   for(const [key,e]of resources)if(keys.includes(key)||(group==='docker'&&key.startsWith('container:'))){e.epoch++;e.value=undefined;e.pending=undefined;for(const notify of invalidations)notify(source,key)}
   pump()
 }
-export function readDetail<T>(c:Controller,key:DetailKey,read:()=>Promise<T>,validOwner:()=>boolean=()=>true):Promise<T>{
+export function readDetail<T>(c:Controller,key:DetailKey,read:(current:()=>boolean)=>Promise<T>,validOwner:()=>boolean=()=>true):Promise<T>{
   const source=api.overviewSource(c),e=entry(c,key)
   if(e.pending){
     // A destination can adopt a still-running settings prefetch when the
@@ -69,9 +69,10 @@ export function readDetail<T>(c:Controller,key:DetailKey,read:()=>Promise<T>,val
   let resolve!:(v:T)=>void,reject!:(e:any)=>void
   const pending=new Promise<T>((yes,no)=>{resolve=yes;reject=no});e.pending=pending
   const finish=()=>{if(e.pending===pending){e.pending=undefined;e.readers=undefined}}
-  queue.push({valid,cancel:()=>{finish();reject(stale())},run:async()=>{
-    try{if(!valid())throw stale();const value=await read();if(!valid())throw stale();e.value=value;resolve(value)}catch(error){reject(error)}finally{finish()}
-  }})
+  const job={valid,cancel:()=>{finish();reject(stale())},run:async()=>{
+    try{if(!valid())throw stale();const value=await read(valid);if(!valid())throw stale();e.value=value;resolve(value)}catch(error){reject(error)}finally{finish()}
+  }}
+  if(key==="luciMenu")queue.unshift(job);else queue.push(job)
   pump();return pending
 }
 function scene(phase:'active'|'inactive'|'background'){
