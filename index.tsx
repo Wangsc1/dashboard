@@ -920,6 +920,15 @@ function SettingsRow({ icon, color, title, subtitle, customIcon }: { icon?: stri
 const HOME_TITLES: Record<HomeCardId, string> = {
   cpu: "CPU", up: "上传", down: "下载", ram: "内存", load: "负载", disk: "磁盘", connections: "活动连接",
 }
+const HOME_ICONS: Record<HomeCardId | HomeRow, [string, string]> = {
+  cpu: ["cpu", "#3485eb"], traffic: ["arrow.up.arrow.down", "#2dbf82"], resources: ["rectangle.split.2x1", "#9b6be3"],
+  up: ["arrow.up", "#2dbf82"], down: ["arrow.down", "#27b1cf"], ram: ["memorychip", "#9b6be3"],
+  load: ["speedometer", "#d97706"], disk: ["internaldrive", "#00a8b5"], connections: ["link", "#5856d6"],
+}
+function layoutIcon(id: HomeRow | HomeCardId, visible = true) {
+  const [icon, color] = HOME_ICONS[id]
+  return <IconBadge icon={icon} color={visible ? color : "systemGray"} size={28}/>
+}
 const HOME_ROW_HEIGHT = 48
 type HomeDrag = { from: number; to: number; offset: number }
 type HomeDragEvent = { translation: { height: number }; startLocation: { x: number; y: number } }
@@ -1000,40 +1009,64 @@ function HomeLayoutPage() {
   }
   return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline"
     scrollDisabled={drag !== null} onAppear={() => { touch.visible = true }} onDisappear={() => { touch.visible = false; cancel() }}>
-    <VStack alignment="leading" spacing={10} padding={{horizontal:16,vertical:12}}>
-      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">排列顺序</Text>
-      <VStack spacing={0} padding={{horizontal:14}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
+    <VStack alignment="leading" spacing={9} padding={{horizontal:16,top:18,bottom:24}}>
+      <HStack padding={{horizontal:14}}>
+        <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">排列顺序</Text>
+        <Spacer/>
+        <Text font={12} foregroundStyle="secondaryLabel" monospacedDigit>{`${rows.length} 行`}</Text>
+      </HStack>
+      <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
         {rows.map(({ id, cards }, index) => {
           const title = cards.map(card => HOME_TITLES[card]).join(" · ")
           const moving = drag?.from === index, offset = { x: 0, y: rowOffset(index) }
           return <ZStack key={id} alignment="trailing" zIndex={moving ? 1 : 0} frame={{height:HOME_ROW_HEIGHT}}>
-            {index < rows.length - 1 ? <VStack spacing={0}><Spacer/><Divider/></VStack> : null}
+            {index < rows.length - 1 ? <VStack spacing={0}><Spacer/><Divider padding={{leading:40}}/></VStack> : null}
             <VStack spacing={0} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT}}
               background="clear" contentShape="rect" onDragGesture={gestures[index]}>
               <HStack spacing={12} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT,alignment:"leading"}}
                 background={<RoundedRectangle cornerRadius={10} fill={moving ? CARD_BG : "clear"}/>} offset={offset}>
-                <Text font={15} foregroundStyle="label" lineLimit={1}>{title}</Text>
-                <Spacer/>
-                <Image systemName="line.3.horizontal" font={17} foregroundStyle="secondaryLabel" frame={{width:44,height:HOME_ROW_HEIGHT}}/>
+                {layoutIcon(id)}
+                <Text font={15} fontWeight="medium" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.82}
+                  frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} padding={{trailing:cards.length > 1 ? 60 : 0}}>{title}</Text>
+                <Image systemName="line.3.horizontal" font={16} fontWeight="medium" foregroundStyle="secondaryLabel" frame={{width:44,height:HOME_ROW_HEIGHT}}/>
               </HStack>
             </VStack>
-            {cards.length > 1 ? <Button title="交换" accessibilityLabel={`交换${title}`} buttonStyle="borderless"
-              offset={{x:-48,y:offset.y}} action={() => { if (!touch.current) reverse(id) }}/> : null}
+            {cards.length > 1 ? <Button accessibilityLabel={`交换${title}`} buttonStyle="plain"
+              offset={{x:-44,y:offset.y}} action={() => { if (!touch.current) reverse(id) }}>
+              <HStack spacing={4} foregroundStyle="systemBlue" padding={{horizontal:9,vertical:6}}
+                background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemBlue")}/>}>
+                <Image systemName="arrow.left.arrow.right" font={11} fontWeight="semibold"/>
+                <Text font={12} fontWeight="medium" lineLimit={1}>交换</Text>
+              </HStack>
+            </Button> : null}
           </ZStack>
         })}
       </VStack>
-      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{top:10}}>显示卡片</Text>
-      <VStack spacing={0} padding={{horizontal:14}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG}/>}>
+      <HStack padding={{horizontal:14,top:14}}>
+        <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">显示卡片</Text>
+        <Spacer/>
+        <Text font={12} foregroundStyle="secondaryLabel" monospacedDigit>{`${cards.length-homeLayout.hidden.length} / ${cards.length}`}</Text>
+      </HStack>
+      <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
         {cards.map((id,index) => {
           const visible = !homeLayout.hidden.includes(id)
           return <VStack key={id} spacing={0}>
-            <Toggle key={`${id}:${layoutRevision}`} title={HOME_TITLES[id]} value={visible} frame={{minHeight:48}}
-              disabled={drag !== null || (visible && homeLayout.hidden.length === cards.length - 1)} onChanged={(value: boolean) => show(id, value)}/>
-            {index < cards.length - 1 ? <Divider/> : null}
+            <HStack spacing={12} frame={{minHeight:HOME_ROW_HEIGHT}}>
+              {layoutIcon(id,visible)}
+              <Toggle key={`${id}:${layoutRevision}`} title={HOME_TITLES[id]} value={visible} font={15} fontWeight="medium" foregroundStyle={visible ? "label" : "secondaryLabel"}
+                disabled={drag !== null || (visible && homeLayout.hidden.length === cards.length - 1)} onChanged={(value: boolean) => show(id, value)}/>
+            </HStack>
+            {index < cards.length - 1 ? <Divider padding={{leading:40}}/> : null}
           </VStack>
         })}
       </VStack>
-      <Button title="恢复默认布局" disabled={drag !== null} frame={{maxWidth:"infinity"}} padding={{vertical:10}} action={() => save(DEFAULTS.homeLayout)}/>
+      <Button accessibilityLabel="恢复默认布局" buttonStyle="plain" disabled={drag !== null} padding={{top:12}} action={() => save(DEFAULTS.homeLayout)}>
+        <HStack spacing={7} foregroundStyle="systemBlue" frame={{maxWidth:"infinity",minHeight:48}}
+          background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
+          <Image systemName="arrow.counterclockwise" font={14} fontWeight="medium"/>
+          <Text font={15} fontWeight="medium">恢复默认布局</Text>
+        </HStack>
+      </Button>
     </VStack>
   </ScrollView>
 }

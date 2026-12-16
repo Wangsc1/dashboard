@@ -127,6 +127,20 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
      deep(switchRows.map(r=>nodes(r,'Divider').length),[1,1,1,1,1,1,0])
      for(const row of switchRows){assert.equal(row.props.spacing,0);assert.equal(row.props.background,undefined);assert.equal(row.props.children[0].props.frame.minHeight,48)}
    }
+   const checkLayout=(visible)=>{
+     assert.ok(text(form()).includes('5 行'));assert.ok(text(form()).includes(visible+' / 7'))
+     assert.ok(nodes(form(),'Divider').every(n=>n.props.padding.leading===40))
+     const icons={cpu:'cpu',traffic:'arrow.up.arrow.down',resources:'rectangle.split.2x1',up:'arrow.up',down:'arrow.down',ram:'memorychip',load:'speedometer',disk:'internaldrive',connections:'link'}
+     for(const row of groups().flatMap(g=>g.props.children)){
+       const badge=nodes(row,'Image')[0].props,sw=nodes(row,'Toggle')[0]
+       assert.equal(badge.systemName,icons[row.props.key]);deep(badge.frame,{width:28,height:28})
+       deep(badge.background.props.fill,home.tintSurface(badge.foregroundStyle))
+       if(sw)assert.equal(badge.foregroundStyle==='systemGray',!sw.props.value)
+     }
+     assert.equal(nodes(form(),'Image').filter(n=>n.props.systemName==='arrow.left.arrow.right').length,2)
+     assert.ok(nodes(button(form(),'恢复默认布局'),'Image').some(n=>n.props.systemName==='arrow.counterclockwise'))
+   }
+   checkLayout(7)
    checkDividers()
    for(const row of orderRows()){
      assert.ok(nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
@@ -158,7 +172,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const conn=nodes(dash(),home.HomeConnectionsCard)[0];home.HomeConnectionsCard(conn.props).props.onOpen();assert.equal(opened,1)
    const oldForm=form()
    for(const name of ['上传','负载','活动连接'])nodes(oldForm,'Toggle').find(n=>n.props.title===name).props.onChanged(false)
-   deep(ids(),['down','cpu','ram','disk']);assert.equal(frame().histories,histories)
+   deep(ids(),['down','cpu','ram','disk']);assert.equal(frame().histories,histories);checkLayout(4)
    const saved=pref.getPreferences(),savedModule=cache.get('preferences');cache.delete('preferences')
    try { deep(load('preferences').getPreferences(),saved) } finally { cache.set('preferences',savedModule) }
    const alertCount=alerts.length,previousKey=toggle('CPU').key
@@ -171,7 +185,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    nodes(oldForm,'Toggle').find(n=>n.props.title==='磁盘').props.onChanged(false)
    deep(ids(),['disk']);assert.ok(alerts.at(-1).message.includes('至少保留'))
    toggle('活动连接').onChanged(true);toggle('磁盘').onChanged(false);deep(ids(),['connections'])
-   press('恢复默认布局');deep(ids(),initial);deep(pref.getPreferences().homeLayout,before.homeLayout)
+   press('恢复默认布局');deep(ids(),initial);deep(pref.getPreferences().homeLayout,before.homeLayout);checkLayout(7)
    assert.ok(nodes(form(),'Toggle').every(t=>t.props.value));assert.equal(pref.getPreferences().theme,'dark');assert.equal(pref.getPreferences().defaultPage,'rules')
    assert.equal(calls.length,io);editor.close();page.close();unmount();pref.savePreferences(before)
  })
