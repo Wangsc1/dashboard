@@ -67,7 +67,7 @@ function sameSite(service:Service,url:string) {
   return !!host&&(host===target||host===target.replace(/^www\./,"")||host==="www."+target||(service.id==="youtube"&&host==="m.youtube.com"))
 }
 function classify(status:number,body:string,read:boolean):Pick<ServiceCheck,"state"|"reason"> {
-  if([401,403,407,429,451].includes(status))return {state:"受限",reason:status===429?"请求限流":"访问限制"}
+  if([401,403,407,429,451].includes(status))return {state:"受限",reason:status===429?"请求限流":""}
   if(status>=300&&status<400)return {state:"未知",reason:"重定向未完成"}
   if(status<200||status>=400)return {state:"失败",reason:"请求失败"}
   if(!read)return {state:"未知",reason:"正文读取失败"}
@@ -107,15 +107,28 @@ async function supplement(service:Service,signal:AbortController["signal"]) {
 }
 async function probe(service:Service,signal:AbortController["signal"]):Promise<ServiceCheck> {
   const started=Date.now()
-  let final=service.url,redirects=0
-  const response=await fetch(service.url,{signal,timeout:6.5,headers:{"Cache-Control":"no-cache"},
-    handleRedirect:async(request:{url:string})=>{
-      if(signal.aborted||++redirects>4||!sameSite(service,request.url))return null
-      final=request.url;return request
-    }})
+  const ai=service.group==="ai"
+  let final=service.url
+  async function request(){
+    final=service.url
+    let redirects=0
+    return fetch(service.url,{signal,timeout:ai?12:6.5,headers:{"Cache-Control":"no-cache"},
+      handleRedirect:async(request:{url:string})=>{
+        if(signal.aborted||++redirects>4||!sameSite(service,request.url))return null
+        final=request.url;return request
+      }})
+  }
+  let response
+  try{response=await request()}catch(error){
+    if(!ai||signal.aborted)throw error
+    await new Promise<void>(resolve=>setTimeout(resolve,350))
+    if(signal.aborted)throw error
+    response=await request()
+  }
   const status=response.status,ms=Math.max(0,Date.now()-started)
   final=response.url||final
-  const {text,read}=await sample(response,1048576)
+  const limit=ai?(response.ok?(service.id==="gemini"?1048576:200000):0):1048576
+  const {text,read}=await sample(response,limit)
   if(!sameSite(service,final))return {status,ms,state:"未知",reason:"站外重定向",source:"",region:""}
   let region="",source=""
   for(const header of ["x-country-code","x-country","x-geo-country","cf-ipcountry","x-vercel-ip-country","x-appengine-country","country-code"]){
@@ -137,7 +150,7 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
       const result=await probe(service,signal).catch(():ServiceCheck=>({state:"未知",status:null,ms:null,reason:"连接失败或超时",region:"",source:""}))
       if(signal.aborted)return
       publish(service.id,result)
-      if(service.extra&&!result.region&&!signal.aborted){
+      if(service.extra&&!result.region&&!signal.aborted&&(service.group!=="ai"||result.status!==null)){
         const region=await supplement(service,signal).catch(()=>"")
         if(region&&!signal.aborted)publish(service.id,{...result,region,source:service.extra==="spotify"?"匿名配置":"同域观测"})
       }

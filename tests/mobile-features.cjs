@@ -80,18 +80,45 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   const address=tree=>nodes(tree,'Section')[0].props.children[1]
   assert.equal(nodes(t,'Toggle').length,0);assert.ok(nodes(t,'Section').every(s=>!s.props.footer))
   assert.equal(nodes(button(address(t),'显示完整 IP'),'Image')[0].props.systemName,'eye.slash')
-  context.MapCameraPosition={region:o=>o};scripting.Device.networkInterfaces=()=>({utun3:[{address:'10.0.0.7',isInternal:false}]})
+  context.MapCameraPosition={region:o=>o};scripting.Device.networkInterfaces=()=>({utun3:[{address:'10.0.0.7',isInternal:false,family:'IPv4'}]})
   responder=url=>url.includes('3322')?{text:'2001:db8:0:0:0:0:0:2'}:{body:{success:true,ip:'2001:db8::1',connection:{asn:64512,isp:'Fixture ISP'},country:'Demo',city:'City',latitude:31.2,longitude:121.3}}
   await button(t,'检测出口 IP').props.action();assert.deepEqual(calls.map(x=>x.url),['https://ipwho.is/','https://ip.3322.net/']);for(const call of calls)assert.deepEqual(call.init.headers,{})
   t=render(pages.PhoneExitPage,{});assert.ok(text(t).includes('AS64512'));assert.ok(!JSON.stringify([...store]).includes('Fixture ISP'))
-  assert.ok(text(address(t)).includes('2001:0db8:0000:0000::/64'));assert.ok(!text(t).includes('2001:db8::1'));assert.ok(text(t).includes('不同')&&text(t).includes('隧道'))
+  assert.ok(text(address(t)).includes('2001:0db8:0000:0000::/64'));assert.ok(!text(t).includes('2001:db8::1'));assert.ok(text(t).includes('不同')&&text(t).includes('已连接')&&text(t).includes('原生 · 非家宽')&&text(t).includes('48%'))
   assert.equal(nodes(t,'MapCircle')[0].props.radius,3500);assert.equal(nodes(t,'Marker')[0].props.coordinate.latitude,31.2)
-  await button(t,'在地图中打开').props.action();assert.ok(openedURLs.at(-1).includes('31.2000,121.3000'))
+  const open=button(t,'在地图中打开').props.action,originalOpen=scripting.Safari.openURL,menu=[]
+  let choice=null
+  context.Dialog.actionSheet=async opts=>{menu.push(opts);return choice}
+  const previous=openedURLs.length;await open();assert.equal(openedURLs.length,previous)
+  assert.deepEqual(Array.from(menu[0].actions,x=>x.label),['苹果地图','高德地图','百度地图','腾讯地图','Google 地图'])
+  const targets=['https://maps.apple.com/','iosamap://viewMap','baidumap://map/marker','https://apis.map.qq.com/uri/v1/marker','comgooglemaps://']
+  for(choice=0;choice<5;choice++){
+   await open();const url=openedURLs.at(-1);assert.ok(url.startsWith(targets[choice]));assert.ok(!url.includes('2001:')&&!url.includes('Fixture'))
+   assert.ok(url.includes(choice===1?'lat=31.2000&lon=121.3000&dev=1':'31.2000,121.3000'))
+   if(choice===2)assert.ok(url.includes('coord_type=wgs84'));if(choice===3)assert.ok(url.includes('coord_type=1'))
+  }
+  assert.equal(menu.length,6);assert.equal(openedURLs.length,previous+5)
+  try{
+   scripting.Safari.openURL=async url=>{openedURLs.push(url);return url.startsWith('https:')}
+   for(const [index,url] of [[1,'https://uri.amap.com/marker?position=121.3000,31.2000'],[2,'https://api.map.baidu.com/marker'],[4,'https://www.google.com/maps/search/']]){
+    choice=index;await open();assert.ok(openedURLs.at(-1).startsWith(url))
+   }
+   choice=3;scripting.Safari.openURL=async()=>false;await open();assert.ok(alerts.at(-1).message.includes('腾讯地图'))
+  }finally{scripting.Safari.openURL=originalOpen;delete context.Dialog.actionSheet}
   button(address(t),'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),false)
   assert.equal(nodes(button(address(t),'隐藏 IP'),'Image')[0].props.systemName,'eye');assert.equal(address(t).props.children.at(-1).type,'Button')
   button(address(t),'隐藏 IP').props.action();t=draw();assert.ok(!text(t).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),true);assert.equal(calls.length,2)
   assert.equal(exit.displayExitIP('203.0.113.8',true),'203.0.x.x');assert.equal(exit.displayExitIP('bad',true),'—')
-  const assessment=exit.exitAssessment({ip:'2001:db8::1',isp:'unknown',org:''},'203.0.113.55',null);assert.equal(assessment.score,null);assert.ok(!assessment.vpn.includes('分流'))
+  const example={ip:'203.0.113.12',countryCode:'HK',isp:'DATAWAVE GLOBAL LLC',org:''}
+  const assess=(other,tunnel,extra={})=>exit.exitAssessment({...example,...extra},other,tunnel)
+  const actual=assess('198.51.100.11',true)
+  assert.deepEqual({...actual},{vpn:'已连接',line:'原生 · 非家宽',score:48,comparison:'不同'})
+  assert.equal(assess('198.51.100.11',false).vpn,'分流代理');assert.equal(assess('',false).vpn,'代理')
+  assert.equal(assess(example.ip,false).vpn,'未连接');assert.equal(assess('',false,{countryCode:'CN'}).vpn,'未连接')
+  assert.equal(assess(example.ip,false,{isp:'Comcast'}).line,'原生 · 家宽')
+  assert.equal(assess('198.51.100.11',true,{isp:'Amazon'}).line,'非原生 · 非家宽')
+  assert.equal(assess('198.51.100.11',true,{countryCode:'IN'}).score,73)
+  assert.equal(assess('2001:0db8:0:0:0:0:0:1',false,{ip:'2001:db8::1'}).comparison,'相同')
   responder=()=>({body:{success:true,ip:'203.0.113.11',latitude:100,longitude:20}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.equal(nodes(t,'MapCircle').length,0);assert.ok(text(address(t)).includes('203.0.x.x'));button(t,'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('203.0.113.11'))
   responder=()=>({body:{success:false}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.ok(text(t).includes('未获取到有效结果'))
   let release;const wait=new Promise(r=>release=r);responder=()=>({wait,body:{success:true,ip:'203.0.113.8'}});const pending=button(t,'检测出口 IP').props.action();t.props.onDisappear();release();await pending

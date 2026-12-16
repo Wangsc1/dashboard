@@ -880,6 +880,24 @@ function exitHeading(title:string,icon:string,color:string,action?:{label:string
     </Button>:null}
   </HStack>
 }
+async function openExitMap(latitude:number,longitude:number){
+  const lat=latitude.toFixed(4),lon=longitude.toFixed(4),pair=`${lat},${lon}`,title=encodeURIComponent("出口位置")
+  const options=[
+    {label:"苹果地图",web:`https://maps.apple.com/?ll=${pair}&q=${pair}`},
+    {label:"高德地图",app:`iosamap://viewMap?sourceApplication=dashboard&poiname=${title}&lat=${lat}&lon=${lon}&dev=1`,
+      web:`https://uri.amap.com/marker?position=${lon},${lat}&name=${title}&coordinate=wgs84&src=dashboard`},
+    {label:"百度地图",app:`baidumap://map/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&src=dashboard`,
+      web:`https://api.map.baidu.com/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&output=html&src=dashboard`},
+    {label:"腾讯地图",web:`https://apis.map.qq.com/uri/v1/marker?marker=coord:${pair};title:${title}&coord_type=1&referer=dashboard`},
+    {label:"Google 地图",app:`comgooglemaps://?q=${pair}&center=${pair}`,web:`https://www.google.com/maps/search/?api=1&query=${pair}`},
+  ]
+  const choice=await Dialog.actionSheet({title:"打开地图",actions:options.map(({label})=>({label}))})
+  if(choice==null||!options[choice])return
+  const selected=options[choice]
+  if(selected.app){try{if(await Safari.openURL(selected.app))return}catch{}}
+  try{if(await Safari.openURL(selected.web))return}catch{}
+  await Dialog.alert({message:`未能打开${selected.label}`})
+}
 function exitMap(point: NonNullable<ExitReport["point"]>, location:string) {
   const {latitude,longitude,radius}=point,center={latitude,longitude},span=radius/43750
   const coordinates=`${latitude.toFixed(4)},${longitude.toFixed(4)}`
@@ -892,10 +910,7 @@ function exitMap(point: NonNullable<ExitReport["point"]>, location:string) {
       <MapCircle center={center} radius={radius} fillColor="rgba(255,59,48,0.12)" strokeColor="systemRed" strokeStyle={{lineWidth:1}}/>
       <Marker title={location||"出口位置"} coordinate={center} systemImage="network" tint="systemRed"/>
     </ExitMap> : null}
-    <Button accessibilityLabel="在地图中打开" buttonStyle="plain" action={async()=>{
-      try{if(await Safari.openURL(`https://maps.apple.com/?ll=${coordinates}&q=${coordinates}`))return}catch{}
-      await Dialog.alert({message:"未能打开地图"})
-    }}>
+    <Button accessibilityLabel="在地图中打开" buttonStyle="plain" action={()=>openExitMap(latitude,longitude)}>
       <HStack spacing={6}>
         <Image systemName="mappin.and.ellipse" foregroundStyle="systemRed" font={13}/>
         <Text monospacedDigit font={12} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`}</Text>
@@ -989,10 +1004,11 @@ export function PhoneExitPage() {
     }finally{if(valid()){owner.request=null;setBusy(null)}}
   }
   const score=info?.score,reading=(busy==="exit"||busy==="all")&&!info&&!error
+  const exitAction={label:reading?"检测中…":info?"重新检测":"检测",accessibility:info?"重新检测":"检测出口 IP",disabled:busy!==null,run:()=>check("exit")}
   const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{cancel();setBusy(null)}}/>:<Button title="全部检测" action={()=>check("all")}/>}
   return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null)}} onDisappear={stop}>
     <Section listRowBackground={panelRowBackground()}>
-      {exitHeading("当前出口","globe","systemTeal",{label:reading?"检测中…":info?"重新检测":"检测",accessibility:info?"重新检测":"检测出口 IP",disabled:busy!==null,run:()=>check("exit")})}
+      {exitHeading("当前出口","globe","systemTeal",exitAction)}
       <HStack spacing={9}>
         <MiniPill text={info?(info.ip.includes(":")?"IPv6":"IPv4"):"IP"} color="systemTeal"/>
         <Text font={16} fontWeight="semibold" monospacedDigit foregroundStyle="label" minimumScaleFactor={0.8}
@@ -1012,11 +1028,11 @@ export function PhoneExitPage() {
       {exitMetric("number","ASN",info?.asn||"—")}
     </Section>
     <Section listRowBackground={panelRowBackground()}>
-      {exitHeading("网络状态","waveform.path.ecg","systemBlue")}
+      {exitHeading("网络状态","waveform.path.ecg","systemBlue",{...exitAction,accessibility:"检测网络状态"})}
       {exitMetric("lock.shield","VPN / 代理",info?.vpn||"—")}
       {exitMetric("arrow.left.arrow.right","出口对比",info?.comparison||"—")}
       {exitMetric("cable.connector","线路",info?.line||"—")}
-      {exitMetric("speedometer","风险估算",score==null?(info?"未知":"—"):`${score} / 100`,score==null?"secondaryLabel":score>60?"systemRed":score>20?"systemOrange":"systemGreen")}
+      {exitMetric("speedometer","风险",score==null?"—":`${score}%`,score==null?"secondaryLabel":score>60?"systemRed":score>20?"systemOrange":"systemGreen")}
     </Section>
     {serviceGrid("media",results,busy,check)}
     {serviceGrid("ai",results,busy,check)}

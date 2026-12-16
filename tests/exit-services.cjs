@@ -54,6 +54,25 @@ function mock(pages,extras={}){
   mock(Object.fromEntries(list.map(s=>[s.id,{wait}])))
   const task=service.inspectServices('all',gate,(id)=>updates.push(id));await flush();assert.equal(calls.length,6);gate.aborted=true;release();await task;assert.equal(calls.length,6);assert.equal(updates.length,0)
  })
+ await test('AI 连接失败仅补试一次，403/429 不重放，媒体不变，停止后不补试',async()=>{
+  const attempts=id=>calls.filter(x=>x.url===list.find(s=>s.id===id).url)
+  const pages={...demo,gemini:{throw:'timeout'},grok:{throw:'offline'},prime:{throw:'offline'}}
+  mock(pages);const send=context.fetch
+  context.fetch=async(url,init)=>{
+   if(url.includes('gemini.google.com')&&attempts('gemini').length)pages.gemini=demo.gemini
+   return send(url,init)
+  }
+  const r=await probe();assert.equal(attempts('gemini').length,2);assert.equal(r.gemini.state,'可用');assert.equal(r.gemini.region,'DE')
+  assert.equal(attempts('grok').length,2);assert.equal(r.grok.state,'未知');assert.equal(r.grok.status,null)
+  assert.ok(attempts('gemini').every(x=>x.init.timeout===12));assert.equal(attempts('prime').length,1);assert.equal(attempts('prime')[0].init.timeout,6.5)
+  for(const id of ['chatgpt','claude']){assert.equal(attempts(id).length,1);assert.equal(r[id].state,'受限')}
+  assert.equal(r.chatgpt.reason,'');assert.equal(r.claude.reason,'请求限流')
+  const timer=context.setTimeout,gate={aborted:false};let resume;calls.length=0;mock({...demo,gemini:{throw:'timeout'}})
+  try{
+   context.setTimeout=fn=>{resume=fn};const task=service.inspectServices('ai',gate,()=>{});await flush();assert.equal(typeof resume,'function')
+   gate.aborted=true;resume();await task;assert.equal(attempts('gemini').length,1)
+  }finally{context.setTimeout=timer}
+ })
  await test('出口 IP 页面整合：初始零请求、分组、全部、计数、失败隔离和取消',async()=>{
   const draw=()=>render(pages.PhoneExitPage,{}),go=(t,title)=>button(t,title).props.action(),tool=(t,title)=>button(t.props.toolbar.topBarTrailing,title).props.action()
   calls.length=0;mock(demo);const first=render(pages.PhoneExitPage,{},true);await flush();first.props.onAppear();assert.equal(calls.length,0)
@@ -63,8 +82,13 @@ function mock(pages,extras={}){
   assert.ok(!/DeepSeek|Perplexity|隐私模式/.test(text(first)))
   for(const s of list)assert.ok(text(first).includes(s.name))
   await go(first,'检测流媒体连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 6 / 6'));assert.ok(text(draw()).includes('匿名配置'))
-  calls.length=0;await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 1 / 4'));assert.ok(text(draw()).includes('HTTP 403'));assert.ok(text(draw()).includes('可用 6 / 6'))
+  calls.length=0;await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 1 / 4'));assert.ok(text(draw()).includes('HTTP 403'));assert.ok(!text(draw()).includes('访问限制'));assert.ok(text(draw()).includes('可用 6 / 6'))
   calls.length=0;await tool(draw(),'全部检测');assert.equal(calls.length,16);assert.ok(text(draw()).includes('未获取到有效结果'));assert.ok(text(draw()).includes('可用 1 / 4'))
+  context.fetch=original;calls.length=0;scripting.Device.networkInterfaces=()=>({utun2:[{address:'10.0.0.1',family:'IPv4',isInternal:false}]})
+  responder=url=>url.includes('3322')?{text:'198.51.100.55'}:{body:{success:true,ip:'203.0.113.12',country_code:'HK',connection:{isp:'DATAWAVE GLOBAL LLC'}}}
+  const status=nodes(draw(),'Section')[1];assert.ok(text(status).includes('网络状态'));await go(status,'检测网络状态')
+  assert.deepEqual(calls.map(c=>c.url),['https://ipwho.is/','https://ip.3322.net/'])
+  const updated=text(draw());for(const value of ['203.0.x.x','已连接','原生 · 非家宽','48%','可用 6 / 6','可用 1 / 4'])assert.ok(updated.includes(value),value)
   for(const mode of ['cancel','background','leave']){
    let release;const wait=new Promise(r=>release=r);mock(Object.fromEntries(list.map(s=>[s.id,{wait}])));calls.length=0
    const old=draw(),task=go(old,'检测流媒体连通性');await flush();assert.equal(calls.length,6);await go(old,'检测AI 服务连通性');assert.equal(calls.length,6)

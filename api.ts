@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.172"
+export const VERSION = "1.173"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -723,7 +723,7 @@ export function joinHostPort(ip: unknown, port: unknown): string {
   return h.includes(":") && !h.startsWith("[") ? `[${h}]:${p}` : `${h}:${p}`
 }
 export interface ExitInfo {
-  ip:string; location:string; isp:string; org:string; asn:string
+  ip:string; location:string; countryCode:string; isp:string; org:string; asn:string
   point?:{latitude:number;longitude:number;radius:number}
 }
 export function validExitAddress(ip:string) {
@@ -744,7 +744,7 @@ export async function checkPhoneExit(signal:AbortController["signal"]):Promise<E
   const {latitude,longitude}=data,asn=data.connection?.asn,org=field(data.connection?.org)
   const point=Number.isFinite(latitude)&&Number.isFinite(longitude)&&Math.abs(latitude)<=90&&Math.abs(longitude)<=180&&(latitude!==0||longitude!==0)
     ?{latitude,longitude,radius:field(data.city)?3500:field(data.region)?12000:25000}:undefined
-  return {ip,location,isp:field(data.connection?.isp)||org,org,asn:Number.isSafeInteger(asn)&&asn>0?`AS${asn}`:"",point}
+  return {ip,location,countryCode:field(data.country_code).toUpperCase(),isp:field(data.connection?.isp)||org,org,asn:Number.isSafeInteger(asn)&&asn>0?`AS${asn}`:"",point}
 }
 
 export async function openCoreLogs(owner:Controller,signal:AbortController["signal"]):Promise<any> {

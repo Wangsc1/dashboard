@@ -22,7 +22,7 @@ export function displayExitIP(ip: string, masked: boolean) {
 function tunnelPresent(): boolean | null {
   try {
     return Object.entries(Device.networkInterfaces()).some(([name,rows])=>
-      /^(utun|ipsec|tun|tap|ppp|wg|wireguard)/i.test(name) && rows.some(row=>!row.isInternal && !!row.address))
+      /(utun|ipsec|tun|tap|ppp|wg|wireguard)/i.test(name) && rows.some(row=>!row.isInternal && row.family==="IPv4"))
   } catch { return null }
 }
 async function compareExit(signal: AbortController["signal"]) {
@@ -35,19 +35,23 @@ async function compareExit(signal: AbortController["signal"]) {
 }
 export function exitAssessment(info: ExitInfo, other: string, tunnel: boolean | null) {
   const names=`${info.isp} ${info.org}`
-  const hosting=/数据中心|\bIDC\b|amazon|google cloud|tencent cloud|alibaba cloud|cloudflare|dmit|vultr|digitalocean|linode|\bovh\b|hosting|datacenter/i.test(names)
-  const home=/电信|移动|联通|宽带|comcast|verizon|chinanet|residential|broadband/i.test(names)
-  const proxy=/\bvpn\b|proxy|tunnel|加速器/i.test(names)
-  const comparable=!!other && other.includes(":")===info.ip.includes(":")
-  const split=comparable && expanded(other)!==expanded(info.ip)
-  const vpn=[tunnel?"检测到隧道接口":"",split?"疑似分流":"",proxy?"代理服务商特征":""].filter(Boolean).join(" · ") ||
-    (comparable && tunnel===false ? "未见明显特征" : "无法确定")
-  const line=proxy?"代理网络特征":hosting?"数据中心特征":home?"疑似家宽":"未知"
-  const evidence=(split?50:0)+(tunnel?40:0)+(proxy?35:hosting?25:0)-(home&&!hosting?20:0)
-  const confidence=Math.min(95,50+(hosting?30:0)+(proxy?20:0)-(home?20:0)+Math.max(0,evidence))
-  const proxySignal=split||evidence>=60
-  const score=proxySignal||hosting||home ? Math.max(0,Math.round((proxySignal?confidence/2:0)+(hosting?20:0)-(home?15:0))) : null
-  return {vpn,line,score,comparison:comparable?(split?"不同":"相同"):other?"地址族不同":"未取得对照地址"}
+  const hosting=/数据中心|amazon|google|tencent|alibaba|cloudflare|idc|dmit|vultr|digitalocean|linode|ovh/i.test(names)
+  const home=/电信|移动|联通|宽带|comcast|verizon|chinanet|家庭|住宅/i.test(names)
+  const provider=/vpn|proxy|tunnel|虚拟|加速器|节点/i.test(names)
+  const split=!!other && expanded(other)!==expanded(info.ip)
+  const overseas=!other && !!info.countryCode && info.countryCode!=="CN"
+  const proxy=split||overseas
+  const evidence=(split?50:overseas?45:0)+(tunnel?40:0)+(provider?35:hosting?25:0)-(home&&!hosting?20:0)
+  const connected=evidence>=60 || (proxy&&tunnel===true)
+  const vpn=connected?"已连接":split?"分流代理":overseas?"代理":"未连接"
+  const base=50+(hosting?30:0)+(provider?20:0)-(home?20:0)
+  const confidence=evidence>0?Math.min(95,base+evidence):Math.max(5,base)
+  const regional=["RU","IN","UA"].includes(info.countryCode)
+  const risk=(connected||proxy?confidence/2:0)+(hosting?20:0)-(home?15:0)+(regional?25:0)
+  const score=Math.round(Math.max(0,Math.min(100,risk)))
+  const line=`${risk<50?"原生":"非原生"} · ${home?"家宽":"非家宽"}`
+  const comparison=!other?"未取得对照地址":other.includes(":")!==info.ip.includes(":")?"地址族不同":split?"不同":"相同"
+  return {vpn,line,score,comparison}
 }
 export type ExitReport = ExitInfo & ReturnType<typeof exitAssessment>
 export async function inspectExit(signal: AbortController["signal"]): Promise<ExitReport> {
