@@ -886,19 +886,17 @@ async function openExitMap(latitude:number,longitude:number){
     {label:"苹果地图",web:`https://maps.apple.com/?ll=${pair}&q=${pair}`},
     {label:"高德地图",app:`iosamap://viewMap?sourceApplication=dashboard&poiname=${title}&lat=${lat}&lon=${lon}&dev=1`,
       web:`https://uri.amap.com/marker?position=${lon},${lat}&name=${title}&coordinate=wgs84&callnative=1&src=dashboard`},
-    {label:"百度地图",app:`baidumap://map/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&src=dashboard`,
-      web:`https://api.map.baidu.com/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&output=html&src=dashboard`},
-    {label:"腾讯地图",web:`https://apis.map.qq.com/uri/v1/marker?marker=coord:${pair};title:${title}&coord_type=1&referer=dashboard`},
-    {label:"Google 地图",app:`comgooglemaps://?q=${pair}&center=${pair}`,web:`https://www.google.com/maps/search/?api=1&query=${pair}`},
+    {label:"百度地图",app:`baidumap://map/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&src=ios.Wangsc1.dashboard`,
+      web:`https://api.map.baidu.com/marker?location=${pair}&coord_type=wgs84&title=${title}&content=${title}&output=html&src=webapp.Wangsc1.dashboard`},
+    {label:"腾讯地图",web:`https://apis.map.qq.com/uri/v1/geocoder?coord=${pair}&coord_type=1&referer=dashboard`},
+    {label:"Google 地图",app:`comgooglemaps://?q=${pair}&center=${pair}`,web:`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pair)}`},
   ]
   const choice=await Dialog.actionSheet({title:"打开地图",actions:options.map(({label})=>({label}))})
   if(choice==null||!options[choice])return
   const selected=options[choice]
   if(selected.app){try{if(await Safari.openURL(selected.app))return}catch{}}
   try{if(await Safari.openURL(selected.web))return}catch{}
-  if(selected.label==="高德地图"){
-    try{await Safari.present(selected.web,false);return}catch{}
-  }
+  try{await Safari.present(selected.web,false);return}catch{}
   await Dialog.alert({message:`未能打开${selected.label}`})
 }
 function exitMap(point: NonNullable<ExitReport["point"]>, location:string) {

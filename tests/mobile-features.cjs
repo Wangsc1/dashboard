@@ -92,24 +92,35 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   const previous=openedURLs.length;await open();assert.equal(openedURLs.length,previous)
   assert.deepEqual(Array.from(menu[0].actions,x=>x.label),['苹果地图','高德地图','百度地图','腾讯地图','Google 地图'])
   choice=1;await open();assert.ok(openedURLs.at(-1)?.startsWith('iosamap://viewMap'),alerts.at(-1)?.message);assert.equal(openedURLs.length,previous+1)
-  const targets=['https://maps.apple.com/','iosamap://viewMap','baidumap://map/marker','https://apis.map.qq.com/uri/v1/marker','comgooglemaps://']
+  const targets=['https://maps.apple.com/','iosamap://viewMap','baidumap://map/marker','https://apis.map.qq.com/uri/v1/geocoder','comgooglemaps://']
   for(choice=0;choice<5;choice++){
    await open();const url=openedURLs.at(-1);assert.ok(url.startsWith(targets[choice]));assert.ok(!url.includes('2001:')&&!url.includes('Fixture'))
    assert.ok(url.includes(choice===1?'lat=31.2000&lon=121.3000&dev=1':'31.2000,121.3000'))
-   if(choice===2)assert.ok(url.includes('coord_type=wgs84'));if(choice===3)assert.ok(url.includes('coord_type=1'))
+   if(choice===2)assert.ok(url.includes('coord_type=wgs84')&&url.endsWith('src=ios.Wangsc1.dashboard'))
+   if(choice===3)assert.ok(url.endsWith('coord=31.2000,121.3000&coord_type=1&referer=dashboard'))
   }
   assert.equal(menu.length,7);assert.equal(openedURLs.length,previous+6)
   try{
-   context.Safari.openURL=async url=>{openedURLs.push(url);return url.startsWith('https:')}
-   for(const [index,url] of [[1,'https://uri.amap.com/marker?position=121.3000,31.2000'],[2,'https://api.map.baidu.com/marker'],[4,'https://www.google.com/maps/search/']]){
-    choice=index;await open();assert.ok(openedURLs.at(-1).startsWith(url))
+   const web=['https://maps.apple.com/','https://uri.amap.com/marker','https://api.map.baidu.com/marker','https://apis.map.qq.com/uri/v1/geocoder','https://www.google.com/maps/search/']
+   for(choice=0;choice<5;choice++){
+    const external=[],presented=[],beforeAlerts=alerts.length
+    context.Safari.present=async(url,fullscreen)=>{assert.equal(fullscreen,false);presented.push(url)}
+    context.Safari.openURL=async url=>{external.push(url);return url.startsWith('https:')}
+    await open();const url=external.at(-1)
+    assert.ok(url.startsWith(web[choice]));assert.equal(external.length,targets[choice].startsWith('https:')?1:2)
+    assert.equal(presented.length,0);assert.ok(!url.includes('2001:')&&!url.includes('Fixture'))
+    if(choice===1)assert.ok(url.includes('position=121.3000,31.2000')&&url.includes('coordinate=wgs84&callnative=1'))
+    else assert.ok(decodeURIComponent(url).includes('31.2000,121.3000'))
+    if(choice===2)assert.ok(url.includes('coord_type=wgs84')&&url.endsWith('output=html&src=webapp.Wangsc1.dashboard'))
+    if(choice===4)assert.ok(url.endsWith('api=1&query=31.2000%2C121.3000'))
+    for(const throws of [false,true]){
+     context.Safari.openURL=async()=>{if(throws)throw Error('mock external open failure');return false}
+     await open();assert.equal(presented.at(-1),url);assert.equal(alerts.length,beforeAlerts)
+    }
+    assert.equal(presented.length,2)
+    context.Safari.present=async()=>{throw Error('mock presentation failure')};await open()
+    assert.equal(alerts.length,beforeAlerts+1);assert.equal(alerts.at(-1).message,'未能打开'+menu[0].actions[choice].label)
    }
-   const presented=[],beforeAlerts=alerts.length
-   context.Safari.present=async url=>presented.push(url)
-   context.Safari.openURL=async()=>{throw Error('mock external open failure')}
-   choice=1;await open();assert.equal(presented.length,1);assert.ok(presented[0].includes('coordinate=wgs84&callnative=1'));assert.equal(alerts.length,beforeAlerts)
-   context.Safari.present=async()=>{throw Error('mock presentation failure')};await open();assert.equal(alerts.at(-1).message,'未能打开高德地图')
-   choice=3;context.Safari.openURL=async()=>false;await open();assert.ok(alerts.at(-1).message.includes('腾讯地图'))
   }finally{context.Safari.openURL=originalOpen;delete context.Safari.present;delete context.Dialog.actionSheet}
   button(address(t),'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),false)
   assert.equal(nodes(button(address(t),'隐藏 IP'),'Image')[0].props.systemName,'eye');assert.equal(address(t).props.children.at(-1).type,'Button')
