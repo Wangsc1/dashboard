@@ -471,11 +471,6 @@ function ruleListCard(r:Rule&{no:number},pending:boolean,onToggle:(value:boolean
     <HStack spacing={6}><MiniPill text={`#${r.no}`}/><MiniPill text={r.type} color={ruleColor(r.type)}/><Spacer/>{ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={pending} scaleEffect={0.75} frame={{width:46}} onChanged={onToggle}/>:null}</HStack>
     <Text font={14} fontWeight="medium" opacity={r.disabled?0.45:1} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{r.payload||"—"}</Text>
     <HStack spacing={5} opacity={r.disabled?0.45:1}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemBlue"/><Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{r.proxy}</Text></HStack>
-    <HStack spacing={6}>
-      <Text font={11} foregroundStyle="secondaryLabel" monospacedDigit>{r.hitCount===undefined?"命中未提供":`命中 ${r.hitCount} 次`}</Text>
-      <Spacer/>
-      <Text font={11} foregroundStyle="secondaryLabel">{r.hitCount===0?"从未命中":r.hitAt?`最近 ${formatAgo(r.hitAt)}`:"最近命中未提供"}</Text>
-    </HStack>
   </Card>
 }
 // A rule index is meaningful only in the current kernel snapshot.
@@ -1148,7 +1143,7 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
     <MoreHeading>快捷管理</MoreHeading>
     <VStack spacing={10} frame={{maxWidth:"infinity"}}>
       <HStack spacing={10} frame={{maxWidth:"infinity"}}>
-        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" subtitle="端口 · TUN · 日志级别" icon="slider.horizontal.3" color="systemOrange"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" subtitle="端口 · TUN" icon="slider.horizontal.3" color="systemOrange"/></NavigationLink>
         <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile"/>}><MoreBentoCard title="配置管理" subtitle="选用与编辑 YAML" icon="gearshape" color="systemBlue"/></NavigationLink>
       </HStack>
       <HStack spacing={10} frame={{maxWidth:"infinity"}}>

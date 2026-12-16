@@ -1,7 +1,7 @@
 import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Menu, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
 import { Controller, NikkiLogKind, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
 import { useDetailPage } from "./router-details"
-import { LogsPage } from "./settings-ui"
+import { KernelLogLevel, LogsPage } from "./settings-ui"
 import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
 
 function logSearch(value:string,onChanged:(value:string)=>void,count:string){
@@ -40,7 +40,10 @@ function logEntry(title:string,subtitle:string,icon:string,color:string){
 export function LogCenterPage({c}:{c:Controller|null}){
   const scheme=usePageColorScheme(),nikki=c?.kind==="openwrt"&&c.plugin==="nikki"
   return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="日志中心" navigationBarTitleDisplayMode="inline">
-    {c?<Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+    {c?<Section header={<Text>内核设置</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+      <KernelLogLevel c={c}/>
+    </Section>:null}
+    {c?<Section header={<Text>实时日志</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
       <NavigationLink destination={<LiveLogsPage c={c}/>}>
         {logEntry("实时日志","接收内核新日志，可暂停和筛选","waveform","systemIndigo")}
       </NavigationLink>
@@ -50,7 +53,7 @@ export function LogCenterPage({c}:{c:Controller|null}){
         {logEntry(nikkiLogTitles[kind],LOG_DESCRIPTIONS[kind],...LOG_META[kind])}
       </NavigationLink>)}
     </Section>:null}
-    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
+    <Section header={<Text>面板日志</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
       <NavigationLink destination={<LogsPage/>}>
         {logEntry("面板日志","本机事件记录与日志设置","doc.text","systemGray")}
       </NavigationLink>

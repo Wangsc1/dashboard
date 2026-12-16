@@ -453,7 +453,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'ZStack').filter(n => n.props.frame?.width === 20 && n.props.frame?.height === 20).length, 0)
       assert.equal(nodes(tree, 'VStack').filter(n => n.props.frame?.minHeight === 20).length, 1)
       const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
-      assert.equal(cards.length, 5); assert.ok(cards.every(n => n.props.frame.maxWidth === 'infinity'))
+      assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.frame.maxWidth === 'infinity'))
     }
     api.forgetKernelConfig(c) // earlier tests share this source; this case covers the uncached first frame
     let tree = render(ui.KernelConfigPage, { c }, true); check(tree)
@@ -508,10 +508,11 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     nodes(tree, 'Toggle')[0].props.onChanged(true); await flush()
     assert.deepEqual(JSON.parse(calls.at(-1).init.body), { 'allow-lan': true }); assert.ok(!calls.map(x => { try { return JSON.parse(x.init.body || '{}') } catch { return {} } }).some(b => 'mode' in b))
     tree = render(ui.KernelConfigPage, { c }); assert.equal(nodes(tree, 'Toggle')[0].props.value, true)
-    const remaining = ['端口配置', '网络设置', 'TUN 模式', '日志']; for (const heading of remaining) assert.ok(text(tree).includes(heading), heading)
+    assert.ok(!text(tree).includes('日志'))
+    const remaining = ['端口配置', '网络设置', 'TUN 模式']; for (const heading of remaining) assert.ok(text(tree).includes(heading), heading)
     unmount()
   })
-  await test('代理配置布局灰卡片、彩色线框与模式/网络/TUN/中文日志即时保存', async () => {
+  await test('代理配置布局灰卡片、彩色线框与模式/网络/TUN即时保存', async () => {
     const cfg = { mode: 'rule', port: 80, 'socks-port': 1080, 'mixed-port': 7890, 'redir-port': 0, 'tproxy-port': 65535, 'allow-lan': false, ipv6: true, 'bind-address': '*', tun: { enable: false, stack: 'mixed', mtu: 9000 }, 'log-level': 'info' }
     const kernel = clone(cfg)
     responder = (_u, init) => {
@@ -529,18 +530,17 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.ok(widths.every(w => w === 100), 'bind-address input width matches port inputs: ' + JSON.stringify(widths))
     assert.deepEqual(nodes(tree, 'TextField').map(n => n.props.value), ['7890', '80', '1080', '0', '65535', '*'])
     assert.deepEqual(nodes(tree, 'Toggle').map(n => n.props.value), [false, true, false])
-    for (const [name, color] of [['wifi','systemBlue'], ['number','systemPurple'], ['link','systemGreen'], ['shield','systemPurple'], ['doc.text','systemGray']]) {
+    for (const [name, color] of [['wifi','systemBlue'], ['number','systemPurple'], ['link','systemGreen'], ['shield','systemPurple']]) {
       const icon = nodes(tree, 'Image').find(n => n.props.systemName === name); assert.equal(icon.props.foregroundStyle, color); assert.equal(icon.props.background.type, 'RoundedRectangle')
     }
     assert.ok(nodes(tree, 'TextField').every(n => n.props.background.style === 'tertiarySystemFill'))
     const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
-    assert.equal(cards.length, 5); assert.ok(cards.every(n => n.props.background.props.fill === 'secondarySystemGroupedBackground' && n.props.background.props.stroke?.strokeStyle?.lineWidth === 0.5))
+    assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.background.props.fill === 'secondarySystemGroupedBackground' && n.props.background.props.stroke?.strokeStyle?.lineWidth === 0.5))
     assert.ok(!nodes(tree, 'Button').some(n => ['规则模式', '全局模式', '直连模式'].includes(text(n))))
     const actions = [
       [() => nodes(tree, 'Toggle').find(n => n.props.title === 'IPv6').props.onChanged(false), { ipv6: false }],
       [() => nodes(tree, 'Toggle').find(n => n.props.title === '允许局域网连接').props.onChanged(true), { 'allow-lan': true }],
       [() => nodes(tree, 'Toggle').find(n => n.props.title === 'TUN 模式').props.onChanged(true), { tun: { enable: true } }],
-      [() => button(nodes(tree, 'Menu').find(n => text(n.props.label).trim() === '信息'), '调试').props.action(), { 'log-level': 'debug' }],
     ]
     for (const [action, patch] of actions) {
       action(); await flush(); await flush()
@@ -550,7 +550,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     }
     // TUN enable write re-reads the kernel; GET response for this cfg keeps stack/mtu.
     assert.deepEqual(clone(hooks[0].current.cfg.tun), { enable: true, stack: 'mixed', mtu: 9000 })
-    assert.equal(confirms.length, before); assert.equal(calls.length, 6); unmount()
+    assert.equal(confirms.length, before); assert.equal(calls.length, 5); assert.ok(!text(tree).includes('日志级别')); unmount()
   })
   await test('代理配置缺失字段无假默认：缺失开关显示未提供、输入禁用、不可写回', async () => {
     for (const cfg of [{}, { tun: { stack: 'system' } }]) {
@@ -559,9 +559,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'Toggle').length, 0); assert.match(text(tree), /未提供/)
       assert.ok(nodes(tree, 'TextField').every(n => n.props.value === '' && n.props.disabled))
       assert.ok(!nodes(tree, 'Button').some(n => ['规则模式', '全局模式', '直连模式'].includes(text(n))))
-      assert.equal(nodes(tree, 'Menu').at(-1).props.disabled, true, 'missing log-level stays disabled')
+      assert.ok(!nodes(tree, 'Button').some(n=>n.props.title==='调试'), 'log-level menu moved to log center')
       assert.equal(nodes(tree, 'Image').filter(n => n.props.systemName === 'checkmark').length, 0)
-      const field = nodes(tree, 'TextField')[0]; field.props.onChanged('1234'); field.props.onBlur(); button(nodes(tree, 'Menu').at(-1), '调试').props.action()
+      const field = nodes(tree, 'TextField')[0]; field.props.onChanged('1234'); field.props.onBlur()
       await flush(); assert.equal(calls.length, 1)
     }
     unmount()

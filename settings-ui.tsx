@@ -225,7 +225,7 @@ function NestedDelayRow({ icon }: { icon: any }) {
   return <HStack spacing={12} padding={{ vertical: 12 }}>{icon}<Toggle title="套嵌代理组延迟" value={p.nestedDelay} onChanged={(v: boolean) => update({ nestedDelay: v })} frame={{ height: 31 }} /></HStack>
 }
 
-export function KernelConfigPage({ c }: { c: Controller }) {
+function useKernelConfigSession(c: Controller) {
   // One source-scoped session owns drafts and a serial, latest-value queue.
   // Native callbacks may outlive their render; never read their captured state.
   type Edit = { value: any; revision: number }
@@ -339,6 +339,30 @@ export function KernelConfigPage({ c }: { c: Controller }) {
   }
   const cfg = session.cfg, dirty = session.dirty, busy = session.loading && !session.cfg
   const err = Object.values(session.errors).join("\n")
+  return { session, cfg, dirty, busy, err, provided, commit, change, silentRefresh }
+}
+
+export function KernelLogLevel({ c }: { c: Controller }) {
+  const { session, cfg, dirty, err, change, silentRefresh } = useKernelConfigSession(c)
+  const logLevelMap: Record<string, string> = { silent: "静默", error: "错误", warning: "警告", info: "信息", debug: "调试" }
+  const level = dirty["log-level"] ?? cfg?.["log-level"]
+  const supported = typeof cfg?.["log-level"] === "string" && LOG_LEVELS.includes(cfg["log-level"])
+  const label = session.loading && !cfg ? "读取中…" : supported ? logLevelMap[level] : "未提供"
+  return <VStack alignment="leading" spacing={5} onAppear={silentRefresh}>
+    <HStack spacing={12} padding={{vertical:4}}>
+      <IconBadge icon="doc.text" color="systemGray" size={30}/>
+      <Text font={15} foregroundStyle="label">日志级别</Text><Spacer/>
+      <Menu disabled={session.loading || !supported} label={<HStack spacing={6}><Text foregroundStyle="secondaryLabel">{label}</Text><Image systemName="chevron.up.chevron.down" font={12} foregroundStyle="secondaryLabel"/></HStack>}>
+        {LOG_LEVELS.map(value => <Button key={value} title={logLevelMap[value]} action={() => { if (!session.loading && supported) change("log-level",value) }}/>) }
+      </Menu>
+    </HStack>
+    {session.saving ? <Text font={12} foregroundStyle="secondaryLabel">保存中…</Text> : null}
+    {err ? <Text font={12} foregroundStyle="systemOrange">{err}</Text> : null}
+  </VStack>
+}
+
+export function KernelConfigPage({ c }: { c: Controller }) {
+  const { session, cfg, dirty, busy, err, provided, commit, change, silentRefresh } = useKernelConfigSession(c)
   const icon = (name: string, color: string) => <IconBadge icon={name} color={color} size={26} />
   const separator = () => <RoundedRectangle cornerRadius={0} fill={{ light: "rgba(60,60,67,0.10)", dark: "rgba(255,255,255,0.10)" }} frame={{ maxWidth: "infinity", height: 0.5 }} />
   const card = (children: any) => <VStack spacing={0} padding={{ horizontal: 15 }} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE} />}>{children}</VStack>
@@ -352,7 +376,7 @@ export function KernelConfigPage({ c }: { c: Controller }) {
   const tunOn = dirty.tun?.enable ?? cfg?.tun?.enable
   const lanOn = dirty["allow-lan"] ?? cfg?.["allow-lan"]
   const ipv6On = dirty.ipv6 ?? cfg?.ipv6
-  const logLevelMap: Record<string, string> = { silent: "静默", error: "错误", warning: "警告", info: "信息", debug: "调试" }
+
   const portItems: [string, string, string, string][] = [
     ["mixed-port", "混合端口", "shuffle", "systemBlue"],
     ["port", "HTTP 端口", "globe", "systemIndigo"],
@@ -367,7 +391,6 @@ export function KernelConfigPage({ c }: { c: Controller }) {
           <IconBadge icon="slider.horizontal.3" color="systemOrange" size={26} />
           <Text font={15} fontWeight="semibold" foregroundStyle="label">实时配置摘要</Text>
           <Spacer />
-          {cfg?.["log-level"] ? <MiniPill text={logLevelMap[dirty["log-level"] ?? cfg["log-level"] ?? ""] ?? cfg["log-level"]} color="systemBlue" /> : null}
         </HStack>
         <HStack spacing={6} frame={{ minHeight: 22 }}>
           {typeof tunOn === "boolean" ? <StatusPill text={tunOn ? "TUN 开启" : "TUN 关闭"} color={tunOn ? "systemGreen" : "systemGray"} /> : null}
@@ -402,13 +425,6 @@ export function KernelConfigPage({ c }: { c: Controller }) {
           </Menu>
         </HStack>
       </>)}
-      {heading("日志")}
-      {card(<VStack spacing={0}><HStack spacing={12} padding={{ vertical: 12 }}>{icon("doc.text", "systemGray")}<Text>日志级别</Text><Spacer />
-        <Menu disabled={busy || !provided("log-level")} label={<HStack spacing={6}><Text foregroundStyle="secondaryLabel">{logLevelMap[dirty["log-level"] ?? cfg?.["log-level"] ?? ""] ?? (busy ? "" : "未提供")}</Text><Image systemName="chevron.up.chevron.down" font={12} foregroundStyle="secondaryLabel" /></HStack>}>
-          {LOG_LEVELS.map(value => <Button key={value} title={logLevelMap[value]??value} action={() => change("log-level", value)} />)}
-        </Menu>
-      </HStack>
-      </VStack>)}
       <VStack alignment="leading" spacing={4} frame={{minHeight:20,maxWidth:"infinity",alignment:"leading"}}>
         {busy ? <Text font={13} foregroundStyle="secondaryLabel">读取中…</Text> : null}
         {session.saving && !session.tunSaving ? <Text font={13} foregroundStyle="secondaryLabel">保存中…</Text> : null}

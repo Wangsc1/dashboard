@@ -35,7 +35,7 @@ function respond(url,init){
   for(const source of [c,{...c,plugin:'openclash'},{...c,kind:'clash'},null]){
    if(source){
     const settings=render(ui.KernelConfigPage,{c:source},true)
-    assert.ok(text(settings).includes('日志级别'))
+    assert.ok(!text(settings).includes('日志级别'))
     assert.ok(!nodes(settings,'NavigationLink').some(n=>[logs.NikkiLogPage,logs.LiveLogsPage,logs.LogCenterPage,ui.LogsPage].includes(n.props.destination?.type)))
     unmount()
    }
@@ -49,6 +49,13 @@ function respond(url,init){
    const dest=entries.find(d=>d.type===logs.LogCenterPage)
    const center=render(dest.type,dest.props,true);await flush()
    assert.equal(center.props.navigationTitle,'日志中心');assert.equal(calls.length,before)
+   assert.deepEqual(nodes(center,'Section').map(n=>text(n.props.header)),source===c?['内核设置','实时日志','Nikki 日志文件','面板日志']:source?['内核设置','实时日志','面板日志']:['面板日志'])
+   assert.equal(nodes(center,ui.KernelLogLevel).length,source?1:0)
+   if(source){
+    const link=nodes(more,'NavigationLink').find(n=>n.props.destination?.type===ui.KernelConfigPage)
+    assert.ok(text(link).includes('端口 · TUN'));assert.ok(!text(link).includes('日志'))
+    assert.equal(nodes(center,ui.KernelLogLevel)[0].props.c,source)
+   }
    const links=nodes(center,'NavigationLink').map(n=>n.props.destination)
    assert.equal(links.at(-1).type,ui.LogsPage);assert.equal(links.filter(n=>n.type===ui.LogsPage).length,1)
    assert.ok(text(center).includes('面板日志'));assert.equal(links.length,source===c?5:source?2:1)
@@ -58,6 +65,30 @@ function respond(url,init){
    assert.ok(links.slice(1,-1).every(n=>n.type===logs.NikkiLogPage))
    const local=render(links.at(-1).type,{},true);await flush();assert.equal(local.props.navigationTitle,'面板日志');assert.equal(calls.length,before);unmount()
   }
+ })
+ await test('日志中心内核级别：中文显示，只写 log-level，失败重试，切源旧回调不写，缺失不能写',async()=>{
+  const dev={...c,id:'log-level-panel',kind:'clash'},other={...dev,id:'another-level-source'}
+  const previous=responder,draw=(source=dev)=>render(ui.KernelLogLevel,{c:source})
+  let fail=false,level='info';calls.length=0
+  responder=(url,init)=>{
+   assert.ok(url.endsWith('/configs'))
+   if(init.method==='PATCH'){
+    if(fail)return {status:500}
+    level=JSON.parse(init.body)['log-level'];return {status:204}
+   }
+   return {body:{'log-level':level}}
+  }
+  try{
+   const first=render(ui.KernelLogLevel,{c:dev},true);assert.ok(nodes(first,'Menu')[0].props.disabled);await flush()
+   let tree=draw();assert.ok(text(tree).includes('日志级别'));assert.equal(text(nodes(tree,'Menu')[0].props.label).trim(),'信息')
+   const click=(t,title)=>button(nodes(t,'Menu')[0],title).props.action()
+   click(tree,'调试');await flush();assert.deepEqual(JSON.parse(calls.at(-1).init.body),{'log-level':'debug'});assert.equal(api.cachedKernelConfig(dev)['log-level'],'debug')
+   fail=true;click(draw(),'警告');await flush();assert.ok(text(draw()).includes('保存失败'))
+   fail=false;click(draw(),'警告');await flush();assert.equal(level,'warning');assert.ok(!text(draw()).includes('保存失败'))
+   tree=draw();level=undefined;draw(other);await flush();const next=draw(other),before=calls.length
+   assert.ok(nodes(next,'Menu')[0].props.disabled);assert.equal(text(nodes(next,'Menu')[0].props.label).trim(),'未提供')
+   click(tree,'信息');click(next,'调试');await flush();assert.equal(calls.length,before)
+  }finally{unmount();responder=previous}
  })
  await test('page loads actual snapshots, refreshes, retains navigation; hidden/background pauses and source isolates',async()=>{
   responder=respond;let initial=render(logs.NikkiLogPage,{c,kind:'app'},true);assert.ok(!text(initial).includes('读取中'));assert.equal(nodes(initial,'ScrollView').length,0);const empty=nodes(initial,'Text').find(n=>text(n)==='尚无可显示的日志');assert.equal(empty.props.frame.minHeight,32);assert.equal(empty.props.frame.alignment,'leading');await flush();let t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes(body));assert.equal(nodes(t,'ScrollView').length,1);assert.ok(text(t).includes('更新时间：'));assert.ok(!text(t).includes('文件修改时间'));assert.ok(!text(t).includes('已读取日志快照'));assert.ok(!text(t).includes('/var/log/nikki'));assert.ok(nodes(t,'Section').every(x=>!x.props.footer))

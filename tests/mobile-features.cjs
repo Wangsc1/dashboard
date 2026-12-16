@@ -37,8 +37,10 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   pick(draw(),'规则排序','least');assert.ok(text(draw()).indexOf('#2')<text(draw()).indexOf('#1'))
   pick(draw(),'规则状态','never');assert.ok(text(draw()).includes('zero')&&!text(draw()).includes('unknown'))
   pick(draw(),'规则状态','off');pick(draw(),'目标策略','Q');pick(draw(),'规则类型','Match');pick(draw(),'规则排序','recent')
-  assert.ok(text(draw()).includes('#3')&&text(draw()).includes('命中 4 次')&&!text(draw()).includes('zero'))
-  button(draw(),'重置筛选与排序').props.action();assert.ok(text(draw()).includes('命中未提供'));assert.equal(calls.length,before);unmount()
+  assert.ok(text(draw()).includes('#3')&&text(draw()).includes('hot')&&!text(draw()).includes('zero'))
+  button(draw(),'重置筛选与排序').props.action();button(draw(),'规则筛选与排序').props.action()
+  const list=text(draw());assert.ok(['unknown','zero','hot'].every(value=>list.includes(value)))
+  assert.ok(!/命中|最近|分钟前|小时前|天前/.test(list));assert.equal(calls.length,before);unmount()
  })
  await test('订阅余量兼容 Nikki 显示单位与内核字节字段，空值和超额不伪造',()=>{
   const q=api.nikkiQuota({used:'1.5 GB',total:'2 GB',expire:'2027-01-02 00:00:00'})
