@@ -3,7 +3,8 @@ declare module "scripting" {
   const x: any
   // Official views/charts and view_modifiers/chart_mark_props.
   export const Chart:any, LineChart:any, AreaChart:any;
-  export const Device: {screen:{width:number;height:number;scale:number};colorScheme:"light"|"dark"};
+  export const Map:any, MapCircle:any, MapCompass:any, MapScaleView:any, Marker:any;
+  export const Device: {networkInterfaces():Record<string,{isInternal:boolean;address:string}[]>;screen:{width:number;height:number;scale:number};colorScheme:"light"|"dark"};
   export const GeometryReader: any, gradient: any, Divider:any;
   export function Editor(props:{controller:EditorController;scriptName?:string;showAccessoryView?:boolean;disabled?:boolean;frame?:{maxWidth?:string|number;maxHeight?:string|number}}):any;
   export const AppEvents: { scenePhase: { addListener(fn: (phase: "active" | "inactive" | "background") => void): void; removeListener(fn: (phase: "active" | "inactive" | "background") => void): void } }, Safari: any, LazyVStack: any, TabView: any, Tab: any, Slider: any, Transition: any, Circle: any, Animation: any, withAnimation: any, GlassEffectContainer: any, ProgressView: any, RoundedRectangle: any, ScrollView: any, SVG: any, ZStack: any, TimelineCanvas: any, modifiers: any, Image: any, Menu: any, Button: any, ForEach: any, Form: any, HStack: any, Label: any, Navigation: any, NavigationLink: any, NavigationStack: any, NavigationDestination: any, Picker: any, Script: any, Section: any, SecureField: any, Spacer: any, Text: any, TextField: any, Toggle: any, VStack: any
@@ -49,3 +50,5 @@ declare class EditorController {
 // Official views/toolbars/index.tsx uses Keyboard as a global (not a module export).
 declare var Keyboard: {readonly visible:boolean;hide():void};
 declare var UIGlass: {regular():any;clear():any;identity():any};
+
+declare const MapCameraPosition: {region(o:{center:{latitude:number;longitude:number};span:{latitudeDelta:number;longitudeDelta:number}}):unknown}

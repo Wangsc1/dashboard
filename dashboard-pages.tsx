@@ -1,8 +1,10 @@
 import { LogCenterPage } from "./nikki-logs"
 import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, rankTransfers, transferValue } from "./dashboard-model"
-import { ExitInfo, checkPhoneExit, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
+import { EXIT_SERVICES, ServiceCheck, ServiceGroup, inspectServices } from "./exit-services"
+import { ExitReport, inspectExit, displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
+import { Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
-import { AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
+import { Map as ExitMap, MapCircle, MapCompass, MapScaleView, Marker, Safari, AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
 import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, ProxySwitchedDisconnectError, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, isValidDnsQuery, overviewSource, controllerAuthTag, onControllerRemoved } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, TestTimeoutField, TestURLField } from "./settings-ui"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
@@ -862,30 +864,129 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       })}
     </>}<Pages hideCount limit={limit} total={view==="list"?shown.length:groups.length} more={()=>setLimit(limit+60)}/></>}</>})
 }
-export function PhoneExitPage() {
-  const scheme=usePageColorScheme(),[owner]=useState({active:false,request:null as AbortController|null})
-  const [info,setInfo]=useState<ExitInfo|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false)
-  const stop=()=>{owner.active=false;owner.request?.abort();owner.request=null}
-  useEffect(()=>()=>stop(),[])
-  async function check(){
-    if(owner.request||!owner.active)return
-    const req=new AbortController();owner.request=req;setBusy(true);setError(false);setInfo(null)
-    try{
-      const result=await checkPhoneExit(req.signal)
-      if(owner.request===req)setInfo(result)
-    }catch{if(owner.request===req)setError(true)}
-    finally{if(owner.request===req){owner.request=null;setBusy(false)}}
+function exitMap(point: NonNullable<ExitReport["point"]>, location:string) {
+  const {latitude,longitude,radius}=point,center={latitude,longitude},span=radius/43750
+  const coordinates=`${latitude.toFixed(4)},${longitude.toFixed(4)}`
+  return <Section listRowBackground={panelRowBackground()} footer={<Text>红圈表示 IP 的大致归属范围，不是手机定位。</Text>}>
+    {typeof MapCameraPosition!=="undefined" && ExitMap ? <ExitMap key={coordinates}
+      initialCameraPosition={MapCameraPosition.region({center,span:{latitudeDelta:span,longitudeDelta:span}})}
+      mapStyle={{style:"standard",elevation:"realistic",showsTraffic:false}} annotationTitles="visible"
+      controls={<><MapCompass/><MapScaleView/></>}
+      modifiers={modifiers().frame({height:360}).frame({maxWidth:"infinity"}).clipShape({type:"rect",cornerRadius:16})}>
+      <MapCircle center={center} radius={radius} fillColor="rgba(255,59,48,0.16)" strokeColor="systemRed" strokeStyle={{lineWidth:1}}/>
+      <Marker title={location||"出口位置"} coordinate={center} systemImage="network" tint="systemRed"/>
+    </ExitMap> : null}
+    <Button title="在地图中打开" systemImage="map" buttonStyle="borderless" action={async()=>{
+      try{if(await Safari.openURL(`https://maps.apple.com/?ll=${coordinates}&q=${coordinates}`))return}catch{}
+      await Dialog.alert({message:"未能打开地图"})
+    }}/>
+  </Section>
+}
+type ExitAction=ServiceGroup|"exit"|"all"
+function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>){
+  const services=EXIT_SERVICES.filter(s=>s.group===group),active=busy==="all"||busy===group
+  const title=group==="media"?"流媒体连通性":"AI 服务连通性"
+  const done=services.filter(s=>results[s.id]).length,available=services.filter(s=>results[s.id]?.state==="可用").length
+  function cell(index:number){
+    const item=services[index],result=results[item.id]
+    const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
+    return <VStack key={item.id} alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+      <HStack spacing={4}>
+        <Text font={13} fontWeight="medium" lineLimit={1} minimumScaleFactor={0.75} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{item.name}</Text>
+        {active&&!result?<ProgressView controlSize="mini"/>:<MiniPill text={result?.state||"待测"} color={color}/>}
+      </HStack>
+      <HStack spacing={4}>
+        <Text font={10.5} foregroundStyle="secondaryLabel">地区</Text>
+        <Text font={11} fontWeight="semibold" foregroundStyle={result?.region?"systemBlue":"secondaryLabel"}>{result?.region||"—"}</Text>
+        {result?.source?<Text font={10} foregroundStyle="secondaryLabel" lineLimit={1}>{result.source}</Text>:null}
+      </HStack>
+      <Text font={11} monospacedDigit foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>
+        {result?.status!=null?`HTTP ${result.status} · ${result.ms} ms`:result?.reason||(active?"检测中…":"未检测")}
+      </Text>
+      {result?.status!=null&&result.reason?<Text font={10.5} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
+    </VStack>
   }
-  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" onAppear={()=>{owner.active=true;if(!owner.request)setBusy(false)}} onDisappear={stop}>
-    <Section listRowBackground={panelRowBackground()} header={<Text>本机网络</Text>}>
-      <Text font={13} foregroundStyle="secondaryLabel">点击检测后，iPhone 将直接请求 ipwho.is，对方会看到此次请求的公网 IP。结果取决于当前网络与分流规则，不代表路由器或指定节点的出口。</Text>
-      <Button title={busy?"检测中…":info?"重新检测":"检测出口 IP"} disabled={busy} action={check}/>
+  return <Section listRowBackground={panelRowBackground()} header={<Text>{title}</Text>}
+    footer={group==="ai"?<Text>仅测试公开页面连通性，地区来自服务响应，不代表账号地区、播放或对话权限。</Text>:null}>
+    <HStack spacing={8}>
+      <IconBadge icon={group==="media"?"play.rectangle":"sparkles"} color={group==="media"?"systemOrange":"systemIndigo"} size={28}/>
+      <Text font={13} fontWeight="medium" monospacedDigit>{active||done>0&&done<services.length?`已检测 ${done} / ${services.length}`:done?`可用 ${available} / ${services.length}`:`共 ${services.length} 项`}</Text>
+      <Spacer/>
+      <Button accessibilityLabel={`检测${title}`} buttonStyle="borderless" disabled={busy!==null} action={()=>check(group)}>
+        <Text font={13} fontWeight="medium" foregroundStyle="systemBlue">{active?"检测中…":done?"重新检测":"检测"}</Text>
+      </Button>
+    </HStack>
+    {services.map((item,i)=>i%2===0?<HStack key={item.id} alignment="top" spacing={12} padding={{vertical:6}}>
+      {cell(i)}<Divider/>{cell(i+1)}
+    </HStack>:null)}
+  </Section>
+}
+export function PhoneExitPage() {
+  const scheme=usePageColorScheme(),[owner]=useState({active:false,foreground:true,request:null as AbortController|null})
+  const [info,setInfo]=useState<ExitReport|null>(null),[busy,setBusy]=useState<ExitAction|null>(null),[error,setError]=useState(false)
+  const [results,setResults]=useState<Record<string,ServiceCheck>>({})
+  const [privacy,setPrivacy]=useState(exitPrivacy)
+  const cancel=()=>{const req=owner.request;owner.request=null;req?.abort()}
+  const stop=()=>{owner.active=false;cancel()}
+  useEffect(()=>{
+    const phase=(value:string)=>{
+      owner.foreground=value==="active"
+      if(!owner.foreground&&owner.request){cancel();setBusy(null)}
+    }
+    AppEvents.scenePhase.addListener(phase)
+    return ()=>{stop();AppEvents.scenePhase.removeListener(phase)}
+  },[])
+  async function check(action:ExitAction){
+    if(owner.request||!owner.active||!owner.foreground)return
+    const req=new AbortController();owner.request=req;setBusy(action)
+    const valid=()=>owner.request===req&&!req.signal.aborted
+    const jobs:Promise<void>[]=[]
+    try{
+      if(action==="exit"||action==="all"){
+        setError(false);setInfo(null)
+        jobs.push(inspectExit(req.signal).then(result=>{if(valid())setInfo(result)},()=>{if(valid())setError(true)}))
+      }
+      if(action!=="exit"){
+        setResults(previous=>{
+          const next={...previous}
+          for(const s of EXIT_SERVICES)if(action==="all"||s.group===action)delete next[s.id]
+          return next
+        })
+        jobs.push(inspectServices(action,req.signal,(id,result)=>{
+          if(valid())setResults(previous=>({...previous,[id]:result}))
+        }))
+      }
+      await Promise.all(jobs)
+    }finally{if(valid()){owner.request=null;setBusy(null)}}
+  }
+  const score=info?.score,reading=(busy==="exit"||busy==="all")&&!info&&!error
+  const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{cancel();setBusy(null)}}/>:<Button title="全部检测" action={()=>check("all")}/>}
+  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null)}} onDisappear={stop}>
+    {info?.point?exitMap(info.point,info.location):null}
+    <Section listRowBackground={panelRowBackground()} header={<Text>当前出口</Text>}
+      footer={<Text>出口检测由 iPhone 请求 ipwho.is 和 ip.3322.net。全部检测还会访问下方服务，站点看到的出口可能因分流而不同。</Text>}>
+      <Button title={reading?"检测中…":info?"重新检测":"检测出口 IP"} systemImage="arrow.clockwise" disabled={busy!==null} action={()=>check("exit")}/>
       {error?<Hint>未获取到有效结果，请检查当前网络或稍后重试。</Hint>:null}
+      <DetailRow title={info?(info.ip.includes(":")?"IPv6":"IPv4"):"IP"} value={info?displayExitIP(info.ip,privacy):reading?"加载中…":"—"} color="label"/>
+      <DetailRow title="位置" value={info?.location||"—"}/>
+      <DetailRow title="网络" value={info?.isp||"—"}/>
+      <DetailRow title="ASN" value={info?.asn||"—"}/>
+      {info?.point?<DetailRow title="坐标" value={`${info.point.latitude.toFixed(4)}, ${info.point.longitude.toFixed(4)}`}/>:null}
     </Section>
-    {info?<Section listRowBackground={panelRowBackground()} header={<Text>本次结果 · ipwho.is</Text>}>
-      <DetailRow title={info.ip.includes(":")?"IPv6":"IPv4"} value={info.ip} stacked/>
-      <DetailRow title="地区" value={info.location}/><DetailRow title="运营商" value={info.isp}/><DetailRow title="ASN" value={info.asn}/>
-    </Section>:null}
+    <Section listRowBackground={panelRowBackground()} header={<Text>隐私</Text>} footer={<Text>仅遮盖 IP 地址：IPv4 保留前两段，IPv6 保留 /64 前缀。</Text>}>
+      <Toggle title="隐私模式" systemImage="eye.slash" value={privacy} onChanged={(value:boolean)=>{
+        setPrivacy(value)
+        if(!saveExitPrivacy(value))void Dialog.alert({message:"隐私设置仅本次生效，未能保存。"})
+      }}/>
+    </Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>状态</Text>} footer={<Text>依据出口差异、隧道接口和运营商特征估算，不代表 IP 信誉或实际代理路径。</Text>}>
+      <DetailRow title="VPN / 代理" value={info?.vpn||"—"}/>
+      <DetailRow title="出口对比" value={info?.comparison||"—"}/>
+      <DetailRow title="线路" value={info?.line||"—"}/>
+      <DetailRow title="风险估算" value={score==null?(info?"未知":"—"):`${score} / 100`} color={score==null?"secondaryLabel":score>60?"systemRed":score>20?"systemOrange":"systemGreen"}/>
+    </Section>
+    {serviceGrid("media",results,busy,check)}
+    {serviceGrid("ai",results,busy,check)}
   </Form>
 }
 export function DNSPage({c}:{c:Controller}) {

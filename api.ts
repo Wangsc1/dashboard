@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.170"
+export const VERSION = "1.171"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -722,20 +722,29 @@ export function joinHostPort(ip: unknown, port: unknown): string {
   if (!p) return h
   return h.includes(":") && !h.startsWith("[") ? `[${h}]:${p}` : `${h}:${p}`
 }
-export interface ExitInfo { ip:string; location:string; isp:string; asn:string }
+export interface ExitInfo {
+  ip:string; location:string; isp:string; org:string; asn:string
+  point?:{latitude:number;longitude:number;radius:number}
+}
+export function validExitAddress(ip:string) {
+  if(!ip.includes(":"))return ip.split(".").length===4&&ip.split(".").every(v=>/^(0|[1-9]\d{0,2})$/.test(v)&&Number(v)<=255)
+  const blocks=ip.split(":"),compressed=ip.includes("::")
+  return /^[a-f0-9:]+$/i.test(ip)&&!ip.includes(":::")&&ip.split("::").length<=2&&blocks.every(v=>v.length<=4)&&
+    (!ip.startsWith(":")||ip.startsWith("::"))&&(!ip.endsWith(":")||ip.endsWith("::"))&&
+    (compressed?blocks.filter(Boolean).length<8:blocks.length===8&&blocks.every(Boolean))
+}
 export async function checkPhoneExit(signal:AbortController["signal"]):Promise<ExitInfo> {
   const response=await fetch("https://ipwho.is/",{headers:{},signal,timeout:10,handleRedirect:async()=>null})
   if(!response.ok)throw new Error("出口检测失败")
   const data=JSON.parse(await response.text())
   const field=(v:unknown)=>typeof v==="string"?v.trim().slice(0,120):""
-  const ip=field(data?.ip),blocks=ip.split(":"),compressed=ip.includes("::")
-  const v4=ip.split(".").length===4&&ip.split(".").every(v=>/^\d{1,3}$/.test(v)&&Number(v)<=255)
-  const v6=/^[a-f0-9:]+$/i.test(ip)&&!ip.includes(":::")&&ip.split("::").length<=2&&blocks.every(v=>v.length<=4)&&
-    (compressed?blocks.filter(Boolean).length<8:blocks.length===8&&blocks.every(Boolean))
-  if(data?.success!==true||!(v4||v6))throw new Error("未获得有效的公网地址")
+  const ip=field(data?.ip)
+  if(data?.success!==true||!validExitAddress(ip))throw new Error("未获得有效的公网地址")
   const location=Array.from(new Set([data.country,data.region,data.city].map(field).filter(Boolean))).join(" · ")
-  const asn=data.connection?.asn
-  return {ip,location,isp:field(data.connection?.isp)||field(data.connection?.org),asn:Number.isSafeInteger(asn)&&asn>0?`AS${asn}`:""}
+  const {latitude,longitude}=data,asn=data.connection?.asn,org=field(data.connection?.org)
+  const point=Number.isFinite(latitude)&&Number.isFinite(longitude)&&Math.abs(latitude)<=90&&Math.abs(longitude)<=180&&(latitude!==0||longitude!==0)
+    ?{latitude,longitude,radius:field(data.city)?3500:field(data.region)?12000:25000}:undefined
+  return {ip,location,isp:field(data.connection?.isp)||org,org,asn:Number.isSafeInteger(asn)&&asn>0?`AS${asn}`:"",point}
 }
 
 export async function openCoreLogs(owner:Controller,signal:AbortController["signal"]):Promise<any> {
