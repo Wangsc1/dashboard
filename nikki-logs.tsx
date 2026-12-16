@@ -39,6 +39,7 @@ function filterSnapshot(text:string,query:string){
 const BLOCKS_PER_PAGE=8
 
 export const nikkiLogTitles:Record<NikkiLogKind,string>={app:"插件日志",core:"核心日志",debug:"调试日志"}
+const LIVE_LOG_META=["waveform.path.ecg","systemBlue"] as const
 const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
 const LOG_DESCRIPTIONS:Record<NikkiLogKind,string>={app:"插件启动与订阅更新记录",core:"已写入文件的内核运行记录",debug:"按需生成的排障报告"}
 function logEntry(title:string,subtitle:string,icon:string,color:string){
@@ -58,7 +59,7 @@ export function LogCenterPage({c}:{c:Controller|null}){
     </Section>:null}
     {c?<Section header={<Text>实时日志</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
       <NavigationLink destination={<LiveLogsPage c={c}/>}>
-        {logEntry("实时日志","接收内核新日志，可暂停和筛选","waveform","systemIndigo")}
+        {logEntry("实时日志","接收内核新日志，可暂停和筛选",...LIVE_LOG_META)}
       </NavigationLink>
     </Section>:null}
     {nikki?<Section header={<Text>Nikki 日志文件</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
@@ -326,7 +327,7 @@ export function LiveLogsPage({c}:{c:Controller}){
   return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="实时日志" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={disappear}>
     <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
       <HStack spacing={12} padding={{vertical:3}}>
-        <IconBadge icon="waveform.path.ecg" color="systemBlue" size={32}/>
+        <IconBadge icon={LIVE_LOG_META[0]} color={LIVE_LOG_META[1]} size={32}/>
         <VStack alignment="leading" spacing={3} frame={{maxWidth:"infinity",alignment:"leading"}}>
           <HStack spacing={6}>
             <Text font={15} fontWeight="semibold" foregroundStyle="label">实时日志</Text>

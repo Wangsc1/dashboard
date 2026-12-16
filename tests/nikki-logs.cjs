@@ -67,6 +67,17 @@ function respond(url,init){
    const local=render(links.at(-1).type,{},true);await flush();assert.equal(local.props.navigationTitle,'面板日志');assert.equal(calls.length,before);unmount()
   }
  })
+ await test('实时日志入口和详情均使用蓝色心电图标，保留各自尺寸',()=>{
+  const center=render(logs.LogCenterPage,{c},true)
+  const entry=nodes(center,'NavigationLink').find(n=>n.props.destination.type===logs.LiveLogsPage)
+  const detail=render(logs.LiveLogsPage,{c},true)
+  for(const [tree,size] of [[entry,30],[detail,32]]){
+   const badge=nodes(tree,'Image')[0].props
+   assert.deepEqual([badge.systemName,badge.foregroundStyle,badge.frame.width,badge.frame.height],['waveform.path.ecg','systemBlue',size,size])
+   assert.deepEqual(badge.background.props.fill,home.tintSurface('systemBlue'))
+  }
+  unmount()
+ })
  await test('日志中心内核级别：中文显示，只写 log-level，失败重试，切源旧回调不写，缺失不能写',async()=>{
   const dev={...c,id:'log-level-panel',kind:'clash'},other={...dev,id:'another-level-source'}
   const previous=responder,draw=(source=dev)=>render(ui.KernelLogLevel,{c:source})
