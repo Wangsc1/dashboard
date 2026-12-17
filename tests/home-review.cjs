@@ -105,12 +105,15 @@ async function check(title,fn){
      assert.ok(text(next).includes('可更新 --'))
    }finally{details.useRouterDetail=read}
  })
- await check('a retained settings destination uses the edited controller address and masks a default IP name',()=>{
+ await check('a retained settings destination uses the edited controller address and masks a default IP name',async()=>{
    const active=device('192.0.2.61'),props={active,onChanged(){}}
    try{
      const tree=render(app.SettingsPage,props,true)
      const edit=nodes(tree,'NavigationLink').find(n=>n.props.destination.props.initial?.id===active.id)
      api.saveController({...active,host:'192.0.2.62'},'','');edit.props.destination.props.onDone()
+     const cold=render(app.SettingsPage,props);assert.ok(!text(cold).includes('Docker 管理'))
+     details.selectDetailsSource(api.getActive())
+     await details.readDetail(api.getActive(),'luciMenu',async()=>[{key:'services',title:'服务',items:[{key:'dockerman',title:'Docker',readonly:false}]}])
      const next=render(app.SettingsPage,props)
      assert.equal(nodes(next,'NavigationLink').find(n=>n.props.destination.type===app.DockerPage).props.destination.props.active.host,'192.0.2.62')
      assert.ok(!text(tree).includes('192.0.2.61'))

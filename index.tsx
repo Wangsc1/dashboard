@@ -5,7 +5,7 @@ import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Divider, Form, HStack, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  AppEvents, Button, Divider, Form, HStack, ProgressView, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
@@ -1152,10 +1152,17 @@ const nativeMenu: LuCIGroup[] = [
   ] },
   { key: "network", title: "网络", items: [{ key: "network", title: "网络接口", readonly: false }] },
 ]
+function prefetchLuCIMenu(c: Controller) {
+  if (peekDetail<LuCIGroup[]>(c, "luciMenu") !== undefined) return
+  let alive = true
+  void readDetail(c, "luciMenu", current => loadLuCIMenu(c, current), () => alive).catch(() => {})
+  return () => { alive = false }
+}
 function useLuCIMenu(active: Controller | null) {
   const source = active?.kind === "openwrt" ? overviewSource(active) : ""
   const [owner] = useState({ visible: false, foreground: true, source, visit: 0, busy: false, mounted: true })
-  const [view, setView] = useState({ source: "", groups: null as LuCIGroup[] | null, error: false })
+  const [view, setView] = useState({ source: "", error: false })
+  const cached = active && source ? peekDetail<LuCIGroup[]>(active, "luciMenu") : undefined
   if (owner.source !== source) { owner.source = source; owner.visit++; owner.busy = false }
   const current = () => !!active && !!source && owner.mounted && owner.visible && owner.foreground && owner.source === source && overviewSource(active) === source
   async function refresh() {
@@ -1163,10 +1170,10 @@ function useLuCIMenu(active: Controller | null) {
     const visit = ++owner.visit, valid = () => current() && owner.visit === visit
     owner.busy = true
     try {
-      const groups = await readDetail(active, "luciMenu", current => loadLuCIMenu(active, current), valid)
-      if (valid()) setView({ source, groups, error: false })
+      await readDetail(active, "luciMenu", current => loadLuCIMenu(active, current), valid)
+      if (valid()) setView({ source, error: false })
     } catch {
-      if (valid()) setView({ source, groups: null, error: true })
+      if (valid()) setView({ source, error: true })
     } finally { if (owner.visit === visit) owner.busy = false }
   }
   const cancel = () => { owner.visit++; owner.busy = false }
@@ -1181,7 +1188,7 @@ function useLuCIMenu(active: Controller | null) {
     return () => { cancel(); AppEvents.scenePhase.removeListener(phase) }
   }, [source])
   return {
-    groups: view.source === source ? view.groups : null, error: view.source === source && view.error,
+    groups: cached, error: view.source === source && view.error,
     refresh, appear: () => { owner.visible = true; void refresh() }, disappear: () => { owner.visible = false; cancel() },
   }
 }
@@ -1284,12 +1291,15 @@ function SettingsPage({ active, onChanged, isHomeSelected, onOpenMore }: { activ
       <NavigationLink destination={<HomeLayoutPage />}><SettingsRow icon="rectangle.grid.2x2" color="systemIndigo" title="主页卡片" subtitle="选择显示的卡片，调整排列顺序" /></NavigationLink>
     </Section>
     {shownActive?.kind === "openwrt" ? <>
+      {!menu.groups && !menu.error ? <Section listRowBackground={panelRowBackground()}>
+        <HStack spacing={9}><ProgressView controlSize="small"/><Text font={13} foregroundStyle="secondaryLabel">正在读取菜单…</Text></HStack>
+      </Section> : null}
       {menu.error || menu.groups?.length === 0 ? <Section listRowBackground={panelRowBackground()}>
         <HStack><Text font={13} foregroundStyle="secondaryLabel">{menu.error ? "LuCI 菜单读取失败" : "当前账号没有可见菜单"}</Text><Spacer/>
           <Button title="重试" buttonStyle="borderless" action={menu.refresh}/>
         </HStack>
       </Section> : null}
-      {(menu.groups ?? nativeMenu).map(group => menuGroup(shownActive, group))}
+      {(menu.groups ?? (menu.error ? nativeMenu : [])).map(group => menuGroup(shownActive, group))}
     </> : null}
     <PanelSettingsSections />
   </Form>
@@ -1323,6 +1333,9 @@ function Root() {
   const homeSource = active ? overviewSource(active) : ""
   useEffect(()=>{selectDetailsSource(active)},[homeSource])
   const foreground = useForeground()
+  useEffect(() => {
+    return foreground && active?.kind === "openwrt" ? prefetchLuCIMenu(active) : undefined
+  }, [homeSource, foreground])
   useEffect(() => {
     if (!active || active.kind !== "openwrt") return
     return startOverviewSampling(active, foreground)

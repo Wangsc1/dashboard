@@ -120,6 +120,27 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
    responder=()=>({body:{result:[0,{}]}});await assert.rejects(api.loadWrtPanel(first,'mounts'))
   }finally{context.fetch=fetchMock;unmount()}
  })
+ await test('录屏回归：预取后连续两次重新进入，首帧与刷新完成的分组及入口位置一致',async()=>{
+  const dev=save('reopen');menus=tree();menus.children.admin.children.status.children.routes=leaf('Routing',2)
+  const layout=t=>nodes(t,'Section').slice(2).map(g=>[text(g.props.header),g.props.children.map(n=>n.props.key)])
+  const cold=draw(dev);assert.ok(text(cold).includes('正在读取菜单'));assert.ok(!text(cold).includes('在线设备'));assert.ok(!section(cold,'服务'));unmount()
+  const saved={};for(const k of ['prefetchMoreVersions','prefetchProxies','prefetchConnections','prefetchRules']){saved[k]=pages[k];pages[k]=()=>{}}
+  const old=api.loadOverview;api.loadOverview=async()=>({traffic:{up:0,down:0},wrt:{uptime:10,cpus:[]}})
+  const previous=api.getActive().id;api.setActive(dev.id)
+  try{
+   const n=requests.length;render(app.Root,{},true);await settle();assert.equal(requests.length-n,3)
+   assert.ok(details.peekDetail(dev,'luciMenu'));unmount()
+  }finally{api.setActive(previous);Object.assign(pages,saved);api.loadOverview=old}
+  for(let i=0;i<2;i++){
+   const t=draw(dev),before=layout(t);assert.deepEqual(before[0],['状态',['status/overview','status/routes','status/leases']]);assert.ok(text(t).includes('Nikki'))
+   assert.ok(!text(t).includes('正在读取菜单'));await settle();hold=gate();t.props.onAppear();await settle();assert.deepEqual(layout(draw(dev)),before)
+   hold.release();hold=null;await settle();assert.deepEqual(layout(draw(dev)),before);t.props.onDisappear();unmount()
+  }
+  const warm=draw(dev);await settle();invalid=true;warm.props.onAppear();await settle();assert.ok(text(draw(dev)).includes('菜单读取失败'));assert.ok(text(draw(dev)).includes('Nikki'));invalid=false
+  menus=menu({network:folder('Network',1,{wireless:leaf('已变化')})});await draw(dev).props.refreshable();assert.deepEqual(headers(draw(dev)).slice(2),['网络']);assert.ok(text(draw(dev)).includes('已变化'));unmount()
+  secrets.set('neko_secret_'+dev.id,'rotated-password');const changed=draw(dev);assert.ok(!text(changed).includes('已变化'));assert.ok(text(changed).includes('正在读取菜单'));unmount()
+  assert.ok(!JSON.stringify([...store]).includes('已变化'));api.removeController(dev.id)
+ })
  await test('菜单读取异常保留原生入口并可重试；有效空菜单和未配置时不伪造服务',async()=>{
   const dev=save('retry');deny=true;const first=draw(dev);await settle();first.props.onAppear();await settle();let t=draw(dev);assert.ok(text(t).includes('菜单读取失败'));assert.ok(text(t).includes('Docker 管理'));assert.ok(!text(t).includes('PRIVATE'))
   deny=false;invalid=true;await button(t,'重试').props.action();t=draw(dev);assert.ok(text(t).includes('菜单读取失败'));invalid=false;menus=menu({});await button(t,'重试').props.action();t=draw(dev);assert.ok(text(t).includes('没有可见菜单'));assert.ok(!section(t,'服务'));unmount()

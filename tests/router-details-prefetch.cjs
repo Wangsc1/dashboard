@@ -38,7 +38,8 @@ const valueIn=(tree,value)=>text(tree).includes(value)||nodes(tree,app.Row).some
  await test('entering Settings warms every read-only router entry, lazy Docker inspect/settings and software segments; local logs need no IO',async()=>{
   const c=device(),page=owner(app.SettingsPage);tag='warm';calls.length=0
   const beforeStore=JSON.stringify([...store.entries()].filter(([k])=>k!=='dashboard_logs_v140')),beforeSecrets=JSON.stringify([...secrets.entries()])
-  const tree=page.render(settings(c));await settle();assertReadOnly()
+  const cold=page.render(settings(c));assert.ok(!text(cold).includes('Docker 管理'));cold.props.onAppear();await settle();assertReadOnly()
+  const tree=page.render(settings(c));assert.ok(text(tree).includes('LuCI 菜单读取失败'))
   for(const key of Object.keys(details.detailReads))assert.notEqual(details.peekDetail(c,key),undefined,key)
   assert.equal(details.peekDetail(c,'container:'+cid).name,'warm-inspect')
   const names=nodes(tree,'NavigationLink').map(n=>n.props.destination?.type)
