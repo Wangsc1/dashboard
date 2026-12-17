@@ -1203,12 +1203,12 @@ export function prefetchMoreVersions(active:Controller|null){
    active.kind==="openwrt"&&active.plugin==="nikki"?loadNikkiRuntime(active).then(rememberRuntime).catch(()=>{}):Promise.resolve()
  ]).finally(()=>morePrefetch.delete(key))
 }
-export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected=true,nikkiOnly=false}:{active:Controller|null;version?:number;onChanged:()=>void;onClose?:()=>void;selected?:boolean;nikkiOnly?:boolean}) {
+export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected=true}:{active:Controller|null;version?:number;onChanged:()=>void;onClose?:()=>void;selected?:boolean}) {
   const p=usePreferences(["theme","defaultPage"])
   const {scene,revision}=usePageScene()
   const moreKey=active?`${sourceKey(active)}|${overviewSource(active)}`:""
   const cachedVersions=active?moreSnapshots.get(moreKey)??moreSnapshots.get(sourceKey(active)):undefined
-  const [core,setCore]=useState(cachedVersions?.core??"未提供"),[app,setApp]=useState(cachedVersions?.app??"未提供"),[err,setErr]=useState(""),[visible,setVisible]=useState(selected&&!nikkiOnly),[busy,setBusy]=useState(false),[running,setRunning]=useState<boolean|null>(cachedVersions?.running??null),[guard]=useState({alive:true,source:"",busy:false,view:"",epoch:0,versionEpoch:0,runtimeEpoch:0,active:false}),[runtime,setRuntime]=useState<NikkiRuntime|null>(cachedVersions?.runtime??null),[,setClock]=useState(0),[notice,setNotice]=useState(""),[noticeKind,setNoticeKind]=useState("success")
+  const [core,setCore]=useState(cachedVersions?.core??"未提供"),[app,setApp]=useState(cachedVersions?.app??"未提供"),[err,setErr]=useState(""),[visible,setVisible]=useState(selected),[busy,setBusy]=useState(false),[running,setRunning]=useState<boolean|null>(cachedVersions?.running??null),[guard]=useState({alive:true,source:"",busy:false,view:"",epoch:0,versionEpoch:0,runtimeEpoch:0,active:false}),[runtime,setRuntime]=useState<NikkiRuntime|null>(cachedVersions?.runtime??null),[,setClock]=useState(0),[notice,setNotice]=useState(""),[noticeKind,setNoticeKind]=useState("success")
   const [coreUpdate,setCoreUpdate]=useState<{source:string;version:string;available:boolean}|null>(null)
   const [runtimeError,setRuntimeError]=useState("")
   guard.source=moreKey
@@ -1217,7 +1217,7 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
   guard.active=selected&&visible
   useEffect(()=>()=>{guard.alive=false},[])
   scene.restore=()=>{if(selected)setVisible(true)}
-  useEffect(()=>{if(!nikkiOnly)setVisible(selected)},[selected,nikkiOnly])
+  useEffect(()=>{setVisible(selected)},[selected])
   useEffect(()=>{
     setCoreUpdate(null)
     if(!active||!selected||!visible||!scene.active)return
@@ -1366,7 +1366,7 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
   const statusColor=nikki?(running===true?"systemGreen":running===false?"systemRed":"systemGray"):"systemBlue"
   const statusText=nikki?(running===true?"Nikki 运行中":running===false?"Nikki 已停止":"Nikki · 状态未提供"):(active?.plugin??"控制器")
   const hasCoreUpdate=!!(selected&&visible&&active&&coreUpdate?.source===moreKey&&coreUpdate.version===core&&coreUpdate.available)
-  return Shell({title:nikkiOnly?"Nikki":active?.name??"更多",background:HOME_BG,toolbar:rootToolbar("more",onClose),overlay:notice?{alignment:"top",content:<VStack padding={{horizontal:16,top:8}}><HStack spacing={12} padding={16} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{noticeKind==="progress"?<ProgressView/>:<Image systemName={noticeKind==="warning"?"exclamationmark.circle.fill":"checkmark.circle.fill"} font={22} foregroundStyle={noticeKind==="warning"?"systemOrange":"systemGreen"}/>}<Text font={15} fontWeight="medium">{notice}</Text><Spacer/><Button buttonStyle="plain" action={()=>setNotice("")}><Image systemName="xmark" font={15} foregroundStyle="secondaryLabel"/></Button></HStack></VStack>}:undefined,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(!scene.vis.disappear(Date.now()))return;guard.epoch++;guard.active=false;setVisible(false)},children:<>
+  return Shell({title:active?.name??"更多",background:HOME_BG,toolbar:rootToolbar("more",onClose),overlay:notice?{alignment:"top",content:<VStack padding={{horizontal:16,top:8}}><HStack spacing={12} padding={16} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{noticeKind==="progress"?<ProgressView/>:<Image systemName={noticeKind==="warning"?"exclamationmark.circle.fill":"checkmark.circle.fill"} font={22} foregroundStyle={noticeKind==="warning"?"systemOrange":"systemGreen"}/>}<Text font={15} fontWeight="medium">{notice}</Text><Spacer/><Button buttonStyle="plain" action={()=>setNotice("")}><Image systemName="xmark" font={15} foregroundStyle="secondaryLabel"/></Button></HStack></VStack>}:undefined,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(!scene.vis.disappear(Date.now()))return;guard.epoch++;guard.active=false;setVisible(false)},children:<>
     {!active?<Empty/>:<>{err?<Hint>{err}</Hint>:null}{runtimeError?<Hint>{runtimeError}</Hint>:null}
     <MorePanel contentInset={14} spacing={12}>
       <HStack spacing={8}>
@@ -1413,17 +1413,17 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
       </HStack>
     </MorePanel>
     </>}
-    {nikkiOnly?<NavigationLink destination={<LogCenterPage c={active}/>}><MoreBentoCard title="日志中心" subtitle="实时 · 文件 · 面板" icon="waveform" color="systemIndigo"/></NavigationLink>:<MoreHeading>网络诊断</MoreHeading>}
-    {!nikkiOnly?<HStack spacing={10} frame={{minWidth:0,maxWidth:"infinity"}}>
+    <MoreHeading>网络诊断</MoreHeading>
+    <HStack spacing={10} frame={{minWidth:0,maxWidth:"infinity"}}>
       <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<PhoneExitPage/>}><MoreBentoCard title="出口 IP" subtitle="检测手机当前出口" icon="globe" color="systemTeal"/></NavigationLink>
       <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LogCenterPage c={active}/>}><MoreBentoCard title="日志中心" subtitle={nikki?"实时 · 文件 · 面板":active?"实时与面板日志":"本地面板日志"} icon="waveform" color="systemIndigo"/></NavigationLink>
-    </HStack>:null}
-    {!nikkiOnly?<MoreHeading>主题及启动</MoreHeading>:null}
-    {!nikkiOnly?<MorePanel>
+    </HStack>
+    <MoreHeading>主题及启动</MoreHeading>
+    <MorePanel>
       <HStack spacing={12} padding={{horizontal:15,vertical:10}}><IconBadge icon="paintbrush" color="systemPurple" size={28}/><Choice title="外观模式" value={p.theme} values={[["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]]} onChanged={v=>updatePreference({theme:v as any})}/></HStack>
       <MoreSeparator/>
       <HStack spacing={12} padding={{horizontal:15,vertical:10}}><IconBadge icon="house" color="systemBlue" size={28}/><Choice title="默认打开界面" value={p.defaultPage} values={[["overview", "主页"], ["proxies", "代理"], ["rules", "规则"], ["connections", "连接"], ["more", "更多"]]} onChanged={v=>updatePreference({defaultPage:v as any})}/></HStack>
-    </MorePanel>:null}
+    </MorePanel>
   </>})
 }
 

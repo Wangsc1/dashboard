@@ -150,7 +150,7 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
   if (foreground) resume()
   return () => { disposed = true; pause(); AppEvents.scenePhase.removeListener(phaseChanged) }
 }
-function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, selected = true, isHomeSelected }: { active: Controller | null; version: number; onSwitch: () => void; onClose?: () => void; onOpenConnections?: () => void; selected?: boolean; isHomeSelected?: () => boolean }) {
+function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, onOpenMore, selected = true, isHomeSelected }: { active: Controller | null; version: number; onSwitch: () => void; onClose?: () => void; onOpenConnections?: () => void; onOpenMore: () => void; selected?: boolean; isHomeSelected?: () => boolean }) {
   const [ov, setOv] = useState<Overview | null>(() => (active ? overviewPrime.get(overviewSource(active))?.overview ?? null : null))
   const [err, setErr] = useState("")
   const [histories, setHistories] = useState(() => (active ? overviewPrime.get(overviewSource(active))?.histories : undefined) ?? newHistory())
@@ -203,12 +203,12 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, s
   const quietTimeout = !!shownOv && /^请求超时[。.!！]?$/.test(rawError.trim())
   const shownError = quietTimeout ? "" : rawError
   const statusText = shownError ? "连接失败" : shownOv ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : shownOv ? "systemGreen" : "systemOrange"
-  const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} />}><Image systemName="ellipsis.circle" /></NavigationLink>),
+  const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} onOpenMore={onOpenMore} />}><Image systemName="ellipsis.circle" /></NavigationLink>),
     // Status is an overlay: only the single title participates in toolbar layout,
     // so adding the subtitle does not lift the title above other tabs' baseline.
     principal: <Text font={17} fontWeight="semibold" overlay={{alignment:"bottom",content:
       <HStack spacing={4} offset={{x:0,y:14}}><Circle fill={statusColor} frame={{ width: 5, height: 5 }} /><Text font={11} foregroundStyle={statusColor}>{statusText}</Text></HStack>
-    }}>{active?.name||"OpenWrt 状态"}</Text> }), [active, onSwitch, onClose, statusText, statusColor, isHomeSelected])
+    }}>{active?.name||"OpenWrt 状态"}</Text> }), [active, onSwitch, onClose, statusText, statusColor, isHomeSelected, onOpenMore])
   if (!active) return <ScrollView background={HOME_BG} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} padding={{ horizontal: 16, top: 20, bottom: 24 }}><NoController onDone={onSwitch} isHomeSelected={isHomeSelected} /></VStack></ScrollView>
   return <VStack spacing={0} navigationTitle={active.name} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}>
     <ScrollView background={HOME_BG}>
@@ -1185,7 +1185,7 @@ function useLuCIMenu(active: Controller | null) {
     refresh, appear: () => { owner.visible = true; void refresh() }, disappear: () => { owner.visible = false; cancel() },
   }
 }
-function SettingsPage({ active, onChanged, isHomeSelected }: { active: Controller | null; onChanged: () => void; isHomeSelected?: () => boolean }) {
+function SettingsPage({ active, onChanged, isHomeSelected, onOpenMore }: { active: Controller | null; onChanged: () => void; isHomeSelected?: () => boolean; onOpenMore: () => void }) {
   const [revealed, setRevealed] = useState<string[]>([])
   const [list, setList] = useState(() => listControllers())
   const [removedIds, setRemovedIds] = useState<string[]>([])
@@ -1216,9 +1216,15 @@ function SettingsPage({ active, onChanged, isHomeSelected }: { active: Controlle
       </NavigationLink>
     }
     if (id === "services/nikki" && !item.readonly && c.plugin === "nikki")
-      return <NavigationLink key={id} destination={<DashboardMorePage key={`${source}:nikki`} active={c} nikkiOnly onChanged={onChanged}/>}>
-        <SettingsRow icon="point.3.connected.trianglepath.dotted" color="systemPurple" title="Nikki" subtitle="运行状态、配置、订阅与规则"/>
-      </NavigationLink>
+      return <Button key={id} accessibilityLabel="Nikki" buttonStyle="plain" action={() => {
+        const current = getActive()
+        if (isHomeSelected?.() !== false && current?.plugin === "nikki" && overviewSource(current) === source) onOpenMore()
+      }}>
+        <HStack spacing={8}>
+          <SettingsRow icon="point.3.connected.trianglepath.dotted" color="systemPurple" title="Nikki" subtitle="运行状态、配置、订阅与规则"/>
+          <Image systemName="chevron.right" font={12} fontWeight="semibold" foregroundStyle="tertiaryLabel"/>
+        </HStack>
+      </Button>
     if (group === "status" && ["leases", "clients", "devices", "dhcpleases"].includes(key))
       return <NavigationLink key={id} destination={<WrtLeasesPage key={source} active={c} version={0} />}><SettingsRow icon="laptopcomputer.and.iphone" color="systemGreen" title="在线设备" subtitle="DHCP 租约与局域网终端" /></NavigationLink>
     if (group === "network" && ["network", "interfaces"].includes(key))
@@ -1229,15 +1235,14 @@ function SettingsPage({ active, onChanged, isHomeSelected }: { active: Controlle
       return <NavigationLink key={id} destination={<DockerPage key={source} active={c} />}><SettingsRow title="Docker 管理" subtitle="容器、镜像与引擎参数" customIcon={<ZStack frame={{ width: 30, height: 30 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("#2496ed", 0.12, 0.22)} />}><DockerLogo size={20} /></ZStack>} /></NavigationLink>
     if (!item.readonly && group === "services" && ["frpc", "frp", "frp-client"].includes(key))
       return <NavigationLink key={id} destination={<FrpPage key={source} active={c} />}><SettingsRow icon="arrow.left.arrow.right" color="systemIndigo" title="FRP 管理" subtitle="内网穿透服务与转发规则" /></NavigationLink>
-    return <HStack key={id} spacing={12} padding={{ vertical: 6 }}>
-      <Text font={15} foregroundStyle="secondaryLabel" frame={{ minWidth:0,maxWidth:"infinity",alignment:"leading" }}>{item.title}</Text>
-      <MiniPill text="未支持"/>
-    </HStack>
+    return null
   }
   function menuGroup(c: Controller, group: LuCIGroup) {
     const showLeases = group.key === "status" && group.items.some(item => item.key === "overview") && !group.items.some(item => ["leases", "clients", "devices", "dhcpleases"].includes(item.key))
+    const rows = group.items.map(item => menuRow(c, group.key, item)).filter(row => row !== null)
+    if (!rows.length) return null
     return <Section listRowBackground={panelRowBackground()} key={group.key} header={<Text>{group.title}</Text>}>
-      {group.items.map(item => menuRow(c, group.key, item))}
+      {rows}
       {showLeases ? menuRow(c, group.key, nativeMenu[0].items[0]) : null}
     </Section>
   }
@@ -1313,6 +1318,7 @@ function Root() {
   }, [selection])
   const tab = selection.value
   const isHomeSelected = useMemo(() => () => selection.value === "home", [selection])
+  const openMore = useMemo(() => () => selection.setValue("more"), [selection])
   const active = getActive(), bump = () => { setVersion(v => v + 1) }
   const homeSource = active ? overviewSource(active) : ""
   useEffect(()=>{selectDetailsSource(active)},[homeSource])
@@ -1327,7 +1333,7 @@ function Root() {
   return <TabView selection={selection} symbolVariant="none" font={14} foregroundStyle={MAIN_FG}>
     <Tab key="home" title="主页" systemImage="apple.homekit" value="home">
       <NavigationStack key="home-stack">
-        <OverviewPage selected={tab === "home"} isHomeSelected={isHomeSelected} key="home:root" active={active} version={version} onSwitch={bump} onClose={dismiss} onOpenConnections={() => selection.setValue("connections")} />
+        <OverviewPage selected={tab === "home"} isHomeSelected={isHomeSelected} onOpenMore={openMore} key="home:root" active={active} version={version} onSwitch={bump} onClose={dismiss} onOpenConnections={() => selection.setValue("connections")} />
       </NavigationStack>
     </Tab>
     <Tab key="proxies" title="代理" systemImage="network" value="proxies">

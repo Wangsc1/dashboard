@@ -41,23 +41,20 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   assert.ok(login.init.body.includes('luci_password=mock%2Bonly%26pass'));assert.equal(login.init.method,'POST');assert.equal(read.init.headers.Cookie,'sysauth_http='+token);assert.ok(!translations.init.headers.Cookie)
   for(const r of requests){assert.equal(await r.init.handleRedirect({url:'https://third.invalid'}),null);assert.ok(r.url.startsWith(first.url+'/cgi-bin/luci/'));assert.ok(!r.url.includes(token)&&!r.url.includes('pass'))}
   assert.ok(!JSON.stringify([...store]).includes(token));assert.ok(!pref.exportLogs().includes('mock+only'))
-  const services=section(t,'服务');assert.ok(text(services).includes('自定义服务'));assert.ok(!text(t).includes('Not installed')&&!text(t).includes('Empty'))
-  assert.deepEqual(services.props.children.map(n=>n.props.key),['services/dockerman','services/frpc','services/addon','services/nikki'])
-  for(const [name,labels] of [['状态',['概览','系统日志','在线设备']],['系统',['系统','软件管理','重启']],['服务',['Docker 管理','FRP 管理','Nikki']],['网络',['网络接口','无线','网络诊断']]]){
+  const services=section(t,'服务');assert.ok(!text(services).includes('自定义服务'));assert.ok(!text(t).includes('Not installed')&&!text(t).includes('Empty'))
+  assert.deepEqual(services.props.children.map(n=>n.props.key),['services/dockerman','services/frpc','services/nikki'])
+  for(const [name,labels] of [['状态',['概览','在线设备']],['系统',['系统','软件管理']],['服务',['Docker 管理','FRP 管理','Nikki']],['网络',['网络接口','无线']]]){
    const group=section(t,name);for(const label of labels)assert.ok(text(group).includes(label),label)
   }
-  assert.deepEqual(nodes(t,'NavigationLink').filter(n=>n.props.destination.props.active).map(n=>n.props.destination.type.name),['WrtPanelPage','WrtLeasesPage','WrtPanelPage','SoftwarePage','DockerPage','FrpPage','MorePage','WrtInterfacesPage','WrtPanelPage'])
+  assert.deepEqual(nodes(t,'NavigationLink').filter(n=>n.props.destination.props.active).map(n=>n.props.destination.type.name),['WrtPanelPage','WrtLeasesPage','WrtPanelPage','SoftwarePage','DockerPage','FrpPage','WrtInterfacesPage','WrtPanelPage'])
  })
  await test('动态菜单只提供原生导航，不生成网页 URL、长按网页菜单或未适配项动作',async()=>{
   const t=draw(),groups=nodes(t,'Section').slice(2)
   for(const g of groups){
-   assert.equal(nodes(g,'Button').length,0);assert.ok(nodes(g,'NavigationLink').every(n=>!n.props.contextMenu))
+   assert.ok(nodes(g,'Button').every(n=>n.props.key==='services/nikki'));assert.ok(nodes(g,'NavigationLink').every(n=>!n.props.contextMenu))
    assert.ok(!nodes(g,'Image').some(n=>n.props.systemName==='arrow.up.right'))
   }
-  for(const name of ['系统日志','重启','自定义服务','网络诊断']){
-   const row=groups.flatMap(g=>g.props.children).find(r=>text(r).includes(name))
-   assert.equal(row.type,'HStack');assert.ok(text(row).includes('未支持'));assert.equal(row.props.onTapGesture,undefined)
-  }
+  for(const name of ['系统日志','重启','自定义服务','网络诊断','未支持'])assert.ok(!text(t).includes(name),name)
   assert.equal(luci.luciPageURL,undefined);assert.equal(opened.length,0);assert.equal(openedURLs.length,0)
   const src=fs.readFileSync(__dirname+'/../index.tsx','utf8');assert.ok(!/Safari\.|WebView|在 LuCI 中打开/.test(src.slice(src.indexOf('const panelRoutes:'),src.indexOf('type RootTab'))))
   await assert.rejects(luci.loadLuCIMenu({...first,url:'https://user@other.invalid'},()=>true))
@@ -66,14 +63,15 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
  })
  await test('所有分类随刷新增删；没有服务时隐藏分组，只读项不打开原生写入页',async()=>{
   menus=menu({services:folder('Services',1,{dockerman:leaf('Dockerman JS',50,{readonly:true}),extra:leaf('Extra',5)}),network:folder('Network',2,{vpn:leaf('VPN')})})
-  await draw().props.refreshable();const t=draw();assert.deepEqual(headers(t).slice(2),['服务','网络']);assert.ok(text(t).includes('Extra'));assert.ok(!text(t).includes('FRP 管理'));assert.equal(nodes(section(t,'服务'),'NavigationLink').length,0);assert.ok(text(t).includes('未支持'))
-  menus=menu({status:folder('Status',1,{custom:leaf('状态附加项')}),services:folder('Services',10,{}),system:folder('System',20,{cron:leaf('计划任务')})});await draw().props.refreshable()
-  assert.deepEqual(headers(draw()).slice(2),['状态','系统']);assert.ok(!text(draw()).includes('Docker 管理'));assert.ok(text(draw()).includes('状态附加项'))
+  await draw().props.refreshable();const t=draw();assert.deepEqual(headers(t).slice(2),[])
+  assert.ok(!text(t).includes('Extra')&&!text(t).includes('FRP 管理')&&!text(t).includes('未支持'))
+  menus=menu({status:folder('Status',1,{custom:leaf('状态附加项'),routes:leaf('接口路由')}),services:folder('Services',10,{}),system:folder('System',20,{cron:leaf('计划任务'),startup:leaf('启动项')})});await draw().props.refreshable()
+  assert.deepEqual(headers(draw()).slice(2),['状态','系统']);assert.ok(!text(draw()).includes('Docker 管理'));assert.ok(!text(draw()).includes('状态附加项'));assert.ok(text(draw()).includes('接口路由')&&text(draw()).includes('启动项'))
  })
  await test('切换控制器后拒绝旧菜单和旧刷新，HTTPS Cookie 匹配，退后台暂停',async()=>{
   const old=draw().props.refreshable,n=opened.length;hold=gate();const task=draw().props.refreshable();await settle()
-  const g=hold;hold=null;menus=menu({network:folder('Network',2,{new:leaf('新设备菜单')})});draw(second);await settle();g.release();await task;await settle();await old()
-  assert.equal(opened.length,n);const t=draw(second);assert.ok(text(t).includes('新设备菜单'));assert.ok(!text(t).includes('状态附加项'));assert.ok(requests.some(r=>r.url.startsWith(second.url)&&r.init.headers.Cookie==='sysauth_https='+token))
+  const g=hold;hold=null;menus=menu({network:folder('Network',2,{wireless:leaf('新设备菜单')})});draw(second);await settle();g.release();await task;await settle();await old()
+  assert.equal(opened.length,n);const t=draw(second);assert.ok(text(t).includes('新设备菜单'));assert.ok(!text(t).includes('接口路由'));assert.ok(requests.some(r=>r.url.startsWith(second.url)&&r.init.headers.Cookie==='sysauth_https='+token))
   emitScene('background');const before=requests.length;await t.props.refreshable();assert.equal(requests.length,before);emitScene('active');await settle();assert.ok(requests.length>before)
   t.props.onDisappear();const last=requests.length;await t.props.refreshable();assert.equal(requests.length,last);assert.equal(opened.length,n);unmount()
  })
@@ -84,17 +82,20 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   assert.ok(requests.every(({url,init})=>init.method==='POST'?url.endsWith('/cgi-bin/luci/'):url.endsWith('/admin/menu')||url.endsWith('/admin/translations/zh-cn')))
   unmount()
  })
- await test('Nikki 复用原生管理，菜单只读或当前插件不是 Nikki 时不提供写入入口',async()=>{
+ await test('从主页面板设置点 Nikki 直接切换根部更多标签，不打开子页，权限与来源不匹配时隐藏',async()=>{
   const show=async c=>{const t=draw(c);await settle();t.props.onAppear();await settle();return section(draw(c),'服务')}
-  menus=tree();const group=await show(first),dest=nodes(group,'NavigationLink').find(n=>n.props.key==='services/nikki').props.destination
-  assert.equal(dest.type,pages.MorePage);assert.equal(dest.props.nikkiOnly,true);unmount()
-  const start=requests.length,screen=render(dest.type,dest.props,true);await settle();assert.equal(requests.length,start)
-  assert.equal(screen.props.navigationTitle,'Nikki');for(const name of ['运行状态','服务管理','核心操作','日志中心','订阅管理'])assert.ok(text(screen).includes(name),name)
-  assert.ok(!text(screen).includes('主题及启动')&&!text(screen).includes('出口 IP'));assert.equal(opened.length,0);unmount()
+  menus=tree();const root=render(app.Root,{},true),selection=root.props.selection
+  const home=nodes(root,app.OverviewPage)[0];assert.equal(selection.value,'home')
+  const overview=render(home.type,home.props,true),dest=overview.props.toolbar.topBarTrailing.props.destination
+  assert.equal(dest.type,app.SettingsPage);const screen=()=>render(dest.type,dest.props)
+  unmount();const start=screen();await settle();start.props.onAppear();await settle();const group=section(screen(),'服务')
+  const nikki=button(group,'Nikki');assert.equal(nikki.props.key,'services/nikki');assert.ok(!nodes(group,'NavigationLink').some(n=>n.props.key==='services/nikki'))
+  const before=requests.length;api.setActive(second.id);nikki.props.action();assert.equal(selection.value,'home');api.setActive(first.id)
+  nikki.props.action();assert.equal(selection.value,'more');assert.equal(requests.length,before);assert.equal(opened.length+openedURLs.length,0);unmount()
   menus.children.admin.children.services.children.nikki.readonly=true
-  const limited=await show(first);assert.ok(!nodes(limited,'NavigationLink').some(n=>n.props.key==='services/nikki'));unmount()
+  const limited=await show(first);assert.ok(!text(limited).includes('Nikki'));unmount()
   menus=tree();const other=api.saveController({host:'alternate.invalid',name:'other',port:80,username:'root',https:false,plugin:'openclash',auto:true,cport:9090},'','')
-  assert.ok(!nodes(await show(other),'NavigationLink').some(n=>n.props.key==='services/nikki'));unmount()
+  assert.ok(!text(await show(other)).includes('Nikki'));unmount()
  })
  await test('六类原生详情只调用固定只读接口，展示真实字段，拒绝无效数据，不回显无线密钥',async()=>{
   menus=tree();const sect=menus.children.admin.children
