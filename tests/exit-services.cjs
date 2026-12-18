@@ -30,7 +30,7 @@ function mock(pages,extras={}){
  await test('10 个服务和同域辅助，禁止请求带出控制器头，受限不被辅助响应覆盖',async()=>{
   pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true})
   mock(demo);const r=await probe()
-  assert.equal(calls.length,15);assert.equal(Object.keys(r).length,10)
+  assert.equal(calls.length,14);assert.equal(Object.keys(r).length,10)
   assert.deepEqual(Array.from(list.filter(s=>s.group==='ai'),s=>s.name),['ChatGPT','Claude','Gemini','Grok'])
   assert.ok(calls.every(c=>!/deepseek|perplexity/i.test(c.url)))
   assert.deepEqual(Object.fromEntries(Object.entries(r).map(([id,v])=>[id,v.region])),{netflix:'JP',disney:'SG',spotify:'FR',tiktok:'HK',youtube:'TW',prime:'GB',chatgpt:'US',claude:'US',gemini:'DE',grok:'US'})
@@ -92,17 +92,17 @@ function mock(pages,extras={}){
   assert.equal(sections[2].props.children[1].props.children.length,3);assert.equal(sections[3].props.children[1].props.children.length,2)
   assert.ok(!/DeepSeek|Perplexity|隐私模式/.test(text(first)))
   for(const s of list)assert.ok(text(first).includes(s.name))
-  const started=first.props.onAppear();first.props.onAppear();await started;assert.equal(calls.length,16)
+  const started=first.props.onAppear();first.props.onAppear();await started;assert.equal(calls.length,15)
   assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('可用 1 / 4'))
-  draw().props.onDisappear();draw().props.onAppear();emitScene('inactive');emitScene('background');emitScene('active');await flush();assert.equal(calls.length,16);calls.length=0
+  draw().props.onDisappear();draw().props.onAppear();emitScene('inactive');emitScene('background');emitScene('active');await flush();assert.equal(calls.length,15);calls.length=0
   await go(first,'检测流媒体连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 6 / 6'));assert.ok(text(draw()).includes('匿名配置'))
-  calls.length=0;await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,8);assert.ok(text(draw()).includes('可用 1 / 4'));assert.ok(!text(draw()).includes('HTTP 403')&&text(draw()).includes('受限'));assert.ok(!text(draw()).includes('访问限制'));assert.ok(text(draw()).includes('可用 6 / 6'))
+  calls.length=0;await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 1 / 4'));assert.ok(!text(draw()).includes('HTTP 403')&&text(draw()).includes('受限'));assert.ok(!text(draw()).includes('访问限制'));assert.ok(text(draw()).includes('可用 6 / 6'))
   const [media,ai]=nodes(draw(),'Section').slice(2)
   for(const flag of ['🇯🇵','🇭🇰','🇬🇧'])assert.ok(text(media).includes(flag))
   assert.ok(text(ai).includes('🇺🇸')&&text(ai).includes('🇩🇪')&&text(ai).includes('DE'))
   assert.equal(service.regionFlag('ZZ'),'');assert.equal(service.regionFlag(''),'');assert.equal(service.regionFlag('uk'),'🇬🇧')
   for(const group of [media,ai])assert.ok(!nodes(group,'Image').some(img=>img.props.systemName==='globe'))
-  calls.length=0;await tool(draw(),'全部检测');assert.equal(calls.length,16);assert.ok(text(draw()).includes('未获取到有效结果'));assert.ok(text(draw()).includes('可用 1 / 4'))
+  calls.length=0;await tool(draw(),'全部检测');assert.equal(calls.length,15);assert.ok(text(draw()).includes('未获取到有效结果'));assert.ok(text(draw()).includes('可用 1 / 4'))
   context.fetch=original;calls.length=0
   responder=()=>({body:{success:true,ip:'203.0.113.12',country_code:'HK',connection:{isp:'Fixture ISP'}}})
   assert.ok(!text(draw()).includes('网络状态'));await go(draw(),'检测出口 IP')
@@ -151,19 +151,19 @@ function mock(pages,extras={}){
    const t=render(pages.PhoneExitPage,{},true);await flush();await t.props.onAppear();assert.equal(disposed,3);assert.equal(urls.length,2)
    const rows=tiles();for(const row of rows){assert.ok(row.includes('出口 IP')&&row.includes('纯净度')&&row.includes('节点'))}
    for(const row of rows.slice(0,2))assert.ok(row.includes('NRT')&&row.includes('80 · 纯净')&&row.includes('/64'))
-   assert.ok(calls.some(r=>r.url==='https://gemini.google.com/cdn-cgi/trace'));assert.ok(rows[2].includes('可用'));assert.ok(!rows[2].includes('CleanIP'));assert.ok(rows[2].includes('未提供')&&rows[2].includes('无出口数据')&&!rows[2].includes('10.0.0.1'));assert.ok(rows[3].includes('HKG')&&rows[3].includes('70 · 正常')&&rows[3].includes('受限')&&rows[3].includes('203.0.x.x'))
+   assert.ok(!calls.some(r=>r.url==='https://gemini.google.com/cdn-cgi/trace'));assert.ok(rows[2].includes('可用'));assert.ok(!rows[2].includes('CleanIP'));assert.ok(rows[2].includes('未提供')&&rows[2].includes('无出口数据')&&!rows[2].includes('10.0.0.1'));assert.ok(rows[3].includes('HKG')&&rows[3].includes('70 · 正常')&&rows[3].includes('受限')&&rows[3].includes('203.0.x.x'))
    assert.ok(!text(draw()).includes(v4)&&!text(draw()).includes(v6));const n=calls.length
    button(draw(),'显示完整 IP').props.action();assert.ok(tiles()[1].includes(v6)&&tiles()[3].includes(v4));button(draw(),'隐藏 IP').props.action();assert.equal(calls.length,n);assert.equal(urls.length,2)
-   wrong=true;await run();assert.ok(text(draw()).includes('查询失败'));assert.ok(!text(draw()).includes('80 · 纯净')&&!text(draw()).includes('70 · 正常'));assert.ok(tiles()[3].includes('HKG'))
+   wrong=true;await run();assert.ok(tiles()[0].includes('查询失败'));assert.ok(!text(draw()).includes('80 · 纯净')&&!text(draw()).includes('70 · 正常'));assert.ok(tiles()[3].includes('HKG'))
    wrong=false;let release;late=new Promise(resolve=>release=resolve);const task=run();await flush();assert.equal(urls.length,6);assert.ok(tiles()[0].includes('检测中'));button(draw().props.toolbar.topBarTrailing,'取消').props.action();assert.equal(disposed,7);release();await task;assert.ok(!text(draw()).includes('80 · 纯净'))
    assert.ok(!JSON.stringify([...store]).includes(v6));unmount()
   }finally{context.WebViewController=normal;context.fetch=original}
  })
- await test('Gemini 与其他 AI 共用同域 trace、主站响应头回退和按 IP 查分，不读取 Mihomo',async()=>{
-  const normal=context.WebViewController,lookups=[],ip='203.0.113.73',v6='2001:db8:20:30::1'
+ await test('初版 IPFinal AI：仅三项 trace，Gemini 仅用主站页面和响应头，缺失不代填',async()=>{
+  const normal=context.WebViewController,lookups=[],v6='2001:db8:20:30::1'
   const controller={kind:'clash',id:'gemini-route',url:'https://controller.invalid',name:'test'}
   store.set('neko_controllers_v1',[controller]);store.set('neko_active_v1',controller.id)
-  let trace=true,headers=true,status=200
+  let headers=true,status=200
   context.WebViewController=class{
    async loadURL(url){if(url==='https://ipfinal.com/')return false;this.ip=decodeURIComponent(url.split('q=')[1]);lookups.push(this.ip);return true}
    async evaluateJavaScript(){return JSON.stringify([this.ip,'80'])}
@@ -172,7 +172,6 @@ function mock(pages,extras={}){
   context.fetch=async(u,init)=>{
    const main=u==='https://gemini.google.com/'
    if(main)responder=()=>({...demo.gemini,status})
-   else if(u==='https://gemini.google.com/cdn-cgi/trace'&&trace)responder=()=>({text:'ip='+ip+'\ncolo=NRT\nloc=JP\n',contentType:'text/plain'})
    else responder=()=>({status:404,text:'Not found',contentType:'text/html'})
    const response=await original(u,init)
    if(!main||!headers)return response
@@ -182,13 +181,12 @@ function mock(pages,extras={}){
   try{
    const draw=()=>render(pages.PhoneExitPage,{}),run=()=>button(draw(),'检测AI 服务连通性').props.action(),tile=()=>text(nodes(draw(),'Section')[3].props.children[1].props.children[1].props.children[0])
    calls.length=0;const t=render(pages.PhoneExitPage,{},true);await flush();emitScene('background');t.props.onAppear();assert.equal(calls.length,0);emitScene('active');emitScene('active');await flush();await flush()
-   for(const s of list.filter(s=>s.group==='ai'))assert.equal(calls.filter(c=>c.url===s.url+'cdn-cgi/trace').length,1)
-   assert.deepEqual(lookups,[ip]);for(const v of ['可用','🇩🇪','页面区域','出口 IP','203.0.x.x','节点','NRT','80 · 纯净'])assert.ok(tile().includes(v),v)
-   assert.ok(!tile().includes(ip));const n=calls.length;button(draw(),'显示完整 IP').props.action();assert.ok(tile().includes(ip));button(draw(),'隐藏 IP').props.action();assert.equal(calls.length,n)
-   trace=false;await run();assert.equal(lookups.at(-1),v6);assert.ok(tile().includes('/64')&&tile().includes('HKG')&&tile().includes('80 · 纯净'))
-   headers=false;await run();assert.ok(tile().includes('可用')&&tile().includes('🇩🇪')&&tile().includes('无出口数据'));assert.equal(tile().split('未提供').length,3);assert.equal(lookups.length,2)
-   status=403;trace=true;await run();assert.ok(tile().includes('受限')&&tile().includes('NRT')&&tile().includes('80 · 纯净'))
-   assert.ok(!calls.some(c=>/controller.invalid|connections|cleanip|googlevideo/.test(c.url)));assert.ok(!JSON.stringify([...store]).includes(ip))
+   for(const s of list.filter(s=>s.group==='ai'))assert.equal(calls.filter(c=>c.url===s.url+'cdn-cgi/trace').length,s.id==='gemini'?0:1)
+   assert.deepEqual(lookups,[v6]);for(const v of ['可用','🇩🇪','DE','页面区域','出口 IP','/64','节点','HKG','80 · 纯净'])assert.ok(tile().includes(v),v)
+   assert.ok(!tile().includes(v6));const n=calls.length;button(draw(),'显示完整 IP').props.action();assert.ok(tile().includes(v6));button(draw(),'隐藏 IP').props.action();assert.equal(calls.length,n)
+   headers=false;await run();assert.ok(tile().includes('可用')&&tile().includes('DE'));assert.equal(tile().split('未提供').length,3);assert.ok(tile().includes('无出口数据'));assert.equal(lookups.length,1)
+   status=403;headers=true;await run();assert.ok(tile().includes('受限')&&tile().includes('HKG')&&!tile().includes('HTTP 403')&&tile().includes('80 · 纯净'))
+   assert.ok(!calls.some(c=>/controller.invalid|connections|cleanip|googlevideo/.test(c.url)));assert.ok(!JSON.stringify([...store]).includes(v6))
   }finally{unmount();context.WebViewController=normal;context.fetch=original;store.delete('neko_controllers_v1');store.delete('neko_active_v1')}
  })
  await test('IPFinal 原生完整信息、四项复用、隐私、失败和迟到结果隔离',async()=>{
@@ -274,7 +272,7 @@ function mock(pages,extras={}){
    }
    const all=()=>button(draw().props.toolbar.topBarTrailing,'全部检测').props.action()
    mock(demo);const beforeAll=urls.length;calls.length=0;await all()
-   assert.equal(urls.length,beforeAll+1);assert.equal(calls.length,16);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('可用 1 / 4')&&text(card()).includes('49.8%'))
+   assert.equal(urls.length,beforeAll+1);assert.equal(calls.length,15);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('可用 1 / 4')&&text(card()).includes('49.8%'))
    let release;late=new Promise(resolve=>release=resolve);const manual=check();await flush();const both=all();await flush();await flush();assert.equal(urls.length,beforeAll+2);checkProgress();assert.ok(!text(nodes(draw(),'Section')[2]).includes('检测中'))
    release();await Promise.all([manual,both]);assert.ok(text(card()).includes('49.8%'))
    assert.equal(text(button(card(),'检测 IPFinal')).trim(),'重新检测');assert.equal(button(card(),'检测 IPFinal').props.disabled,false)

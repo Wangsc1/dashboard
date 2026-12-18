@@ -13,7 +13,7 @@ export const EXIT_SERVICES:readonly Service[] = [
   {id:"prime",name:"Prime Video",group:"media",url:"https://www.primevideo.com/"},
   {id:"chatgpt",name:"ChatGPT",group:"ai",url:"https://chatgpt.com/",extra:"trace"},
   {id:"claude",name:"Claude",group:"ai",url:"https://claude.ai/",extra:"trace"},
-  {id:"gemini",name:"Gemini",group:"ai",url:"https://gemini.google.com/",extra:"trace"},
+  {id:"gemini",name:"Gemini",group:"ai",url:"https://gemini.google.com/"},
   {id:"grok",name:"Grok",group:"ai",url:"https://grok.com/",extra:"trace"},
 ]
 export interface ServiceCheck {
