@@ -1,4 +1,7 @@
-import { validExitAddress } from "./api"
+import { Device } from "scripting"
+import { Conn, getActive, loadConnections, validExitAddress } from "./api"
+import { expanded } from "./exit-network"
+import { sourceKey } from "./dashboard-model"
 export interface Service {
   id:string; name:string; url:string; extra?:"spotify"
 }
@@ -139,9 +142,11 @@ export async function inspectMedia(signal:AbortController["signal"],publish:(id:
 }
 
 export const aiNames=["Claude","ChatGPT / Codex","Gemini App","Gemini API"]
+const aiHosts=["claude.ai","chatgpt.com","gemini.google.com","generativelanguage.googleapis.com"]
 const aiSnapshot=`
 if(location.origin!=="https://cleanip.io"||!["/ai","/ai/"].includes(location.pathname))return null;
-if(document.querySelector('.fcx__state[role="alert"]'))return null;
+if(!document.querySelector('.fcx--ai .fcx__mine'))return "";
+if(document.querySelector('.fcx__state[role="alert"]'))return "failed";
 const root=document.querySelector('.fcx__rows');
 if(!root)return "";
 const rows=Array.from(root.querySelectorAll('.fcx__row'),row=>[
@@ -164,24 +169,134 @@ function parseAI(raw:string){
   })
   return {ip:data.ip as string,region:country(data.region),platforms:rows.slice(0,4),network:rows.slice(4)}
 }
-export type AIReport=ReturnType<typeof parseAI>
-export function cleanAIReader(){
-  let active:WebViewController|null=null
-  function close(){const old=active;active=null;old?.dispose()}
-  async function read(){
-    close()
-    const ctrl=new WebViewController({ephemeral:true})
-    active=ctrl
+type AIReport=ReturnType<typeof parseAI>
+export type AIRoute={ip?:string;message?:string;report?:AIReport}
+function addressOnly(raw:string){
+  const host=/^\[([^\]]+)\](?::\d+)?$/.exec(raw)?.[1]??raw.replace(/^(\d+(?:\.\d+){3}):\d+$/,"$1")
+  return host.replace(/^::ffff:(?=\d+\.)/i,"")
+}
+function publicNode(ip:string){
+  if(!validExitAddress(ip))return false
+  if(ip.includes(":"))return /^[23][0-9a-f]{3}:/i.test(ip)&&!/^2001:0?db8:/i.test(ip)
+  const [a,b,c]=ip.split(".").map(Number)
+  return a!==0&&a!==10&&a!==127&&a<224&&!(a===169&&b===254)&&!(a===172&&b>=16&&b<=31)&&
+    !(a===192&&(b===168||b===0&&(c===0||c===2)))&&!(a===100&&b>=64&&b<=127)&&
+    !(a===198&&(b===18||b===19||b===51&&c===100))&&!(a===203&&b===0&&c===113)
+}
+function phoneIPs(){
+  return new Set(Object.values(Device.networkInterfaces()).flat().filter(x=>!x.isInternal)
+    .map(x=>addressOnly(x.address.split("%")[0])).filter(validExitAddress).map(expanded))
+}
+function matchNode(flows:Conn[]):AIRoute{
+  if(!flows.length)return {message:"未匹配连接"}
+  const ips=new Map<string,string>()
+  let direct=false
+  for(const x of flows){
+    const chain=x.chains??[],node=chain[chain.length-1]?.trim()
+    if(!node||/^(REJECT(?:-DROP)?|PASS|COMPATIBLE|BLOCK)$/i.test(node))return {message:"未匹配代理"}
+    if(/^DIRECT$/i.test(node)){direct=true;continue}
+    const ip=addressOnly(x.info?.remoteDestination?.trim()||"")
+    if(!publicNode(ip)||expanded(ip)===expanded(addressOnly(x.dst)))return {message:"无有效节点 IP"}
+    ips.set(expanded(ip),ip)
+  }
+  if(direct&&!ips.size)return {message:"直连"}
+  if(direct||ips.size!==1)return {message:"多条分流冲突"}
+  return {ip:[...ips.values()][0]}
+}
+async function detectNodes(controller:NonNullable<ReturnType<typeof getActive>>,signal:AbortController["signal"],valid:()=>boolean){
+  const local=phoneIPs()
+  if(!local.size)throw Error()
+  const history=await loadConnections(controller,signal)
+  if(!valid())throw Error()
+  const baseline=new Map(history.map(x=>[x.id,x.down+x.up]))
+  const samples=aiHosts.map(()=>new Map<string,Conn>())
+  async function capture(){
+    if(!valid())return
+    const connections=await loadConnections(controller,signal)
+    if(!valid())return
+    for(const x of connections){
+      const index=aiHosts.indexOf((x.info?.sniffHost||x.host).toLowerCase().replace(/\.$/,""))
+      if(index<0||!x.dst.endsWith(":443")||!x.sourceIP||!validExitAddress(addressOnly(x.sourceIP))||!local.has(expanded(addressOnly(x.sourceIP))))continue
+      if(x.up+x.down<=(baseline.get(x.id)??-1))continue
+      samples[index].set(x.id,x)
+    }
+  }
+  let snapshot:Promise<void>|undefined
+  const probes=aiHosts.map(async host=>{
     try{
+      const res=await fetch(`https://${host}/`,{headers:{"Cache-Control":"no-cache"},timeout:8,signal,handleRedirect:async()=>null})
+      if(!snapshot&&valid())snapshot=capture().catch(()=>{})
+      await sample(res,0)
+    }catch{}
+  })
+  await Promise.all(probes)
+  await snapshot
+  if(!valid())throw Error()
+  await capture()
+  if(!valid())throw Error()
+  return samples.map(rows=>matchNode([...rows.values()]))
+}
+function submitAI(ip:string){
+  return `
+    if(location.origin!=="https://cleanip.io"||!["/ai","/ai/"].includes(location.pathname))return "stopped";
+    const root=document.querySelector(".fcx--ai"),input=root?.querySelector(".fcx__input"),button=root?.querySelector(".fcx__submit");
+    if(!input||!button||root.querySelector('.fcx__state[aria-live]'))return "waiting";
+    const target=${JSON.stringify(ip)};
+    if(input.value!==target){input.value=target;input.dispatchEvent(new Event('input',{bubbles:true}));return "waiting"}
+    if(button.disabled)return "waiting";
+    button.click();return "sent";`
+}
+export function cleanAIReader(){
+  let active:WebViewController|null=null,epoch=0
+  function close(){epoch++;const old=active;active=null;old?.dispose()}
+  async function read(signal:AbortController["signal"],publish:(rows:AIRoute[])=>void){
+    close()
+    const visit=epoch,controller=getActive()
+    if(!controller)throw Error()
+    const identity=sourceKey(controller)
+    const valid=()=>{
+      const current=getActive()
+      return !signal.aborted&&visit===epoch&&!!current&&sourceKey(current)===identity
+    }
+    const routes=await detectNodes(controller,signal,valid)
+    if(!valid())throw Error()
+    const update=()=>publish(routes.map(row=>({...row})))
+    update()
+    const addresses=new Map<string,string>()
+    for(const {ip} of routes)if(ip)addresses.set(expanded(ip),ip)
+    if(!addresses.size)return
+    try{
+      const ctrl=new WebViewController({ephemeral:true})
+      active=ctrl
       if(!await ctrl.loadURL("https://cleanip.io/ai"))throw Error()
-      for(let attempt=0;attempt<60&&active===ctrl;attempt++){
-        const raw=await ctrl.evaluateJavaScript<string|null>(aiSnapshot)
-        if(active!==ctrl||raw===null)throw Error()
-        if(raw)return parseAI(raw)
-        await new Promise<void>(resolve=>setTimeout(resolve,500))
+      for(const [key,ip] of addresses){
+        let sent=false,report:AIReport|undefined
+        for(let attempt=0;attempt<100&&valid();attempt++){
+          const raw:string|null=await ctrl.evaluateJavaScript<string|null>(sent?aiSnapshot:submitAI(ip))
+          if(!valid()||raw===null||raw==="stopped")throw Error()
+          if(!sent)sent=raw==="sent"
+          else if(raw==="failed")break
+          else if(raw){
+            const parsed=parseAI(raw)
+            if(expanded(parsed.ip)===key){report=parsed;break}
+          }
+          await new Promise<void>(resolve=>setTimeout(resolve,400))
+        }
+        if(!valid())throw Error()
+        for(const row of routes)if(row.ip&&expanded(row.ip)===key){
+          if(report)row.report=report
+          else row.message="报告未取得"
+        }
+        update()
+        if(!sent)break
       }
-      throw Error()
-    }finally{if(active===ctrl)close()}
+    }catch{
+      if(!valid())throw Error()
+    }finally{if(visit===epoch)close()}
+    if(routes.some(row=>row.ip&&!row.report)){
+      for(const row of routes)if(row.ip&&!row.report)row.message="报告未取得"
+      update()
+    }
   }
   return {read,close}
 }

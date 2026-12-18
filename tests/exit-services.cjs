@@ -56,52 +56,81 @@ const cleanData=()=>({ip:'2001:db8:20:30::1',region:'HK',rows:[['Claude','支持
   }
   const r=await probe();assert.equal(r.netflix.state,'未知');assert.equal(r.netflix.reason,'响应为空');assert.equal(r.disney.state,'可用');assert.equal(released,opened)
  })
- await test('CleanIP 官方单报告和原生双列卡片：四项、共享出口、匿名与类型、遮罩和分组独立',async()=>{
-  const normal=context.WebViewController,urls=[];let data=cleanData(),disposed=0,wait=null,ok=true
+ await test('Mihomo 四路分流匹配、同址合并与 CleanIP 指定地址；不使用默认共享出口',async()=>{
+  const normal=context.WebViewController,interfaces=scripting.Device.networkInterfaces,urls=[],queries=[]
+  const controller={kind:'clash',id:'route',url:'https://controller.invalid',name:'test'},other={...controller,id:'other',url:'https://other.invalid'}
+  const hosts=['claude.ai','chatgpt.com','gemini.google.com','generativelanguage.googleapis.com'],phone='192.0.2.30',v6='2606:4700:4700::1111'
+  store.set('neko_controllers_v1',[controller,other]);store.set('neko_active_v1',controller.id);secrets.set('neko_secret_'+controller.id,'mock-token')
+  scripting.Device.networkInterfaces=()=>({en0:[{address:phone,isInternal:false,family:'IPv4'},{address:'2001:db8::8',isInternal:false,family:'IPv6'}]})
+  const flow=(id,i,ip,meta={},node='Tokyo')=>({id,chains:[node,'Auto','AI'],upload:10,download:120,metadata:{host:hosts[i],sourceIP:phone,destinationIP:'203.0.113.8',destinationPort:'443',network:'tcp',remoteDestination:ip,...meta}})
+  const old=flow('old',1,'8.8.8.8'),baseline=[old,flow('idle',0,'8.8.4.4')]
+  const sample=[flow('other',0,'4.4.4.4',{sourceIP:'192.0.2.41'}),flow('new',0,'1.1.1.1'),{...old,download:300},flow('app',2,'['+v6+']:443',{sourceIP:'2001:0db8:0:0:0:0:0:8',sniffHost:'Gemini.Google.Com.'}),flow('api',3,'2606:4700:4700:0:0:0:0:1111')]
+  let after=sample,reads=0,mode='',wait=null,disposed=0
   context.WebViewController=class{
    constructor(options){assert.deepEqual(clone(options),{ephemeral:true})}
-   async loadURL(...args){assert.equal(args.length,1);if(args[0]==='https://ipfinal.com/')return false;assert.equal(args[0],cleanUrl);urls.push(args[0]);this.ai=true;return ok}
-   async evaluateJavaScript(script){const raw=JSON.stringify(data);if(wait)await wait;return raw}
+   async loadURL(...args){assert.equal(args.length,1);if(args[0]==='https://ipfinal.com/')return false;assert.equal(args[0],cleanUrl);urls.push(args[0]);this.ai=true;return true}
+   async evaluateJavaScript(script){
+    if(script.includes('button.click()')){
+     const input=this.input??={value:'',dispatchEvent(){}},button={click:()=>{this.ip=input.value;queries.push(this.ip)}}
+     const root={querySelector:q=>q==='.fcx__input'?input:q==='.fcx__submit'?button:null}
+     return vm.runInNewContext('(function(){'+script+'})()',{location:{origin:'https://cleanip.io',pathname:'/ai'},Event:class{},document:{querySelector:q=>q==='.fcx--ai'?root:null}})
+    }
+    if(wait)await wait
+    if(mode==='blocked')return null
+    if(mode==='switch')store.set('neko_active_v1',other.id)
+    const data=cleanData();data.ip=mode==='wrong'?'9.9.9.9':this.ip===v6?'2606:4700:4700:0:0:0:0:1111':this.ip
+    data.region=this.ip==='1.1.1.1'?'JP':this.ip==='8.8.8.8'?'US':'HK'
+    if(data.region==='US'){data.rows[1]=['ChatGPT / Codex','支持','success'];data.rows[4]=['匿名出口','VPN','danger']}
+    if(data.region==='HK')data.rows[2]=['Gemini App','仅 Workspace','danger']
+    return JSON.stringify(data)
+   }
    dispose(){if(this.ai)disposed++}
+  }
+  mock(demo);const mediaFetch=context.fetch
+  context.fetch=async(u,init)=>{
+   if(u===controller.url+'/connections'){
+    const pass=reads++%3;responder=()=>({body:{connections:pass?[...baseline,...after]:baseline}})
+    return original(u,init)
+   }
+   if(hosts.some(host=>u==='https://'+host+'/')){responder=()=>({status:403});return original(u,init)}
+   return mediaFetch(u,init)
   }
   try{
    const draw=()=>render(pages.PhoneExitPage,{}),go=(t,title)=>button(t,title).props.action(),tool=(t,title)=>button(t.props.toolbar.topBarTrailing,title).props.action()
-   const media=()=>nodes(draw(),'Section')[2],ai=()=>nodes(draw(),'Section')[3]
-   calls.length=0;mock(demo);const first=render(pages.PhoneExitPage,{},true);await flush();assert.equal(calls.length+urls.length,0)
+   const media=()=>nodes(draw(),'Section')[2],ai=()=>nodes(draw(),'Section')[3],run=()=>go(draw(),'检测AI 服务连通性')
+   const tiles=()=>ai().props.children[1].props.children.flatMap(r=>r.props.children).map(x=>text(x))
+   calls.length=0;const first=render(pages.PhoneExitPage,{},true);await flush();assert.equal(calls.length+urls.length,0)
    assert.equal(nodes(first,'Section').length,4);assert.ok(text(media()).includes('流媒体连通性'));assert.ok(text(ai()).includes('AI 服务连通性'))
-   assert.equal(media().props.children[1].props.children.length,3);assert.equal(ai().props.children[1].props.children.length,2)
-   const started=first.props.onAppear();first.props.onAppear();await started;assert.equal(calls.length,8);assert.equal(urls.length,1);assert.equal(disposed,1)
-   for(const v of ['CleanIP','地区支持 2 / 4','Claude','ChatGPT / Codex','Gemini App','Gemini API','匿名出口','未识别','地址类型','机房 IP','🇭🇰','/64'])assert.ok(text(ai()).includes(v),v)
-   assert.ok(!/Grok|纯净度|节点|HTTP | ms|2001:db8:20:30::1/.test(text(ai())))
-   assert.ok(!calls.some(c=>/chatgpt|gemini|claude|grok|cdn-cgi/.test(c.url)));assert.ok(!JSON.stringify([...store]).includes(data.ip))
+   const started=first.props.onAppear();first.props.onAppear();await started;assert.equal(reads,3);assert.equal(urls.length,1);assert.equal(disposed,1);assert.equal(queries.length,3);assert.equal(calls.length,15)
+   assert.ok(calls.filter(c=>c.url.endsWith('/connections')).every(c=>c.init.headers.Authorization==='Bearer mock-token'));assert.ok(calls.filter(c=>!c.url.endsWith('/connections')).every(c=>!c.init.headers.Authorization))
+   const rows=tiles();for(const [i,v] of [['Claude','🇯🇵','1.1.x.x','支持'],['ChatGPT / Codex','🇺🇸','8.8.x.x','VPN'],['Gemini App','🇭🇰','/64','仅 Workspace'],['Gemini API','🇭🇰','/64','不支持']].entries())for(const item of v)assert.ok(rows[i].includes(item),rows[i]+item)
+   assert.ok(text(ai()).includes('地区支持 2 / 4'));assert.ok(!text(ai()).includes('共享出口'));assert.ok(!text(ai()).includes(v6));assert.ok(!JSON.stringify([...store]).includes(v6))
    for(const kind of ['WebView','NavigationLink','ScrollView'])assert.equal(nodes(ai(),kind).length,0)
-   go(draw(),'显示完整 IP');assert.ok(text(ai()).includes(data.ip));go(draw(),'隐藏 IP');assert.ok(!text(ai()).includes(data.ip));assert.equal(urls.length,1)
-   draw().props.onDisappear();draw().props.onAppear();emitScene('inactive');emitScene('background');emitScene('active');await flush();assert.equal(calls.length,8);assert.equal(urls.length,1);calls.length=0
+   go(draw(),'显示完整 IP');assert.ok(text(ai()).includes(v6));go(draw(),'隐藏 IP');assert.ok(!text(ai()).includes(v6));assert.equal(urls.length,1)
+   draw().props.onDisappear();draw().props.onAppear();emitScene('inactive');emitScene('background');emitScene('active');await flush();assert.equal(calls.length,15);assert.equal(urls.length,1);calls.length=0
    await go(draw(),'检测流媒体连通性');assert.equal(calls.length,7);assert.equal(urls.length,1);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('匿名配置'))
    for(const flag of ['🇯🇵','🇭🇰','🇬🇧'])assert.ok(text(media()).includes(flag))
    assert.equal(service.regionFlag('ZZ'),'');assert.equal(service.regionFlag(''),'');assert.equal(service.regionFlag('uk'),'🇬🇧')
    for(const row of media().props.children[1].props.children){assert.equal(row.props.children.length,2);for(const tile of row.props.children)assert.ok(!/HTTP | ms/.test(text(tile)))}
-   calls.length=0;data.ip='203.0.113.17';data.rows[2]=['Gemini App','仅 Workspace','danger'];data.rows[1][1]='需核对';data.rows[1][2]='warning';data.rows[4]=['匿名出口','VPN、代理','danger']
-   await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,0);assert.equal(urls.length,2)
-   for(const v of ['203.0.x.x','仅 Workspace','需核对','VPN、代理','地区支持 1 / 4'])assert.ok(text(ai()).includes(v),v)
-   for(const invalid of [{...data,rows:data.rows.slice(1)},{...data,ip:'invalid'},{...data,rows:[...data.rows].reverse()}]){
-    data=invalid;await go(draw(),'检测AI 服务连通性');assert.ok(text(ai()).includes('未获取到'));assert.ok(!text(ai()).includes('203.0.x.x'));assert.ok(text(media()).includes('可用 6 / 6'))
+   after=[flow('d',0,'8.8.8.8',{},'DIRECT'),flow('a',1,'1.1.1.1'),flow('b',1,'8.8.8.8'),flow('f',2,'198.18.0.1')];await run()
+   assert.equal(queries.length,3);for(const item of ['直连','多条分流冲突','无有效节点 IP','未匹配连接'])assert.ok(text(ai()).includes(item),item)
+   after=[flow('a',0,'203.0.113.8'),flow('b',1,'10.0.1.2'),flow('c',2,'node.invalid'),flow('d',3,'1.1.1.1',{sourceIP:'192.0.2.7'})];await run();assert.equal(queries.length,3)
+   after=sample;mode='wrong';await run();assert.ok(text(ai()).includes('报告未取得'));assert.ok(!text(ai()).includes('🇯🇵'));mode='blocked';const n=queries.length;await run();assert.equal(queries.length,n+1);assert.ok(text(ai()).includes('1.1.x.x')&&text(ai()).includes('报告未取得'));assert.ok(text(media()).includes('可用 6 / 6'))
+   mode='switch';await run();assert.ok(text(ai()).includes('未获取到本机分流'));assert.ok(!text(ai()).includes('1.1.x.x'));store.set('neko_active_v1',controller.id);mode=''
+   for(const action of ['cancel','background','leave']){
+    let release;wait=new Promise(r=>release=r);const old=run();await flush();await flush();const stale=draw();assert.ok(text(ai()).includes('检测中'))
+    if(action==='cancel')tool(stale,'取消');else if(action==='background'){emitScene('background');emitScene('active')}else{stale.props.onDisappear();stale.props.onAppear()}
+    wait=null;after=[flow('a',0,'8.8.8.8')];await run();release();await old;assert.ok(text(ai()).includes('8.8.x.x')&&!text(ai()).includes('/64'));assert.equal(disposed,urls.length);after=sample
    }
-   ok=false;await tool(draw(),'全部检测');assert.ok(text(ai()).includes('未获取到')&&text(media()).includes('可用 6 / 6'));ok=true;data=cleanData()
    context.fetch=original;calls.length=0;responder=()=>({body:{success:true,ip:'203.0.113.12',country_code:'HK',connection:{isp:'Fixture ISP'}}})
    await go(draw(),'检测出口 IP');assert.deepEqual(calls.map(c=>c.url),['https://ipwho.is/']);assert.ok(text(draw()).includes('203.0.x.x'))
-   for(const mode of ['cancel','background','leave']){
-    let release;data=cleanData();wait=new Promise(r=>release=r);const old=go(draw(),'检测AI 服务连通性');await flush();const stale=draw();assert.ok(text(ai()).includes('检测中'))
-    if(mode==='cancel')tool(stale,'取消');else if(mode==='background'){emitScene('background');emitScene('active')}else{stale.props.onDisappear();stale.props.onAppear()}
-    wait=null;data.ip='198.51.100.87';await go(draw(),'检测AI 服务连通性');release();await old;assert.ok(text(ai()).includes('198.51.x.x')&&!text(ai()).includes('/64'));assert.equal(disposed,urls.length)
-   }
   for(const mode of ['cancel','background','leave']){
    let release;const wait=new Promise(r=>release=r);mock(Object.fromEntries(list.map(s=>[s.id,{wait}])));calls.length=0
    const old=draw(),task=go(old,'检测流媒体连通性');await flush();assert.equal(calls.length,6);await go(old,'检测AI 服务连通性');assert.equal(calls.length,6)
    const stale=draw();if(mode==='cancel')tool(stale,'取消');else if(mode==='background'){emitScene('background');emitScene('active')}else{old.props.onDisappear();old.props.onAppear()}
    mock(demo);const retry=go(draw(),'检测流媒体连通性');tool(stale,'取消');await retry;assert.ok(text(draw()).includes('匿名配置'));release();await task;assert.ok(text(draw()).includes('匿名配置'));assert.equal(calls.length,13)
   }
-  }finally{unmount();context.WebViewController=normal;context.fetch=original}
+  }finally{unmount();context.WebViewController=normal;context.fetch=original;scripting.Device.networkInterfaces=interfaces;store.delete('neko_controllers_v1');store.delete('neko_active_v1');secrets.delete('neko_secret_'+controller.id)}
   assert.equal(sceneListeners.size,0)
  })
  await test('IPFinal 原生完整信息、四项复用、隐私、失败和迟到结果隔离',async()=>{
@@ -187,7 +216,7 @@ const cleanData=()=>({ip:'2001:db8:20:30::1',region:'HK',rows:[['Claude','支持
    }
    const all=()=>button(draw().props.toolbar.topBarTrailing,'全部检测').props.action()
    mock(demo);const beforeAll=urls.length;calls.length=0;await all()
-   assert.equal(urls.length,beforeAll+1);assert.equal(calls.length,8);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('地区支持 2 / 4')&&text(card()).includes('49.8%'))
+   assert.equal(urls.length,beforeAll+1);assert.equal(calls.length,8);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('未获取到本机分流')&&text(card()).includes('49.8%'))
    let release;late=new Promise(resolve=>release=resolve);const manual=check();await flush();const both=all();await flush();await flush();assert.equal(urls.length,beforeAll+2);checkProgress();assert.ok(!text(nodes(draw(),'Section')[2]).includes('检测中'))
    release();await Promise.all([manual,both]);assert.ok(text(card()).includes('49.8%'))
    assert.equal(text(button(card(),'检测 IPFinal')).trim(),'重新检测');assert.equal(button(card(),'检测 IPFinal').props.disabled,false)
