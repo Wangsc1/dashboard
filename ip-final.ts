@@ -1,5 +1,5 @@
 import { validExitAddress } from "./api"
-import { displayExitIP, expanded } from "./exit-network"
+import { displayExitIP } from "./exit-network"
 
 export const finalSnapshot=String.raw`
 if(location.origin!=="https://ipfinal.com"||location.pathname!=="/")return null;
@@ -77,38 +77,6 @@ export type FinalReport=ReturnType<typeof parseFinalSnapshot>
 export function finalText(value:string,privacy:boolean){
   if(!privacy)return value
   return value.replace(/(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-f]{0,4}:){2,7}[\da-f]{0,4}/gi,ip=>validExitAddress(ip)?displayExitIP(ip,true):ip)
-}
-
-const puritySnapshot=`
-if(location.origin!=="https://ipfinal.com"||!["/ip","/ip/"].includes(location.pathname)||document.querySelector(".error-card"))return null;
-const info=document.querySelector("#sec-info");
-const ip=info?.querySelector(".hero-ip")?.textContent?.trim();
-const score=info?.querySelector(".score-big")?.textContent?.trim();
-return ip&&score?JSON.stringify([ip,score]):"";`
-
-export function aiPurityReader(){
-  const active=new Set<WebViewController>()
-  function release(ctrl:WebViewController){if(active.delete(ctrl))ctrl.dispose()}
-  async function score(ip:string){
-    if(!validExitAddress(ip))return
-    const ctrl=new WebViewController({ephemeral:true})
-    active.add(ctrl)
-    try{
-      if(!await ctrl.loadURL("https://ipfinal.com/ip/?q="+encodeURIComponent(ip)))return
-      for(let attempt=0;attempt<80&&active.has(ctrl);attempt++){
-        const raw=await ctrl.evaluateJavaScript<string|null>(puritySnapshot)
-        if(raw===null||!active.has(ctrl))return
-        if(raw){
-          const [address,value]=strings(JSON.parse(raw))
-          if(address&&validExitAddress(address)&&expanded(address)===expanded(ip)&&/^\d{1,3}$/.test(value)&&Number(value)<=100)return Number(value)
-          return
-        }
-        await new Promise<void>(resolve=>setTimeout(resolve,500))
-      }
-      return undefined
-    }finally{release(ctrl)}
-  }
-  return {score,close:()=>{for(const ctrl of active)release(ctrl)}}
 }
 
 const connectivityTargets=[
