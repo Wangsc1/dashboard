@@ -13,13 +13,14 @@ export const EXIT_SERVICES:readonly Service[] = [
   {id:"prime",name:"Prime Video",group:"media",url:"https://www.primevideo.com/"},
   {id:"chatgpt",name:"ChatGPT",group:"ai",url:"https://chatgpt.com/",extra:"trace"},
   {id:"claude",name:"Claude",group:"ai",url:"https://claude.ai/",extra:"trace"},
-  {id:"gemini",name:"Gemini",group:"ai",url:"https://gemini.google.com/",extra:"trace"},
+  {id:"gemini",name:"Gemini",group:"ai",url:"https://gemini.google.com/"},
   {id:"grok",name:"Grok",group:"ai",url:"https://grok.com/",extra:"trace"},
 ]
 export interface ServiceCheck {
   state:"可用"|"受限"|"失败"|"未知"; status:number|null; ms:number|null; reason:string
   region:string; source:string
   ip?:string; node?:string; purity?:number; pending?:"details"|"score"
+  gemini?:GeminiCheck
 }
 const countries=new Set(("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ "+
   "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR "+
@@ -113,6 +114,42 @@ function publicAddress(value:string){
   if(!a||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&b===168||a===100&&b>=64&&b<=127)return ""
   return value
 }
+const cleanIPURL="https://cleanip.io/cli"
+const geminiHosts=["gemini.google.com","aistudio.google.com","generativelanguage.googleapis.com"]
+const webExcluded=new Set("AF BV BY CN CU IR KP RU SY".split(" "))
+const apiExcluded=new Set("AF BV BY CN CU GP HK IR KP MF MM MO MQ PF RU SJ SX TF YT".split(" "))
+interface CleanExit {ip:string;region:string;node:string;score?:number;grade:string}
+interface GeminiCheck {exit?:CleanExit;web:string;api:string;responses:boolean[]}
+async function cleanIPExit(signal:AbortController["signal"]):Promise<CleanExit|undefined>{
+  const response=await fetch(cleanIPURL,{headers:{"Cache-Control":"no-cache"},timeout:8,signal,handleRedirect:async()=>null})
+  const {text,read}=await sample(response,16384)
+  if(signal.aborted||!read||!response.ok||response.url&&response.url!==cleanIPURL)return
+  if(!/^text\/plain(?:;|$)/i.test(response.headers.get("content-type")||""))return
+  const plain=text.replace(/\x1b\[[0-9;]*m/g,"")
+  const matches=Array.from(plain.matchAll(/^[ \t]*IP[ \t]+([a-f0-9:.]+)[ \t]*\(IPv([46])\)[ \t]*\r?$/gim))
+  if(matches.length!==1)return
+  const ip=publicAddress(matches[0][1])
+  if(!ip||(ip.includes(":")?"6":"4")!==matches[0][2]||/^(?:198\.(?:18|19)\.|192\.0\.0\.)/.test(ip))return
+  const flag=/^[ \t]*(?:归属地|Location|Geo)[ \t]+([\u{1f1e6}-\u{1f1ff}]{2})/imu.exec(plain)?.[1]
+  const region=flag?country(Array.from(flag,c=>String.fromCharCode(c.codePointAt(0)!-0x1f1e6+65)).join("")):""
+  const rating=/^[ \t]*CleanIP[ \t]+(?:评分|Score)[^\d\r\n]*(\d{1,3})\s*\/\s*100(?:[ \t]*\(([A-F][+-]?)\))?/im.exec(plain)
+  const score=rating&&Number(rating[1])<=100?Number(rating[1]):undefined
+  const node=/^[a-f0-9]+-([a-z]{3})$/i.exec(response.headers.get("cf-ray")||"")?.[1]?.toUpperCase()||""
+  return {ip,region,node,score,grade:rating?.[2]||""}
+}
+async function geminiEnvironment(signal:AbortController["signal"]):Promise<GeminiCheck>{
+  const checks=geminiHosts.map(async host=>{
+    try{
+      const response=await fetch(`https://${host}/favicon.ico?_t=${Date.now()}`,{headers:{"Cache-Control":"no-cache"},signal,timeout:6,handleRedirect:async()=>null})
+      await sample(response,0)
+      return response.status>=100&&response.status<600
+    }catch{return false}
+  })
+  const [exit,responses]=await Promise.all([cleanIPExit(signal).catch(()=>undefined),Promise.all(checks)])
+  const region=exit?.region
+  const support=(excluded:Set<string>)=>!region?"未知":excluded.has(region)?"不支持":"支持"
+  return {exit,responses,web:region==="CN"?"仅 Workspace":support(webExcluded),api:support(apiExcluded)}
+}
 async function supplement(service:Service,signal:AbortController["signal"]):Promise<Partial<ServiceCheck>> {
   const config=service.extra==="spotify",url=config?spotifyConfig:service.url+"cdn-cgi/trace"
   const response=await fetch(url,{headers:{"Cache-Control":"no-cache"},timeout:6.5,signal,handleRedirect:async()=>null})
@@ -188,10 +225,17 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
         const source=result.region||!region?result.source:service.extra==="spotify"?"匿名配置":"同域观测"
         current={...result,region,source,ip:extra.ip||result.ip,node:extra.node||result.node}
       }
+      if(service.id==="gemini"&&!signal.aborted){
+        publish(service.id,{...current,pending:"details"})
+        const gemini=await geminiEnvironment(signal)
+        if(signal.aborted)return
+        current={...current,gemini}
+      }
       if(service.group==="ai"&&current.ip&&score&&!signal.aborted){
+        const address=current.ip
         publish(service.id,{...current,pending:"score"})
-        const key=expanded(current.ip)
-        if(!scores.has(key))scores.set(key,score(current.ip).catch(()=>undefined))
+        const key=expanded(address)
+        if(!scores.has(key))scores.set(key,score(address).catch(()=>undefined))
         const purity=await scores.get(key)
         if(signal.aborted)return
         current={...current,purity}

@@ -988,6 +988,29 @@ function exitMetric(icon:string,title:string,value:string,color:string){
       frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{value||"—"}</Text>
   </HStack>
 }
+function geminiEnvironmentRows(result:ServiceCheck|undefined,privacy:boolean,pending:boolean){
+  const check=result?.gemini,exit=check?.exit,empty=pending?"检测中…":"未获取"
+  function row(label:string,value:string){
+    return <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">{label}</Text><Spacer minLength={0}/>
+      <Text font={11.5} fontWeight="medium" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>{value}</Text>
+    </HStack>
+  }
+  return <VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+    <Divider/>
+    <Text font={11} foregroundStyle="secondaryLabel">CleanIP 出口 IP</Text>
+    <Text font={12} fontWeight="medium" monospacedDigit fixedSize={{horizontal:false,vertical:true}}>{exit?displayExitIP(exit.ip,privacy):empty}</Text>
+    {row("CleanIP 节点",exit?.node||empty)}
+    {row("纯净度",exit?.score==null?empty:`${exit.score}/100${exit.grade?" · "+exit.grade:""}`)}
+    {check?<>
+      <Divider/>
+      {row("出口地区",exit?.region?`${regionFlag(exit.region)} ${exit.region}`:"未知")}
+      {row("网页版",check.web)}
+      {row("API 地区",check.api)}
+      <Text font={10.5} foregroundStyle="secondaryLabel">{`域名响应 ${check.responses.filter(Boolean).length} / 3`}</Text>
+      {check.responses.map((ok,i)=>ok?null:<Text key={i} font={10.5} foregroundStyle="systemOrange">{`${["Gemini","AI Studio","API"][i]} 未响应`}</Text>)}
+    </>:null}
+  </VStack>
+}
 function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>,privacy:boolean){
   const services=EXIT_SERVICES.filter(s=>s.group===group)
   const title=group==="media"?"流媒体连通性":"AI 服务连通性"
@@ -997,10 +1020,10 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
   function cell(index:number){
     const item=services[index],result=results[item.id]
     const pending=active&&!result
-    const missing=item.id==="gemini"&&result?.status!=null?"站点未返回":"未提供"
+    const missing="未提供"
     const detailsPending=pending||active&&result?.pending==="details"
     const scorePending=detailsPending||active&&result?.pending==="score"
-    const purity=result?.purity
+    const {ip,node,purity}=result??{}
     const band=purity==null?-1:finalStops.slice(1,6).filter(n=>purity>=n).length
     const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
     return <VStack key={item.id} alignment="leading" spacing={8}
@@ -1017,17 +1040,17 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
           <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{result?.source||(pending?"检测中…":"地区未知")}</Text>
         </HStack>
         {result?.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
-        {group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+        {item.id==="gemini"?geminiEnvironmentRows(result,privacy,detailsPending):group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
           <Divider/>
           <Text font={11} foregroundStyle="secondaryLabel">出口 IP</Text>
-          <Text font={12} fontWeight="medium" monospacedDigit foregroundStyle={result?.ip?"label":"secondaryLabel"}
-            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{result?.ip?displayExitIP(result.ip,privacy):detailsPending?"检测中…":missing}</Text>
+          <Text font={12} fontWeight="medium" monospacedDigit foregroundStyle={ip?"label":"secondaryLabel"}
+            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{ip?displayExitIP(ip,privacy):detailsPending?"检测中…":missing}</Text>
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">节点</Text><Spacer minLength={0}/>
-            <Text font={12} fontWeight="medium">{result?.node||(detailsPending?"检测中…":missing)}</Text>
+            <Text font={12} fontWeight="medium" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>{node||(detailsPending?"检测中…":missing)}</Text>
           </HStack>
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
             <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
-              {band<0?(scorePending?"检测中…":result?.ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
+              {band<0?(scorePending?"检测中…":ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
             </Text>
           </HStack>
         </VStack>:null}
@@ -1262,7 +1285,7 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
   return {card,load,cancel,pause,resume,cancelCurrent:loading?()=>{if(visit===session.visit)cancel()}:null}
 }
 export function PhoneExitPage() {
-  const scheme=usePageColorScheme(),[owner]=useState(()=>({active:false,foreground:true,request:null as AbortController|null,privacy:exitPrivacy(),locationId:0}))
+  const scheme=usePageColorScheme(),[owner]=useState(()=>({active:false,foreground:true,request:null as AbortController|null,privacy:exitPrivacy(),locationId:0,started:false}))
   const [info,setInfo]=useState<ExitInfo|null>(null),[busy,setBusy]=useState<ExitAction|null>(null),[error,setError]=useState(false)
   const [results,setResults]=useState<Record<string,ServiceCheck>>({})
   const [privacy,setPrivacy]=useState(owner.privacy)
@@ -1270,12 +1293,23 @@ export function PhoneExitPage() {
   const [purity]=useState(aiPurityReader)
   const cancel=()=>{const req=owner.request;owner.request=null;req?.abort();purity.close()}
   const stop=()=>{owner.active=false;cancel()}
+  function startIfVisible(){
+    if(!owner.active||!owner.foreground)return
+    if(owner.started){ipFinal.resume();return}
+    owner.started=true
+    return check("all")
+  }
+  function appear(){
+    owner.active=true
+    if(!owner.request)setBusy(null)
+    return startIfVisible()
+  }
   useEffect(()=>{
     const phase=(value:string)=>{
       owner.foreground=value==="active"
       if(!owner.foreground&&owner.request){cancel();setBusy(null)}
       if(value==="background")ipFinal.pause()
-      if(owner.foreground)ipFinal.resume()
+      if(owner.foreground)void startIfVisible()
     }
     AppEvents.scenePhase.addListener(phase)
     return ()=>{stop();AppEvents.scenePhase.removeListener(phase)}
@@ -1316,7 +1350,7 @@ export function PhoneExitPage() {
   }}/>:ipFinal.cancelCurrent?<HStack spacing={12}>
     <Button title="取消" action={ipFinal.cancelCurrent}/>{allButton}
   </HStack>:allButton}
-  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null);ipFinal.resume()}} onDisappear={()=>{stop();ipFinal.pause()}}>
+  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={()=>{stop();ipFinal.pause()}}>
     <Section listRowBackground={panelRowBackground()}>
       {exitHeading("当前出口","globe","systemTeal",exitAction)}
       <HStack spacing={8} listRowSeparator="hidden" padding={{leading:12,trailing:5,vertical:7}}

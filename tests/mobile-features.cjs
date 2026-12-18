@@ -71,18 +71,18 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   const props={name:'Demo',c:device};render(pages.ProxyNodeDetailPage,props,true);await flush();const tree=render(pages.ProxyNodeDetailPage,props)
   const svg=nodes(tree,'SVG')[0].props.code;assert.equal((svg.match(/<line /g)||[]).length,1);assert.ok(text(tree).includes('超时 1 次'));assert.ok(text(tree).includes('平均 30 ms'));unmount()
  })
- await test('更多页工具入口：仅手动检测出口，不携带控制器请求头，不保存结果，离开后丢弃晚到响应',async()=>{
+ await test('更多页工具入口：首次打开全测和单独重测出口，不携带控制器请求头，不保存结果，离开后丢弃晚到响应',async()=>{
   const more=render(pages.MorePage,{active:device,selected:false,onChanged(){}},true),dest=nodes(more,'NavigationLink').map(n=>n.props.destination.type)
   assert.ok(dest.includes(pages.PhoneExitPage)&&dest.includes(load('nikki-logs').LogCenterPage));unmount()
   pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true});calls.length=0
-  let t=render(pages.PhoneExitPage,{},true);await flush();t.props.onAppear();assert.equal(calls.length,0)
+  let t=render(pages.PhoneExitPage,{},true);await flush();assert.equal(calls.length,0)
   const exit=load('exit-network'),draw=()=>render(pages.PhoneExitPage,{})
   const address=tree=>nodes(tree,'Section')[0].props.children[1]
   assert.equal(nodes(t,'Toggle').length,0);assert.ok(nodes(t,'Section').every(s=>!s.props.footer))
   assert.equal(nodes(button(address(t),'显示完整 IP'),'Image')[0].props.systemName,'eye.slash')
   context.MapCameraPosition={region:o=>o};scripting.Device.networkInterfaces=()=>({utun3:[{address:'10.0.0.7',isInternal:false,family:'IPv4'}]})
   responder=url=>url.includes('3322')?{text:'2001:db8:0:0:0:0:0:2'}:{body:{success:true,ip:'2001:db8::1',connection:{asn:64512,isp:'Fixture ISP'},country:'Demo',city:'City',latitude:31.2,longitude:121.3}}
-  await button(t,'检测出口 IP').props.action();assert.deepEqual(calls.map(x=>x.url),['https://ipwho.is/']);for(const call of calls)assert.deepEqual(call.init.headers,{})
+  await t.props.onAppear();assert.equal(calls.filter(c=>c.url==='https://ipwho.is/').length,1);calls.length=0;await button(draw(),'重新检测').props.action();assert.deepEqual(calls.map(x=>x.url),['https://ipwho.is/']);for(const call of calls)assert.deepEqual(call.init.headers,{})
   t=render(pages.PhoneExitPage,{});assert.ok(!/位置|网络|ASN|AS64512|Fixture ISP/.test(text(nodes(t,'Section')[0])));assert.ok(!JSON.stringify([...store]).includes('Fixture ISP'))
   assert.ok(text(address(t)).includes('2001:0db8:0000:0000::/64'));assert.ok(!text(t).includes('2001:db8::1'));assert.ok(!/出口对比|网络状态|VPN \/ 代理|原生 · 非家宽/.test(text(t)))
   assert.equal(nodes(t,'MapCircle')[0].props.radius,3500);assert.equal(nodes(t,'Marker')[0].props.coordinate.latitude,31.2)
