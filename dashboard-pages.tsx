@@ -988,29 +988,6 @@ function exitMetric(icon:string,title:string,value:string,color:string){
       frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{value||"—"}</Text>
   </HStack>
 }
-function geminiEnvironmentRows(result:ServiceCheck|undefined,privacy:boolean,pending:boolean){
-  const check=result?.gemini,exit=check?.exit,empty=pending?"检测中…":"未获取"
-  function row(label:string,value:string){
-    return <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">{label}</Text><Spacer minLength={0}/>
-      <Text font={11.5} fontWeight="medium" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>{value}</Text>
-    </HStack>
-  }
-  return <VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-    <Divider/>
-    <Text font={11} foregroundStyle="secondaryLabel">CleanIP 出口 IP</Text>
-    <Text font={12} fontWeight="medium" monospacedDigit fixedSize={{horizontal:false,vertical:true}}>{exit?displayExitIP(exit.ip,privacy):empty}</Text>
-    {row("CleanIP 节点",exit?.node||empty)}
-    {row("纯净度",exit?.score==null?empty:`${exit.score}/100${exit.grade?" · "+exit.grade:""}`)}
-    {check?<>
-      <Divider/>
-      {row("出口地区",exit?.region?`${regionFlag(exit.region)} ${exit.region}`:"未知")}
-      {row("网页版",check.web)}
-      {row("API 地区",check.api)}
-      <Text font={10.5} foregroundStyle="secondaryLabel">{`域名响应 ${check.responses.filter(Boolean).length} / 3`}</Text>
-      {check.responses.map((ok,i)=>ok?null:<Text key={i} font={10.5} foregroundStyle="systemOrange">{`${["Gemini","AI Studio","API"][i]} 未响应`}</Text>)}
-    </>:null}
-  </VStack>
-}
 function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>,privacy:boolean){
   const services=EXIT_SERVICES.filter(s=>s.group===group)
   const title=group==="media"?"流媒体连通性":"AI 服务连通性"
@@ -1020,7 +997,7 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
   function cell(index:number){
     const item=services[index],result=results[item.id]
     const pending=active&&!result
-    const missing="未提供"
+    const missing=item.id==="gemini"?"未匹配节点":"未提供"
     const detailsPending=pending||active&&result?.pending==="details"
     const scorePending=detailsPending||active&&result?.pending==="score"
     const {ip,node,purity}=result??{}
@@ -1040,14 +1017,14 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
           <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{result?.source||(pending?"检测中…":"地区未知")}</Text>
         </HStack>
         {result?.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
-        {item.id==="gemini"?geminiEnvironmentRows(result,privacy,detailsPending):group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+        {group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
           <Divider/>
           <Text font={11} foregroundStyle="secondaryLabel">出口 IP</Text>
           <Text font={12} fontWeight="medium" monospacedDigit foregroundStyle={ip?"label":"secondaryLabel"}
             fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{ip?displayExitIP(ip,privacy):detailsPending?"检测中…":missing}</Text>
-          <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">节点</Text><Spacer minLength={0}/>
+          {item.id!=="gemini"?<HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">节点</Text><Spacer minLength={0}/>
             <Text font={12} fontWeight="medium" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>{node||(detailsPending?"检测中…":missing)}</Text>
-          </HStack>
+          </HStack>:null}
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
             <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
               {band<0?(scorePending?"检测中…":ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
