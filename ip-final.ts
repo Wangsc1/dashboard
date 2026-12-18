@@ -76,7 +76,31 @@ export function parseFinalSnapshot(json:string){
 export type FinalReport=ReturnType<typeof parseFinalSnapshot>
 export function finalText(value:string,privacy:boolean){
   if(!privacy)return value
-  return value.replace(/(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-f]{0,4}:){2,7}[\da-f]{0,4}/gi,ip=>validExitAddress(ip)?displayExitIP(ip,true):ip)
+  return value.replace(/(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-f]{0,4}:){2,10}(?:(?:\d{1,3}\.){3}\d{1,3}|[\da-f]{0,4})/gi,(token,offset:number)=>{
+    const mask=(ip:string)=>{
+      if(validExitAddress(ip))return displayExitIP(ip,true)
+      const v4=ip.match(/(?:\d{1,3}\.){3}\d{1,3}$/)?.[0]
+      if(v4&&validExitAddress(v4)&&validExitAddress(ip.slice(0,-v4.length)+"0:0"))return "IPv6 已隐藏"
+      return ""
+    }
+    const cut=token.indexOf(":")+1
+    // In labels such as IPv6:2001:… the final hex digit belongs to the label.
+    if(offset>0&&/[a-z_]/i.test(value[offset-1])&&cut>1){
+      const suffix=mask(token.slice(cut))
+      if(suffix)return token.slice(0,cut)+suffix
+    }
+    const full=mask(token)
+    if(full)return full
+    if(token.startsWith(":")){
+      const suffix=mask(token.slice(1))
+      if(suffix)return ":"+suffix
+    }
+    if(token.endsWith(":")){
+      const address=token.slice(token.startsWith(":")?1:0,-1),masked=mask(address)
+      if(masked)return (token.startsWith(":")?":":"")+masked+":"
+    }
+    return token
+  })
 }
 
 const puritySnapshot=`

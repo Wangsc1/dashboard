@@ -11,7 +11,7 @@ import {
 import {
   VERSION, Controller, Overview, Plugin, PLUGINS, listControllers, saveController, removeController, getActive, setActive, getSecret, getClashSecret,
   loadOverview, overviewSource, resetOverviewSampling, loadClashOverview, WrtPanel, loadWrtPanel,
-  DockerContainer, FrpInfo, FrpProxy, DockerSettings, upgradablePkgs, filterPkgs, pkgUpdateLists, pkgInstall, pkgRemove, pkgUpgrade, Pkg, loadContainerDetail, dockerContainerOp, DockerContainerDetail, dockerImageRemove, DockerImage, dockerAction, frpAction, saveFrpCommon, saveFrpProxy, deleteFrpProxy, saveDockerSettings, saveContainerPolicy, fmtUptime, sanitizeErrorText, onControllerRemoved,
+  UciSaveError, DockerContainer, FrpInfo, FrpProxy, DockerSettings, upgradablePkgs, filterPkgs, pkgUpdateLists, pkgInstall, pkgRemove, pkgUpgrade, Pkg, loadContainerDetail, dockerContainerOp, DockerContainerDetail, dockerImageRemove, DockerImage, dockerAction, frpAction, saveFrpCommon, saveFrpProxy, deleteFrpProxy, saveDockerSettings, saveContainerPolicy, fmtUptime, sanitizeErrorText, onControllerRemoved,
 } from "./api"
 
 import { confirmed, sourceKey, SceneVisibility } from "./dashboard-model"
@@ -113,7 +113,11 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
       publish(frame, "")
     } catch (e) {
       if (!disposed && running && epoch === generation && overviewSource(active) === source) {
-        const error = msg(e)
+        const reason = msg(e)
+        // An empty entry marks the first missed sample after a good frame.
+        // Only a successful sample clears it, even across a tab/scene change.
+        const quiet = overviewPrime.has(source) && !overviewErrors.has(source) && /^请求超时[。.!！]?$/.test(reason.trim())
+        const error = quiet ? "" : reason
         overviewErrors.set(source, error)
         publish(undefined, error)
       }
@@ -198,10 +202,8 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, o
   const homeContent = useMemo(() => <HomeDashboard overview={shownOv} key={source} histories={shownHistory} running={showCharts&&visible}
     cpuFlipped={sampleSource===source && cpuFlipped} onToggleCpu={toggleCpu} onOpenConnections={onOpenConnections} layout={homeLayout}/>,
     [shownOv, source, shownHistory, showCharts&&visible, sampleSource, cpuFlipped, toggleCpu, onOpenConnections, homeLayout])
-  const currentError = sampleSource===source ? err : overviewErrors.get(source) ?? ""
-  const rawError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : currentError
-  const quietTimeout = !!shownOv && /^请求超时[。.!！]?$/.test(rawError.trim())
-  const shownError = quietTimeout ? "" : rawError
+  const currentError = showCharts || sampleSource!==source ? overviewErrors.get(source) ?? "" : err
+  const shownError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : currentError
   const statusText = shownError ? "连接失败" : shownOv ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : shownOv ? "systemGreen" : "systemOrange"
   const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} onOpenMore={onOpenMore} />}><Image systemName="ellipsis.circle" /></NavigationLink>),
     // Status is an overlay: only the single title participates in toolbar layout,
@@ -339,31 +341,35 @@ function DockerLogo({ size = 24, mono = false }: { size?: number; mono?: boolean
   dockerImage = dockerImage ?? UIImage.fromBase64String(DOCKER_PNG_BASE64)
   return dockerImage ? <Image image={dockerImage} resizable scaleToFit renderingMode={mono ? "template" : "original"} foregroundStyle={mono ? MAIN_FG : undefined} frame={{ width: size, height: size }} /> : <Image systemName="shippingbox" frame={{ width: size, height: size }} />
 }
-function useDetailAction(active: Controller, page: ReturnType<typeof useDetailPage>) {
-  const [busy, setBusy] = useState(false), [lock] = useState({ held: false })
+function useDetailAction(active: Controller, page: ReturnType<typeof useDetailPage>, oneShot = false) {
+  const [busy, setBusy] = useState(false), [lock] = useState({ held: false, submitted: "" })
   const source = overviewSource(active)
   async function run<T>(target: string, effect: string, write: () => Promise<T>, done?: (result: T, current: () => boolean) => void) {
     // Native taps/swipes can arrive before disabled has rendered. A confirmation
     // and its completion belong to one visit, not to the next page on the stack.
     const visit = page.visit
     const current = () => page.alive && page.visible && page.visit === visit && overviewSource(active) === source
-    if (lock.held || !current()) return
+    if (lock.held || lock.submitted || !current()) return
     lock.held = true
     setBusy(true)
     try {
       await confirmed(`${active.name} · ${target}`, effect, async () => {
         if (!current()) return
         const result = await write()
+        if (oneShot) lock.submitted = "已提交，请返回核实。"
         if (current()) done?.(result, current)
       })
     } catch (e) {
-      if (current()) await Dialog.alert({ title: "操作未完成", message: sanitizeErrorText(e, "路由器未响应或权限不足。") })
+      // A retained create form must not replay an add, even via its previous tap callback.
+      if (oneShot && e instanceof UciSaveError && e.phase !== "notCommitted") lock.submitted = e.message
+      const title = e instanceof UciSaveError ? {notCommitted:"本次未提交", uncertain:"提交结果未确认", restart:"已提交，重启未确认"}[e.phase] : "操作未完成"
+      if (current()) await Dialog.alert({ title, message: sanitizeErrorText(e, "路由器未响应或权限不足。") })
     } finally {
       lock.held = false
       if (page.alive) setBusy(false)
     }
   }
-  return { busy, run }
+  return { busy, run, submitted: lock.submitted }
 }
 function Field({ title, value, onChanged, keyboard }: { title: string; value: string; onChanged: (v: string) => void; keyboard?: string }) {
   return <HStack><Text>{title}</Text><Spacer /><TextField title="" value={value} onChanged={onChanged} {...(keyboard ? { keyboardType: keyboard as any } : {})} multilineTextAlignment="trailing" autocorrectionDisabled textInputAutocapitalization="never" /></HStack>
@@ -571,14 +577,22 @@ function DockerSettingsPage({ active }: { active: Controller }) {
   const page=useDetailPage()
   const {value:remote,error:err}=useRouterDetail(active,"dockerSettings",()=>detailReads.dockerSettings(active),0,0,page)
   const source=overviewSource(active)
-  const [edit,setEdit]=useState(()=>({source,value:peekDetail<DockerSettings>(active,"dockerSettings")??null}))
+  const [edit,setEdit]=useState<{source:string;base:DockerSettings;value:DockerSettings}|null>(null)
   const {busy,run}=useDetailAction(active,page)
-  const [dirtySource,setDirtySource]=useState("")
-  const s=edit.source===source?edit.value:peekDetail<DockerSettings>(active,"dockerSettings")??null
-  const setS=(value:DockerSettings|((old:DockerSettings|null)=>DockerSettings|null))=>setEdit(old=>({source,value:typeof value==="function"?value(old.source===source?old.value:null):value}))
-  useEffect(()=>{if(remote&&dirtySource!==source)setS(remote)},[remote,source])
-  const set = (k: keyof DockerSettings, v: string) => {setDirtySource(source);setS(o => o ? { ...o, [k]: v } : o)}
-  const save = () => s && run("dockerd", "保存后将重启 Docker 服务，所有容器会短暂中断。", () => detailWrite(active,"docker",() => saveDockerSettings(active, s)))
+  // Pin the first frame actually edited, even if a refresh finishes before the next render.
+  const draft=edit?.source===source?edit:null, s=draft?.value??remote
+  const set = (k:keyof DockerSettings,v:string) => {
+    if(!s)return
+    setEdit(old=>{
+      const previous=old?.source===source?old:{source,base:s,value:s}
+      return {...previous,value:{...previous.value,[k]:v}}
+    })
+  }
+  const dirty=draft&&Object.keys(draft.value).some(k=>draft.value[k as keyof DockerSettings]!==draft.base[k as keyof DockerSettings])
+  const save = () => draft && dirty && run("dockerd", "保存后将重启 Docker 服务，所有容器会短暂中断。", () => detailWrite(active,"docker",() => saveDockerSettings(active, draft.value, draft.base)), () => {
+    // Inputs may have advanced while waiting for the restart. Preserve those newer edits.
+    setEdit(old=>old===draft?null:old?.source===source?{...old,base:draft.value}:old)
+  })
 
   const pageScheme = usePageColorScheme(page)
   return <Form preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="Docker 参数" navigationBarTitleDisplayMode="inline">
@@ -595,7 +609,7 @@ function DockerSettingsPage({ active }: { active: Controller }) {
       <Field title="HTTPS" value={s.httpsProxy} onChanged={v => set("httpsProxy", v)} />
       <Field title="不代理" value={s.noProxy} onChanged={v => set("noProxy", v)} />
     </Section> : null}
-    {s ? <Section listRowBackground={panelRowBackground()}><Button title="保存" disabled={busy} action={save} /></Section> : null}
+    {s ? <Section listRowBackground={panelRowBackground()}><Button title="保存" disabled={busy||!dirty} action={save} /></Section> : null}
   </Form>
 }
 
@@ -677,10 +691,11 @@ function FrpPage({ active }: { active: Controller }) {
 const maskUrl = (u: string) => u.replace(/^((?:https?|wss?):\/\/)[^/@\s]+@/i, "$1").replace(/\[(::ffff:\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}\]/i, "[$1*.*]").replace(/(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}(?=[:/\]]|$)/, "$1*.*").replace(/\[([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]*\]/, "[$1:*]").replace(/^([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{1,4})?):[0-9a-fA-F:]+$/, "$1:*")
 function FrpCommonPage({ active, info, onDone }: { active: Controller; info: FrpInfo; onDone: () => void }) {
   const dismiss = Navigation.useDismiss()
-  const [addr, setAddr] = useState(info.common.addr), [port, setPort] = useState(info.common.port), [tls, setTls] = useState(info.common.tls), [token, setToken] = useState(info.common.token)
+  const [base] = useState(() => ({...info.common}))
+  const [addr, setAddr] = useState(base.addr), [port, setPort] = useState(base.port), [tls, setTls] = useState(base.tls), [token, setToken] = useState(base.token)
   const page=useDetailPage()
   const {busy,run}=useDetailAction(active,page)
-  const save = () => run("frpc", "保存服务端参数并重启 frpc；穿透会短暂中断，参数错误会导致断连。", () => detailWrite(active,"frp",() => saveFrpCommon(active, { addr: addr.trim(), port: port.trim(), tls, token: token.trim() })), () => { onDone(); dismiss() })
+  const save = () => run("frpc", "保存服务端参数并重启 frpc；穿透会短暂中断，参数错误会导致断连。", () => detailWrite(active,"frp",() => saveFrpCommon(active, { addr: addr.trim(), port: port.trim(), tls, token: token===base.token?undefined:token.trim() }, base)), () => { onDone(); dismiss() })
 
   const pageScheme = usePageColorScheme(page)
   return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="服务端参数" navigationBarTitleDisplayMode="inline">
@@ -702,7 +717,7 @@ function FrpProxyPage({ active, initial, onDone }: { active: Controller; initial
   const [lip, setLip] = useState(parsedLip), [lport, setLport] = useState(parsedLport)
   const [rport, setRport] = useState(initial?.remote ?? "")
   const page=useDetailPage()
-  const {busy,run}=useDetailAction(active,page)
+  const {busy,run,submitted}=useDetailAction(active,page,!initial)
   const save = () => run(name || "新规则", `${initial ? "修改" : "添加"}穿透规则并重启 frpc。`, () => detailWrite(active,"frp",() => saveFrpProxy(active, { id: initial?.id, name: name.trim(), type, local_ip: lip.trim(), local_port: lport.trim(), remote_port: rport.trim() })), () => { onDone(); dismiss() })
 
   const pageScheme = usePageColorScheme(page)
@@ -714,7 +729,10 @@ function FrpProxyPage({ active, initial, onDone }: { active: Controller; initial
       <Field title="本地端口" value={lport} onChanged={setLport} keyboard="numberPad" />
       <Field title="远程端口" value={rport} onChanged={setRport} keyboard="numberPad" />
     </Section>
-    <Section listRowBackground={panelRowBackground()}><Button title="保存" disabled={busy} action={save} /></Section>
+    <Section listRowBackground={panelRowBackground()}>
+      {submitted?<Text foregroundStyle="secondaryLabel">{submitted}</Text>:null}
+      <Button title="保存" disabled={busy||!!submitted} action={save} />
+    </Section>
   </Form>
 }
 
@@ -744,9 +762,9 @@ function SoftwarePage({ active }: { active: Controller }) {
   const installed=installedData??[]
   const disk=diskData&&diskData.size>0?`${Math.round(diskData.used/diskData.size*100)}% 已用（${mib(diskData.used)} / ${mib(diskData.size)}，剩余 ${mib(diskData.avail)}）`:""
   const updates = available ? upgradablePkgs(installed, available) : []
-  const installedNames = new Set<string>(), updatesByName = new Map<string, Pkg>()
+  const installedVersions = new Map<string,string>(), updatesByName = new Map<string, Pkg>()
   if (tab === "available") {
-    for (const p of installed) installedNames.add(p.name)
+    for (const p of installed) installedVersions.set(p.name,p.version)
     // Array.find used the first duplicate, not the last Map entry.
     for (const p of updates) if (!updatesByName.has(p.name)) updatesByName.set(p.name, p)
   }
@@ -825,7 +843,7 @@ function SoftwarePage({ active }: { active: Controller }) {
     <Section listRowBackground={panelRowBackground()} footer={<Text>{tab !== "installed" && !available ? (availableError ? "软件源读取失败" : "正在读取软件源（首次约十几秒）…") : !installedData ? (installedError ? "已安装列表读取失败" : "正在读取…") : shown.total > shown.items.length ? `显示 ${shown.items.length} / ${shown.total}，输入关键字缩小范围` : `共 ${shown.total} 项`}</Text>}>
       {shown.items.map(p => {
         const update = updatesByName.get(p.name)
-        const item = tab === "available" && installedNames.has(p.name) ? { ...p, installed: true, version: update?.version ?? p.version, upgradeTo: update?.upgradeTo } : p
+        const item = tab === "available" && installedVersions.has(p.name) ? { ...p, installed: true, version: update?.version ?? installedVersions.get(p.name)!, upgradeTo: update?.upgradeTo } : p
         return <PkgRow key={p.name + p.version} p={item} actions={swipeFor(item)} />
       })}
       {shown.total > shown.items.length ? <Button title="显示更多" action={() => setLimit(limit + 100)} /> : null}
@@ -881,7 +899,10 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
     return { busy:false, helpOpen:false, visit:0, mounted:true, savedId:initial?.id as string|undefined, savedSnap:initial?snapDraft(draft):"", sceneVis:new SceneVisibility(), draft }
   })
   useEffect(() => {
-    const changed = (phase: "active" | "inactive" | "background") => { entry.sceneVis.scene(phase === "active", Date.now()) }
+    const changed = (phase: "active" | "inactive" | "background") => {
+      if (phase !== "active") entry.visit++ // Cancel a pending hide even if active returns before the deferred save.
+      entry.sceneVis.scene(phase === "active", Date.now())
+    }
     AppEvents.scenePhase.addListener(changed)
     return () => { entry.mounted=false; AppEvents.scenePhase.removeListener(changed) }
   }, [])
@@ -895,7 +916,7 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
   }
   async function save(fromDisappear=false) {
     if (entry.busy) return
-    if (fromDisappear && (entry.helpOpen || !entry.sceneVis.disappear(Date.now()))) return
+    if (fromDisappear && entry.helpOpen) return
     const d = entry.draft, currentSnap = snapDraft(d)
     if (entry.savedId && (currentSnap === entry.savedSnap || !listControllers().some(c => c.id === entry.savedId))) return
     // Cancelling an untouched blank "Add OpenWrt" form should exit quietly.
@@ -921,6 +942,7 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
   // Native tab, scene or Help callbacks can arrive just after the editor hides.
   // Consult the live binding rather than the retained destination's selected prop.
   const hideEdit = async () => {
+    if (!entry.sceneVis.disappear(Date.now())) return
     const visit = ++entry.visit
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     if (visit === entry.visit && isHomeSelected?.() !== false) return save(true)

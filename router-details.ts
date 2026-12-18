@@ -1,6 +1,7 @@
 // Router-details snapshots are process-local only (may include private config).
 // Two concurrent resource chains max; no mutations are ever scheduled here.
 import * as api from './api'
+import { SceneVisibility } from './dashboard-model'
 import { AppEvents, useEffect, useState } from 'scripting'
 type Controller = api.Controller
 export const detailReads = {
@@ -75,9 +76,12 @@ export function readDetail<T>(c:Controller,key:DetailKey,read:(current:()=>boole
   if(key==="luciMenu")queue.unshift(job);else queue.push(job)
   pump();return pending
 }
+// Only the latest destination can be restored. Reuse Root's phase observer:
+// covered pages must not retain their own scene subscriptions or read owners.
+let detailPhase: ((active:boolean)=>void) | undefined
 function scene(phase:'active'|'inactive'|'background'){
   const next=phase==='active'
-  if(foreground!==next){foreground=next;phaseEpoch++;pump()}
+  if(foreground!==next){foreground=next;phaseEpoch++;pump();detailPhase?.(next)}
 }
 // Root observes phase without starting any prefetch. This keeps background
 // state accurate even while settings and all detail destinations are unmounted.
@@ -110,16 +114,36 @@ export function prefetchRouterDetails(c:Controller){
 // Native navigation can retain a mounted destination while it is covered or
 // being popped. Visibility, not eventual component disposal, owns page reads.
 export function useDetailPage(){
-  const [page]=useState(()=>{
+  const [{page,phase}]=useState(()=>{
     const listeners=new Set<(visible:boolean)=>void>()
     const state={visible:true,alive:true,visit:0,listeners,onAppear:()=>{},onDisappear:()=>{}}
     const change=(visible:boolean)=>{if(!state.alive||state.visible===visible)return;state.visible=visible;state.visit++;for(const fn of listeners)fn(visible)}
-    state.onAppear=()=>change(true);state.onDisappear=()=>change(false)
-    return state
+    const visibility=new SceneVisibility()
+    let hiddenSource=''
+    const phase=(active:boolean)=>{
+      if(visibility.scene(active,Date.now()) && selectedSource===hiddenSource)change(true)
+    }
+    state.onAppear=()=>{
+      if(!state.alive)return
+      detailPhase=phase
+      visibility.appear();visibility.scene(foreground,Date.now())
+      change(true)
+    }
+    state.onDisappear=()=>{
+      if(!state.visible||!state.alive)return
+      hiddenSource=selectedSource
+      visibility.disappear(Date.now())
+      change(false) // revoke this visit immediately, even when the scene event comes later
+    }
+    return {page:state,phase}
   })
   useEffect(()=>{
-    return()=>{page.onDisappear();page.alive=false;page.listeners.clear()}
-  },[page])
+    if(page.visible)page.onAppear()
+    return()=>{
+      if(detailPhase===phase)detailPhase=undefined
+      page.onDisappear();page.alive=false;page.listeners.clear()
+    }
+  },[page,phase])
   return page
 }
 type DetailPage=ReturnType<typeof useDetailPage>

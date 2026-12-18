@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.194"
+export const VERSION = "1.195"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -169,7 +169,7 @@ function sourceGuard(c: Controller, pinnedDelay = false) {
 }
 const noRedirect = async () => null
 const isRecord = (x:any):boolean => !!x && typeof x === "object" && !Array.isArray(x)
-async function http(c: Controller, path: string, init: { method?: string; body?: any; timeout?: number; headers?: Record<string, string>; signal?: AbortController["signal"]; response?: "ack"|"empty"|"dns" } = {}): Promise<any> {
+async function http(c: Controller, path: string, init: { method?: "GET"|"PUT"|"POST"|"PATCH"|"DELETE"; body?: any; timeout?: number; headers?: Record<string, string>; signal?: AbortController["signal"]; response?: "ack"|"empty"|"dns" } = {}): Promise<any> {
   // Delay reads carry their own immutable header snapshot. Endpoint edits and deletion still invalidate them.
   const check = sourceGuard(c, !!init.headers && !init.method); check()
   const meta = resolvedClashMeta.get(c)
@@ -177,10 +177,27 @@ async function http(c: Controller, path: string, init: { method?: string; body?:
   const headers: Record<string, string> = init.headers ? { ...init.headers } : customHeaders()
   if (init.body !== undefined) headers["Content-Type"] = "application/json"
   if (!init.headers && secret) headers["Authorization"] = "Bearer " + secret
-  const r = await apiFetch(c.url + path, {
-    method: init.method ?? "GET", headers, allowInsecureRequest: true, handleRedirect: noRedirect, timeout: init.timeout ?? getPreferences().requestTimeout,
-    body: init.body !== undefined ? JSON.stringify(init.body) : undefined, signal: init.signal,
-  } as any, path)
+  const at = Date.now(), route = routeOf(path)
+  const operation = init.method ?? "GET"
+  let status: number | undefined, confirmed = false
+  try {
+    const r = await fetch(c.url + path, {
+      method: operation, headers, allowInsecureRequest: true, handleRedirect: noRedirect, timeout: init.timeout ?? getPreferences().requestTimeout,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined, signal: init.signal,
+    } as any)
+    status = r.status
+    const result = await controllerReply(r, path, init, check)
+    confirmed = true
+    return result
+  } finally {
+    recordEvent("api", confirmed, { operation, route, status, duration: Date.now() - at })
+  }
+}
+function validateDNSReply(j:any) {
+  const uint=(v:unknown,max:number)=>typeof v==="number"&&Number.isInteger(v)&&v>=0&&v<=max
+  if(!uint(j.Status,4095)||("Answer" in j&&(!Array.isArray(j.Answer)||j.Answer.some((x:any)=>!x||typeof x!=="object"||typeof x.data!=="string"||!uint(x.TTL,4294967295)||!uint(x.type,65535)||x.type===0))))throw new ControllerHTTPError("DNS响应状态或答案结构异常")
+}
+async function controllerReply(r: { ok: boolean; status: number; text(): Promise<string> }, path: string, init: { method?: string; response?: "ack"|"empty"|"dns" }, check: () => void) {
   if (!r.ok) {
     if (r.status === 401 || r.status === 403) throw new ControllerHTTPError("认证失败，请检查密钥")
     if (r.status === 404) throw new ControllerHTTPError(path.startsWith("/proxies/") || path.startsWith("/providers/proxies/")
@@ -198,6 +215,7 @@ async function http(c: Controller, path: string, init: { method?: string; body?:
     let value:any
     try{value=JSON.parse(text)}catch{throw new ControllerHTTPError("核心接口响应不是有效JSON")}
     if(r.status!==200||!value||typeof value!=="object"||Array.isArray(value)||"error" in value||"message" in value)throw new ControllerHTTPError("核心接口响应结构异常")
+    if(init.response==="dns")validateDNSReply(value)
     if(init.response==="ack"&&value.status!=="ok")throw new ControllerHTTPError("核心操作未返回有效确认")
     return value
   }
@@ -215,14 +233,6 @@ function routeOf(path: string): "configs" | "connections" | "proxies" | "rules" 
   if (path.includes("/delay")) return "delay"
   const first = path.split("/")[1]?.split("?")[0]
   return ["configs", "connections", "proxies", "rules", "version"].includes(first) ? first as any : "other"
-}
-async function apiFetch(url: string, init: any, path: string): Promise<any> {
-  const at = Date.now(), operation = init.method ?? "GET", route = routeOf(path)
-  try {
-    const r = await fetch(url, init)
-    recordEvent("api", r.ok, { operation, route, status: r.status, duration: Date.now() - at })
-    return r
-  } catch (e) { recordEvent("api", false, { operation, route, duration: Date.now() - at }); throw e }
 }
 const enc = encodeURIComponent
 function pathSegment(value:string) {
@@ -1416,7 +1426,7 @@ export function coreActionMayHaveExecuted(error:unknown):boolean { return !(erro
 export async function coreAction(c: Controller, action: CoreAction) {
   // Mihomo hub/route/upgrade.go: POST /upgrade uses the core's default channel,
   // downloads/replaces its executable and schedules a restart (not a version probe).
-  const paths = { upgrade: ["POST","/upgrade"], restart: ["POST","/restart"], reload: ["PUT","/configs?force=true"], geo: ["POST","/configs/geo"], dns: ["POST","/cache/dns/flush"], fakeip: ["POST","/cache/fakeip/flush"] }
+  const paths = { upgrade: ["POST","/upgrade"], restart: ["POST","/restart"], reload: ["PUT","/configs?force=true"], geo: ["POST","/configs/geo"], dns: ["POST","/cache/dns/flush"], fakeip: ["POST","/cache/fakeip/flush"] } as const
   const entry = paths[action]; if (!entry) throw new Error("不支持的核心动作")
   await http(await cc(c),entry[1],{method:entry[0],response:action==="upgrade"||action==="restart"?"ack":"empty", ...(action === "reload" ? {body:{}} : {})})
 }
@@ -1426,8 +1436,6 @@ export function isValidDnsQuery(name: string, type: string): boolean {
 export async function queryDNS(c: Controller, name: string, type: string) {
   if (!isValidDnsQuery(name, type)) throw new Error("域名或查询类型无效")
   const j = await http(await cc(c),`/dns/query?name=${enc(name)}&type=${enc(type)}`,{response:"dns"})
-  const uint=(v:unknown,max:number)=>typeof v==="number"&&Number.isInteger(v)&&v>=0&&v<=max
-  if(!uint(j.Status,4095)||("Answer" in j&&(!Array.isArray(j.Answer)||j.Answer.some((x:any)=>!x||typeof x!=="object"||typeof x.data!=="string"||!uint(x.TTL,4294967295)||!uint(x.type,65535)||x.type===0))))throw new ControllerHTTPError("DNS响应状态或答案结构异常")
   return { status: j.Status, answers: (j.Answer ?? []).map((x:any) => ({ data:x.data, type:x.type, ttl:x.TTL })) }
 }
 // Nikki semantics: OpenWrt-nikki 78e1a751, tools/nikki.js + view/nikki/{app,profile,mixin,editor}.js.
@@ -1760,6 +1768,9 @@ export async function dockerAction(c: Controller, id: string, action: "start" | 
   if (!["start","stop","restart"].includes(action)) throw new Error("容器动作无效")
   dockerBody(await ubus(c, "docker.container", action, { id, query: {} }))
 }
+function frpCommon(common:any):FrpInfo["common"] {
+  return { addr: String(common.server_addr ?? ""), port: String(common.server_port ?? ""), tls: common.tls_enable === "true" || common.tls_enable === "1", token: String(common.token ?? "") }
+}
 export async function loadFrp(c: Controller): Promise<FrpInfo> {
   const [rc, uci] = await Promise.all([ubus(c, "rc", "list", { name: "frpc" }), ubus(c, "uci", "get", { config: "frpc" })])
   const values: Record<string, any> = uci.values ?? {}, st = rc?.frpc ?? {}
@@ -1768,7 +1779,7 @@ export async function loadFrp(c: Controller): Promise<FrpInfo> {
   }))
   const common = values.common ?? {}
   return { running: !!st.running, enabled: !!st.enabled, server: common.server_addr ? joinHostPort(common.server_addr, common.server_port ?? "") : "", proxies,
-    common: { addr: String(common.server_addr ?? ""), port: String(common.server_port ?? ""), tls: common.tls_enable === "true" || common.tls_enable === "1", token: String(common.token ?? "") } }
+    common: frpCommon(common) }
 }
 export async function frpAction(c: Controller, action: "start" | "stop" | "restart") {
   if (!["start","stop","restart"].includes(action)) throw new Error("服务动作无效")
@@ -1784,6 +1795,9 @@ const okHost = (v: string) => {
 const okPort = (v: string) => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535
 type UciCall = (method:string, args?:any)=>Promise<any>
 const uciBusy = new Set<string>()
+export class UciSaveError extends Error {
+  constructor(readonly phase:"notCommitted"|"uncertain"|"restart", message:string) { super(message) }
+}
 async function uciSection(call:UciCall,section:string) {
   try { return await call("get",{section}) }
   catch(e) { if (ubusStatus(e,4)) return null; throw e }
@@ -1808,23 +1822,43 @@ async function uciCommit(c:Controller, config:"frpc"|"dockerd", mutate:(call:Uci
       if(staged){try{await call("revert")}catch{throw new Error("保存未完成且清理暂存失败，请检查设备")}}
       throw e
     }
-    // A lost commit reply may mean success: do not revert, replay, or restart.
-    await call("commit")
+    // Once commit has been sent even a timeout may mean success. Never revert or replay it.
     check()
-    await ubusRaw(c,sid,"rc","init",{name:config,action:"restart"})
+    try { await call("commit") }
+    catch { throw new UciSaveError("uncertain",`${config} 提交结果未确认，可能已保存。未发送重启，请返回刷新核实，勿重复提交。`) }
+    try {
+      check()
+      await ubusRaw(c,sid,"rc","init",{name:config,action:"restart"})
+    } catch { throw new UciSaveError("restart",`${config} 配置已提交，但重启未确认。请核实服务状态，必要时单独重启，勿重复提交。`) }
+  } catch(e) {
+    if(e instanceof UciSaveError)throw e
+    throw new UciSaveError("notCommitted",`${config} 本次未提交：${sanitizeErrorText(e)}`)
   } finally { uciBusy.delete(key) }
 }
-export async function saveFrpCommon(c: Controller, v: { addr: string; port: string; tls: boolean; token?: string }) {
+// Forms pass the snapshot from which editing started, not a later background refresh.
+// Compare only edited fields and never re-send untouched options (particularly credentials).
+export async function saveFrpCommon(c: Controller, v: { addr: string; port: string; tls: boolean; token?: string }, base?:FrpInfo["common"]) {
   if (!okHost(v.addr)) throw new Error("服务器地址无效"); if (!okPort(v.port)) throw new Error("服务器端口无效（1-65535）")
-  if (v.token !== undefined && !/^[\x21-\x7e]{0,128}$/.test(v.token)) throw new Error("Token 含非法字符")
-  const values: Record<string, string> = { server_addr: v.addr, server_port: v.port, tls_enable: v.tls ? "true" : "false" }
-  if (v.token) values.token = v.token
+  const changed=(["addr","port","tls","token"] as const).filter(k=>v[k]!==undefined && (!base||v[k]!==base[k]))
+  if(!changed.length)return
+  const token=changed.includes("token")?v.token:undefined
+  if (token !== undefined && !/^[\x21-\x7e]{0,128}$/.test(token)) throw new Error("Token 含非法字符")
+  const values: Record<string, string> = {}
+  if(changed.includes("addr"))values.server_addr=v.addr
+  if(changed.includes("port"))values.server_port=v.port
+  if(changed.includes("tls"))values.tls_enable=v.tls?"true":"false"
+  if(token)values.token=token
   await uciCommit(c,"frpc",async call=>{
     const common=await uciSection(call,"common")
-    if (!common) await call("add",{type:"conf",name:"common",values})
+    if(base){
+      if(common&&!isRecord(common.values))throw new Error("无法核验服务端配置，请返回刷新")
+      const current=frpCommon(common?.values??{})
+      if((!common&&(base.addr||base.port||base.token||base.tls))||changed.some(k=>current[k]!==base[k]))throw new Error("服务端配置已改变，请返回刷新后重新编辑")
+    }
+    if (!common) await call("add",{type:"conf",name:"common",values:{tls_enable:v.tls?"true":"false",...values}})
     else {
-      await call("set",{section:"common",values})
-      if(v.token==="" && (!common.values || "token" in common.values))await call("delete",{section:"common",options:["token"]})
+      if(Object.keys(values).length)await call("set",{section:"common",values})
+      if(token==="" && (!common.values || "token" in common.values))await call("delete",{section:"common",options:["token"]})
     }
   })
 }
@@ -1833,31 +1867,50 @@ export async function saveFrpProxy(c: Controller, p: { id?: string; name: string
   if (!okHost(p.local_ip)) throw new Error("本地 IP 无效"); if (!okPort(p.local_port) || !okPort(p.remote_port)) throw new Error("端口无效（1-65535）")
   const values = { name: p.name, type: p.type, local_ip: p.local_ip, local_port: p.local_port, remote_port: p.remote_port }
   if (p.id !== undefined && (!okName(p.id) || p.id === "common")) throw new Error("规则标识无效")
-  await uciCommit(c,"frpc",call=>p.id ? call("set",{section:p.id,values}) : call("add",{type:"conf",values}))
+  await uciCommit(c,"frpc",async call=>{
+    if(p.id){await call("set",{section:p.id,values});return}
+    // Also protect a fresh form opened after an earlier commit reply was lost.
+    const current=(await call("get")).values
+    if(!isRecord(current)||!Object.values(current).every(isRecord))throw new Error("无法核验现有穿透规则，请刷新后重试")
+    if(Object.values(current).some((v:any)=>v.name===p.name))throw new Error("同名穿透规则已存在，请返回核实或编辑现有规则")
+    await call("add",{type:"conf",values})
+  })
 }
 export async function deleteFrpProxy(c: Controller, id: string) {
   if (!okName(id) || id === "common") throw new Error("规则标识无效")
   await uciCommit(c,"frpc",call=>call("delete",{section:id}))
 }
-export async function loadDockerSettings(c: Controller): Promise<DockerSettings> {
-  const v = (await ubus(c, "uci", "get", { config: "dockerd" })).values ?? {}, g = v.globals ?? {}, p = v.proxies ?? {}
+function dockerSettings(v:any):DockerSettings {
+  if(!isRecord(v)||!isRecord(v.globals)||(v.proxies!==undefined&&!isRecord(v.proxies)))throw new Error("无法核验 Docker 参数，请返回刷新")
+  const g=v.globals,p=v.proxies??{}
   return { logLevel: String(g.log_level ?? ""), httpProxy: String(p.http_proxy ?? ""), httpsProxy: String(p.https_proxy ?? ""), noProxy: String(p.no_proxy ?? ""), dataRoot: String(g.data_root ?? "") }
 }
-export async function saveDockerSettings(c: Controller, s: { logLevel: string; httpProxy: string; httpsProxy: string; noProxy: string }) {
-  if (!["debug", "info", "warn", "error", "fatal"].includes(s.logLevel)) throw new Error("日志级别无效")
+export async function loadDockerSettings(c: Controller): Promise<DockerSettings> {
+  return dockerSettings((await ubus(c, "uci", "get", { config: "dockerd" })).values)
+}
+type DockerOptions=Omit<DockerSettings,"dataRoot">
+export async function saveDockerSettings(c: Controller, s: DockerOptions, base?:DockerOptions) {
+  const changed=(["logLevel","httpProxy","httpsProxy","noProxy"] as const).filter(k=>!base||s[k]!==base[k])
+  if(!changed.length)return
+  if (changed.includes("logLevel")&&!["debug", "info", "warn", "error", "fatal"].includes(s.logLevel)) throw new Error("日志级别无效")
   const url = (x: string) => x === "" || /^https?:\/\/[^\s'"`$;&|<>]+$/.test(x)
-  if (!url(s.httpProxy) || !url(s.httpsProxy)) throw new Error("代理地址需为空或 http(s):// 开头且不含空格/特殊符号")
-  if (!/^[A-Za-z0-9.,:/_-]*$/.test(s.noProxy)) throw new Error("no_proxy 含非法字符")
-  const proxies: Record<string, string> = {}, drop: string[] = []
-  for (const [k, v] of [["http_proxy", s.httpProxy], ["https_proxy", s.httpsProxy], ["no_proxy", s.noProxy]]) v ? proxies[k] = v : drop.push(k)
+  if (changed.includes("httpProxy")&&!url(s.httpProxy)||changed.includes("httpsProxy")&&!url(s.httpsProxy)) throw new Error("代理地址需为空或 http(s):// 开头且不含空格/特殊符号")
+  if (changed.includes("noProxy")&&!/^[A-Za-z0-9.,:/_-]*$/.test(s.noProxy)) throw new Error("no_proxy 含非法字符")
   await uciCommit(c,"dockerd",async call=>{
-    const existing=await uciSection(call,"proxies")
-    await call("set",{section:"globals",values:{log_level:s.logLevel}})
+    const v=(await call("get")).values,current=dockerSettings(v)
+    if(base&&changed.some(k=>current[k]!==base[k]))throw new Error("正在编辑的 Docker 参数已改变，请返回刷新后重新编辑")
+    const proxies: Record<string, string> = {}, drop: string[] = []
+    for (const [field,key] of [["httpProxy","http_proxy"],["httpsProxy","https_proxy"],["noProxy","no_proxy"]] as const) {
+      if(!changed.includes(field))continue
+      if(s[field])proxies[key]=s[field]
+      else if(v.proxies&&key in v.proxies)drop.push(key)
+    }
+    if(changed.includes("logLevel"))await call("set",{section:"globals",values:{log_level:s.logLevel}})
     if (Object.keys(proxies).length) {
-      if(existing)await call("set",{section:"proxies",values:proxies})
+      if(v.proxies)await call("set",{section:"proxies",values:proxies})
       else await call("add",{type:"proxies",name:"proxies",values:proxies})
     }
-    if(drop.length && existing)await call("delete",{section:"proxies",options:drop})
+    if(drop.length)await call("delete",{section:"proxies",options:drop})
   })
 }
 export async function saveContainerPolicy(c: Controller, id: string, name: string) {
@@ -1942,7 +1995,7 @@ function parsePkgs(text: string, installed: boolean): Pkg[] {
   try { arr = JSON.parse(text) } catch { throw new Error("软件包列表格式无法识别") }
   if (!Array.isArray(arr) || arr.some(x=>typeof x?.name!=="string"||!x.name)) throw new Error("软件包列表格式无法识别")
   return arr.map((x: any): Pkg => ({
-    name: String(x.name ?? ""), version: String(x.version ?? ""), size: num(installed ? x["installed-size"] : x["file-size"]),
+    name: String(x.name ?? ""), version: typeof x.version === "string" ? x.version : "", size: num(installed ? x["installed-size"] : x["file-size"]),
     desc: String(x.description ?? "").slice(0, 400), installed,
   })).filter(x => x.name)
 }
@@ -1971,9 +2024,35 @@ export async function loadAvailablePkgs(c: Controller, force = false): Promise<P
   availableCache[key] = { at: Date.now(), list }
   return list
 }
+// No solver result is supplied by list-available. Only compare plain numeric releases,
+// opkg epochs and numeric -N/-rN revisions. Do not guess prerelease, hash or vendor order.
+function newerPackageVersion(installed:string, candidate:string):boolean {
+  const numeric=/^(?:(\d+):)?(\d+(?:\.\d+)*)(?:-(r?)(\d+))?$/
+  const a=numeric.exec(installed),b=numeric.exec(candidate)
+  if(!a||!b)return false
+  const left=[a[1]??"0",...a[2].split(".")], right=[b[1]??"0",...b[2].split(".")]
+  for(let i=0;i<Math.min(left.length,right.length);i++){
+    const x=left[i],y=right[i]
+    if(x===y)continue
+    // apk can order zero-prefixed components as strings rather than integers.
+    if(i>1 && (x.startsWith("0")||y.startsWith("0")) && y<=x)return false
+    return Number.isSafeInteger(+x)&&Number.isSafeInteger(+y)&&+y>+x
+  }
+  if(left.length!==right.length)return right.length>left.length
+  if(a[3]!==undefined&&b[3]!==undefined&&a[3]!==b[3])return false
+  const old=Number(a[4]??0),next=Number(b[4]??0)
+  return Number.isSafeInteger(old)&&Number.isSafeInteger(next)&&next>old
+}
 export function upgradablePkgs(installed: Pkg[], available: Pkg[]): Pkg[] {
-  const av = new Map(available.map(p => [p.name, p.version]))
-  return installed.filter(p => { const v = av.get(p.name); return !!v && v !== p.version }).map(p => ({ ...p, upgradeTo: av.get(p.name) }))
+  // The actual upgrade command names a package, not a feed or a version.
+  const av = new Map<string,string>()
+  for(const p of available)av.set(p.name,av.has(p.name)&&av.get(p.name)!==p.version?"":p.version)
+  const updates:Pkg[]=[]
+  for(const p of installed){
+    const version=av.get(p.name)
+    if(version&&version!==p.version&&newerPackageVersion(p.version,version))updates.push({...p,upgradeTo:version})
+  }
+  return updates
 }
 export function filterPkgs(list: Pkg[], q: string, limit = 100, offset = 0): { items: Pkg[]; total: number } {
   const k = q.trim().toLowerCase()

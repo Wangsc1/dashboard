@@ -121,6 +121,17 @@ function mock(pages,extras={}){
   }
   unmount();assert.equal(sceneListeners.size,0)
  })
+ await test('IPFinal 隐私遮罩处理标点、IPv6 标签、映射地址与端口，关闭时原样保留',()=>{
+  const {finalText}=load('ip-final'),mask=v=>finalText(v,true)
+  for(const [a,b] of [
+   ['IP:2001:db8:0:1:2:3:4:5','IP:2001:0db8:0000:0001::/64'],
+   ['IPv6:2001:db8::1','IPv6:2001:0db8:0000:0000::/64'],
+   ['IP:2001:db8::1, [2001:db8::7]:443','IP:2001:0db8:0000:0000::/64, [2001:0db8:0000:0000::/64]:443'],
+   ['地址：2001:DB8::ff%en0','地址：2001:0db8:0000:0000::/64%en0'],
+   ['IP:203.0.113.8:8080','IP:203.0.x.x:8080'],['[::ffff:192.0.2.1]:8080','[IPv6 已隐藏]:8080'],
+   ['01:23:45 · 50% · AS64512','01:23:45 · 50% · AS64512']
+  ]){assert.equal(mask(a),b,a);assert.equal(finalText(a,false),a)}
+ })
  await test('AI 逐服务出口 IP、接入节点和纯净度：同 IP 复用，地址不符拒收，支持隐藏、取消和未知',async()=>{
   const normal=context.WebViewController,urls=[];let disposed=0,wrong=false,late
   const v6='2001:db8:1:2::9',v4='203.0.113.29'

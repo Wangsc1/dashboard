@@ -74,17 +74,19 @@ export class ConnectionHistory {
 // so a retained selected page does not stay logically hidden until a tab change.
 export class SceneVisibility {
   static readonly ORDER_WINDOW = 500
-  private sceneActive = true; private leftAt = -Infinity; private hiddenAt = -Infinity; private sceneHidden = false
+  private sceneActive = true; private hiddenAt = -Infinity; private sceneHidden = false
   /** Returns whether the page should become hidden. */
   disappear(at: number): boolean {
-    if (!this.sceneActive || at - this.leftAt <= SceneVisibility.ORDER_WINDOW) { this.sceneHidden = true; return false }
+    // A completed inactive/active cycle cannot explain a new navigation hide.
+    if (!this.sceneActive) { this.sceneHidden = true; return false }
     this.hiddenAt = at; return true
   }
   appear() { this.sceneHidden = false; this.hiddenAt = -Infinity }
   /** Returns true when a scene-caused logical hide must be restored. */
   scene(active: boolean, at: number): boolean {
     if (!active) {
-      if (this.sceneActive) { this.leftAt = at; if (at - this.hiddenAt <= SceneVisibility.ORDER_WINDOW) this.sceneHidden = true }
+      // The scene callback itself can arrive slightly after the native hide.
+      if (this.sceneActive && at - this.hiddenAt <= SceneVisibility.ORDER_WINDOW) this.sceneHidden = true
       this.sceneActive = false; return false
     }
     this.sceneActive = true

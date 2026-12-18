@@ -227,39 +227,51 @@ function NestedDelayRow({ icon }: { icon: any }) {
   return <HStack spacing={12} padding={{ vertical: 12 }}>{icon}<Toggle title="套嵌代理组延迟" value={p.nestedDelay} onChanged={(v: boolean) => update({ nestedDelay: v })} frame={{ height: 31 }} /></HStack>
 }
 
+const finishingConfigWrites = new Map<string, Promise<void>>()
 function useKernelConfigSession(c: Controller) {
   // One source-scoped session owns drafts and a serial, latest-value queue.
   // Native callbacks may outlive their render; never read their captured state.
   type Edit = { value: any; revision: number }
-  type Session = { refreshId: number; source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
+  type Session = { work?: Promise<void>; uncertain: Set<string>; refreshId: number; source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
   const [holder] = useState<{ current: Session | null }>({ current: null })
   const [, redraw] = useState(0)
   const source = JSON.stringify(c) + controllerSecretTag(c)
-  if (holder.current?.source !== source) holder.current = { refreshId: 0, source, controller: { ...c }, active: true, cfg: cachedKernelConfig(c), dirty: {}, revisions: {}, pending: new Map(), errors: {}, loading: true, saving: false }
+  if (holder.current?.source !== source) holder.current = { refreshId: 0, uncertain: new Set(), source, controller: { ...c }, active: true, cfg: cachedKernelConfig(c), dirty: {}, revisions: {}, pending: new Map(), errors: {}, loading: true, saving: false }
   const session = holder.current!
-  const current = () => session.active && holder.current === session
+  const sameSource = () => holder.current === session && session.source === JSON.stringify(session.controller) + controllerSecretTag(session.controller)
+  const current = () => session.active && sameSource()
   const paint = () => { if (current()) redraw(n => n + 1) }
   useEffect(() => {
-    void (async () => {
+    const previous = finishingConfigWrites.get(source)
+    session.work = (async () => {
+      if (previous) await previous
+      if (!sameSource() || (!session.active && !session.pending.size)) return
       // A same-source cached copy is only a first frame; the fresh result replaces it but never the user's drafts.
-      try { const result = await loadConfig(session.controller); if (current()) session.cfg = result }
+      try { const result = await loadConfig(session.controller); if (sameSource()) session.cfg = result }
       catch {
-        if (current()) {
+        if (sameSource()) {
           session.errors.load = "读取内核配置失败，请检查控制器连接与权限后重新进入此页"
           session.cfg = null; session.pending.clear(); forgetKernelConfig(session.controller)
         }
       }
-      finally { if (current()) { session.loading = false; paint(); if (session.pending.size) void drain() } }
+      finally { if (sameSource()) { session.loading = false; paint(); if (session.pending.size) await drain() } }
     })()
-    return () => { session.active = false; session.pending.clear() }
+    return () => {
+      session.active = false
+      // Only committed edits survive navigation. A reopened page must read after these writes.
+      const work = session.work
+      if (!work || !sameSource() || (!session.saving && !session.pending.size)) return
+      finishingConfigWrites.set(source, work)
+      void work.finally(() => { if (finishingConfigWrites.get(source) === work) finishingConfigWrites.delete(source) })
+    }
   }, [session])
   const provided = (key: string) => key === "tun" ? typeof session.cfg?.tun?.enable === "boolean" : key === "tun.stack" ? typeof (session.cfg as any)?.tun?.stack === "string" : (session.cfg as any)?.[key] !== undefined
   async function drain() {
-    if (!current() || session.loading || session.saving) return
+    if (!sameSource() || session.loading || session.saving) return
     session.refreshId++
     session.saving = true; session.tunSaving = false; paint()
     try {
-      while (current() && session.pending.size) {
+      while (sameSource() && session.pending.size) {
         const batch = new Map(session.pending); session.pending.clear()
         const patch: any = {}
         for (const [key, edit] of batch) {
@@ -270,7 +282,7 @@ function useKernelConfigSession(c: Controller) {
           }
           const previous = key === "tun" ? session.cfg?.tun?.enable : key === "tun.stack" ? (session.cfg as any)?.tun?.stack : (session.cfg as any)?.[key]
           const next = key === "tun" ? edit.value.enable : edit.value
-          if (next !== previous) patch[key] = edit.value
+          if (next !== previous || session.uncertain.has(key)) patch[key] = edit.value
         }
         if ("tun.stack" in patch && !("tun" in patch) && typeof session.cfg?.tun?.enable === "boolean") {
           patch.tun = { enable: session.cfg.tun.enable }
@@ -280,14 +292,15 @@ function useKernelConfigSession(c: Controller) {
           // "saving" hint; other fields keep it, failure notices unchanged.
           session.tunSaving = Object.keys(patch).every(k => k === "tun" || k === "tun.stack") && Object.keys(patch).length > 0
           if (Object.keys(patch).length) await patchConfig(session.controller, patch)
-          if (!current()) return
+          if (!sameSource()) return
+          for (const key of batch.keys()) session.uncertain.delete(key)
           // TUN writes change kernel-side defaults (stack etc.) beyond the patch
           // body; a silent re-read keeps tun fields reflecting the real kernel.
           if (patch.tun || "tun.stack" in patch) {
             try {
               const fresh = await loadConfig(session.controller)
-              if (current()) { session.cfg = fresh; for (const [key, edit] of batch) if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }; paint(); continue }
-            } catch { if (!current()) return }
+              if (sameSource()) { session.cfg = fresh; for (const [key, edit] of batch) if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }; paint(); continue }
+            } catch { if (!sameSource()) return }
           }
           const { "tun.stack": nextStack, tun: nextTun, ...restPatch } = patch
           session.cfg = {
@@ -305,12 +318,15 @@ function useKernelConfigSession(c: Controller) {
             if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }
           }
         } catch {
-          if (!current()) return
-          for (const key of batch.keys()) session.errors[key] = "保存失败；改动已保留，请再次选择或结束编辑重试"
+          if (!sameSource()) return
+          for (const key of batch.keys()) {
+            session.uncertain.add(key)
+            session.errors[key] = "保存失败；改动已保留，请再次选择或结束编辑重试"
+          }
         }
         session.tunSaving = false;paint()
       }
-    } finally { if (current()) { session.saving = false; paint() } }
+    } finally { if (sameSource()) { session.saving = false; paint() } }
   }
   function commit(key: string) {
     if (!current() || !session.cfg || !provided(key) || !(key in session.dirty)) return
@@ -323,7 +339,8 @@ function useKernelConfigSession(c: Controller) {
     catch (e: any) { session.errors[key] = String(e.message); paint(); return }
     delete session.errors[key]
     session.pending.set(key, { value, revision: session.revisions[key] })
-    void drain(); paint()
+    if (!session.loading && !session.saving) session.work = drain()
+    paint()
   }
   function change(key: string, value: any, immediate = true) {
     if (!current() || !session.cfg || !provided(key)) return
