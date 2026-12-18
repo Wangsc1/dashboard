@@ -3,6 +3,7 @@ declare module "scripting" {
   const x: any
   // Official views/charts and view_modifiers/chart_mark_props.
   export const Chart:any, LineChart:any, AreaChart:any;
+  export function WebView(props:{controller:WebViewController;frame?:{maxWidth:string;height:number}}):any;
   export const Map:any, MapCircle:any, MapCompass:any, MapScaleView:any, Marker:any;
   export const Device: {networkInterfaces():Record<string,{isInternal:boolean;address:string;family:string}[]>;screen:{width:number;height:number;scale:number};colorScheme:"light"|"dark"};
   export const GeometryReader: any, gradient: any, Divider:any;
@@ -53,3 +54,10 @@ declare var UIGlass: {regular():any;clear():any;identity():any};
 
 declare const MapCameraPosition: {region(o:{center:{latitude:number;longitude:number};span:{latitudeDelta:number;longitudeDelta:number}}):unknown}
 declare const Safari: { openURL(url:string):Promise<boolean>; present(url:string,fullscreen?:boolean):Promise<void> }
+
+declare class WebViewController {
+  constructor(options?:{ephemeral?:boolean});
+  loadURL(url:string):Promise<boolean>;
+  evaluateJavaScript<T>(javascript:string):Promise<T>;
+  dispose():void;
+}

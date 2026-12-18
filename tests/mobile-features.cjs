@@ -144,7 +144,7 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   respondMap(1);await pendingMap;assert.equal(openedURLs.length,launchCount);delete context.Dialog.actionSheet
   responder=()=>({body:{success:false}});await button(t,'重新检测').props.action();t=render(pages.PhoneExitPage,{});assert.ok(text(t).includes('未获取到有效结果'))
   let release;const wait=new Promise(r=>release=r);responder=()=>({wait,body:{success:true,ip:'203.0.113.8'}});const pending=button(t,'检测出口 IP').props.action();t.props.onDisappear();release();await pending
-  t.props.onAppear();assert.ok(text(address(draw())).includes('—'));unmount();const reopened=draw();assert.ok(button(reopened,'隐藏 IP'));button(reopened,'隐藏 IP').props.action();unmount();pref.savePreferences({headersEnabled:false})
+  t.props.onAppear();assert.ok(text(address(draw())).includes('待检测'));assert.ok(!text(draw()).includes('203.0.113.8'));unmount();const reopened=draw();assert.ok(button(reopened,'隐藏 IP'));button(reopened,'隐藏 IP').props.action();unmount();pref.savePreferences({headersEnabled:false})
  })
  console.log(count+' mobile feature groups passed')
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>unmount())

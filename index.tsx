@@ -1057,11 +1057,7 @@ function HomeLayoutPage() {
   return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline"
     scrollDisabled={drag !== null} onAppear={() => { touch.visible = true }} onDisappear={() => { touch.visible = false; cancel() }}>
     <VStack alignment="leading" spacing={9} padding={{horizontal:16,top:18,bottom:24}}>
-      <HStack padding={{horizontal:14}}>
-        <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">排列顺序</Text>
-        <Spacer/>
-        <Text font={12} foregroundStyle="secondaryLabel" monospacedDigit>{`${rows.length} 行`}</Text>
-      </HStack>
+      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{horizontal:14}}>排列顺序</Text>
       <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
         {rows.map(({ id, cards }, index) => {
           const title = cards.map(card => HOME_TITLES[card]).join(" · ")
@@ -1088,11 +1084,7 @@ function HomeLayoutPage() {
           </ZStack>
         })}
       </VStack>
-      <HStack padding={{horizontal:14,top:14}}>
-        <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">显示卡片</Text>
-        <Spacer/>
-        <Text font={12} foregroundStyle="secondaryLabel" monospacedDigit>{`${cards.length-homeLayout.hidden.length} / ${cards.length}`}</Text>
-      </HStack>
+      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{horizontal:14,top:14}}>显示卡片</Text>
       <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
         {cards.map((id,index) => {
           const visible = !homeLayout.hidden.includes(id)

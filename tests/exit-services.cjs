@@ -87,9 +87,9 @@ function mock(pages,extras={}){
  await test('出口 IP 页面整合：初始零请求、分组、全部、计数、失败隔离和取消',async()=>{
   const draw=()=>render(pages.PhoneExitPage,{}),go=(t,title)=>button(t,title).props.action(),tool=(t,title)=>button(t.props.toolbar.topBarTrailing,title).props.action()
   calls.length=0;mock(demo);const first=render(pages.PhoneExitPage,{},true);await flush();first.props.onAppear();assert.equal(calls.length,0)
-  const sections=nodes(first,'Section');assert.equal(sections.length,4);assert.ok(sections.every(s=>!s.props.footer))
-  assert.ok(text(sections[2]).includes('流媒体连通性'));assert.ok(text(sections[3]).includes('AI 服务连通性'))
-  assert.equal(sections[2].props.children[1].props.children.length,3);assert.equal(sections[3].props.children[1].props.children.length,2)
+  const sections=nodes(first,'Section');assert.equal(sections.length,5);assert.ok(sections.every(s=>!s.props.footer))
+  assert.ok(text(sections[3]).includes('流媒体连通性'));assert.ok(text(sections[4]).includes('AI 服务连通性'))
+  assert.equal(sections[3].props.children[1].props.children.length,3);assert.equal(sections[4].props.children[1].props.children.length,2)
   assert.ok(!/DeepSeek|Perplexity|隐私模式/.test(text(first)))
   for(const s of list)assert.ok(text(first).includes(s.name))
   await go(first,'检测流媒体连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 6 / 6'));assert.ok(text(draw()).includes('匿名配置'))
@@ -100,6 +100,12 @@ function mock(pages,extras={}){
   const status=nodes(draw(),'Section')[1];assert.ok(text(status).includes('网络状态'));await go(status,'检测网络状态')
   assert.deepEqual(calls.map(c=>c.url),['https://ipwho.is/','https://ip.3322.net/'])
   const updated=text(draw());for(const value of ['203.0.x.x','已连接','原生 · 非家宽','48%','可用 6 / 6','可用 1 / 4'])assert.ok(updated.includes(value),value)
+  const groups=nodes(draw(),'Section'),track=nodes(groups[1],'GeometryReader')[0].props.children[0]({size:{width:100}})
+  const risk=nodes(track,'RoundedRectangle')[1];assert.equal(risk.props.frame.width,48);assert.equal(risk.props.fill,'systemOrange')
+  for(const g of groups.slice(3))for(const row of g.props.children[1].props.children){
+   assert.equal(row.props.children.length,2)
+   for(const tile of row.props.children){assert.ok(text(tile).includes('HTTP '));assert.ok(text(tile).includes(' ms'))}
+  }
   for(const mode of ['cancel','background','leave']){
    let release;const wait=new Promise(r=>release=r);mock(Object.fromEntries(list.map(s=>[s.id,{wait}])));calls.length=0
    const old=draw(),task=go(old,'检测流媒体连通性');await flush();assert.equal(calls.length,6);await go(old,'检测AI 服务连通性');assert.equal(calls.length,6)
@@ -107,6 +113,38 @@ function mock(pages,extras={}){
    mock(demo);const retry=go(draw(),'检测流媒体连通性');tool(stale,'取消');await retry;assert.ok(text(draw()).includes('匿名配置'));release();await task;assert.ok(text(draw()).includes('匿名配置'));assert.equal(calls.length,13)
   }
   unmount();assert.equal(sceneListeners.size,0)
+ })
+ await test('IPFinal 在出口页内独立展开，切换四项不重复加载，失败、收起、切后台和离页安全释放',async()=>{
+  const urls=[],targets=[],normal=context.WebViewController
+  let disposed=0,ok=true,ctrl,late,ready=true
+  context.WebViewController=class{
+   constructor(options){assert.deepEqual(clone(options),{ephemeral:true});ctrl=this}
+   async loadURL(...args){urls.push(args);if(late)await late;return ok}
+   async evaluateJavaScript(script){
+    const doc={head:{append(){}},getElementById:()=>null,createElement:()=>({}),querySelector:()=>({querySelector:id=>{targets.push(id);return ready}})}
+    return vm.runInNewContext('(function(){'+script+'})()',{location:{origin:'https://ipfinal.com',pathname:'/'},document:doc,window:{scrollTo(){}}})
+   }
+   dispose(){disposed++}
+  }
+  try{
+   const draw=()=>render(pages.PhoneExitPage,{}),card=()=>nodes(draw(),'Section')[2],check=()=>button(card(),'检测 IPFinal').props.action(),web=()=>nodes(card(),'WebView')[0]
+   const pick=id=>nodes(card(),'Picker')[0].props.onChanged(id)
+   const t=render(pages.PhoneExitPage,{},true);await flush();t.props.onAppear();assert.equal(ctrl,undefined)
+   assert.ok(text(card()).includes('完整 IP'));assert.equal(nodes(t,'NavigationLink').length,0);assert.equal(web(),undefined)
+   pick('sec-risk');assert.equal(urls.length,0);await check();assert.equal(web().props.controller,ctrl);assert.equal(targets[0],'#sec-risk')
+   for(const [id,title] of [['sec-info','IP 信息'],['sec-risk','风险检测'],['sec-bgp','BGP 拓扑'],['sec-net','网络检测']]){
+    assert.ok(text(card()).includes(title));ready=false;pick(id);await Promise.resolve();ready=true;await flush()
+    assert.equal(targets.at(-1),'#'+id);assert.equal(web().props.frame.height,id==='sec-bgp'?460:390)
+   }
+   assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.equal(nodes(draw(),'NavigationLink').length,0)
+   ready=false;pick('sec-bgp');await flush();assert.equal(web().props.frame.height,1)
+   ready=true;pick('sec-info');await flush();assert.equal(web().props.frame.height,390)
+   button(card(),'收起报告').props.action();assert.equal(disposed,1);assert.equal(web(),undefined)
+   ok=false;await check();assert.ok(text(card()).includes('加载失败'));assert.equal(disposed,2)
+   ok=true;await check();assert.ok(!text(card()).includes('加载失败'));emitScene('background');assert.equal(web(),undefined);assert.equal(disposed,3);emitScene('active')
+   let release;late=new Promise(resolve=>release=resolve);const pending=check();const before=targets.length;button(card(),'取消检测').props.action();release();await pending;assert.equal(targets.length,before);assert.equal(disposed,4)
+   await check();draw().props.onDisappear();assert.equal(web(),undefined);unmount();assert.equal(disposed,5)
+  }finally{context.WebViewController=normal}
  })
  console.log(count+' exit service groups passed; mock only')
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>unmount())

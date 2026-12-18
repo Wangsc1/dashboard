@@ -128,7 +128,8 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
      for(const row of switchRows){assert.equal(row.props.spacing,0);assert.equal(row.props.background,undefined);assert.equal(row.props.children[0].props.frame.minHeight,48)}
    }
    const checkLayout=(visible)=>{
-     assert.ok(text(form()).includes('5 行'));assert.ok(text(form()).includes(visible+' / 7'))
+     assert.ok(!text(form()).includes('5 行')&&!text(form()).includes(visible+' / 7'))
+     assert.equal(nodes(form(),'Toggle').filter(t=>t.props.value).length,visible)
      assert.ok(nodes(form(),'Divider').every(n=>n.props.padding.leading===40))
      const icons={cpu:'cpu',traffic:'arrow.up.arrow.down',resources:'rectangle.split.2x1',up:'arrow.up',down:'arrow.down',ram:'memorychip',load:'speedometer',disk:'internaldrive',connections:'link'}
      for(const row of groups().flatMap(g=>g.props.children)){
