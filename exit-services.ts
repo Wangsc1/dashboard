@@ -1,6 +1,4 @@
-import { Device } from "scripting"
-import { Conn, getActive, loadConnections, validExitAddress } from "./api"
-import { sourceKey } from "./dashboard-model"
+import { validExitAddress } from "./api"
 import { expanded } from "./exit-network"
 export type ServiceGroup = "media" | "ai"
 export interface Service {
@@ -15,7 +13,7 @@ export const EXIT_SERVICES:readonly Service[] = [
   {id:"prime",name:"Prime Video",group:"media",url:"https://www.primevideo.com/"},
   {id:"chatgpt",name:"ChatGPT",group:"ai",url:"https://chatgpt.com/",extra:"trace"},
   {id:"claude",name:"Claude",group:"ai",url:"https://claude.ai/",extra:"trace"},
-  {id:"gemini",name:"Gemini",group:"ai",url:"https://gemini.google.com/"},
+  {id:"gemini",name:"Gemini",group:"ai",url:"https://gemini.google.com/",extra:"trace"},
   {id:"grok",name:"Grok",group:"ai",url:"https://grok.com/",extra:"trace"},
 ]
 export interface ServiceCheck {
@@ -115,43 +113,6 @@ function publicAddress(value:string){
   if(!a||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&b===168||a===100&&b>=64&&b<=127)return ""
   return value
 }
-function addressOnly(raw:string){
-  const host=/^\[([^\]]+)\](?::\d+)?$/.exec(raw)?.[1]??raw.replace(/^(\d+(?:\.\d+){3}):\d+$/,"$1")
-  return host.replace(/^::ffff:(?=\d+\.)/i,"")
-}
-async function geminiRoute(signal:AbortController["signal"]){
-  const controller=getActive()
-  if(!controller||signal.aborted)return
-  const key=sourceKey(controller)
-  const local=new Set(Object.values(Device.networkInterfaces()).flat().filter(x=>!x.isInternal).map(x=>expanded(addressOnly(x.address.split("%")[0]))))
-  if(!local.size)return
-  const valid=()=>{
-    const active=getActive()
-    return !signal.aborted&&!!active&&sourceKey(active)===key
-  }
-  const matches=(x:Conn)=>{
-    const host=(x.info?.sniffHost||x.host).toLowerCase().replace(/\.$/,"")
-    return host==="gemini.google.com"&&x.dst.endsWith(":443")&&!!x.sourceIP&&local.has(expanded(addressOnly(x.sourceIP)))
-  }
-  const baseline=new Map((await loadConnections(controller,signal)).filter(matches).map(x=>[x.id,x.down+x.up]))
-  if(!valid())return
-  return async()=>{
-    if(!valid())return
-    const connections=await loadConnections(controller,signal)
-    if(!valid())return
-    let found=""
-    for(const x of connections){
-      if(!matches(x)||x.down+x.up<=(baseline.get(x.id)??-1))continue
-      const chain=x.chains??[],node=chain[chain.length-1]?.trim()
-      if(!node||/^(DIRECT|REJECT(?:-DROP)?|PASS|COMPATIBLE|BLOCK)$/i.test(node))return
-      const remote=publicAddress(addressOnly(x.info?.remoteDestination?.trim()||""))
-      if(!remote||/^(?:198\.(?:18|19)\.|192\.0\.0\.)/.test(remote)||expanded(remote)===expanded(addressOnly(x.dst)))return
-      if(found&&expanded(remote)!==expanded(found))return
-      found=remote
-    }
-    return found&&valid()?{ip:found,valid}:undefined
-  }
-}
 async function supplement(service:Service,signal:AbortController["signal"]):Promise<Partial<ServiceCheck>> {
   const config=service.extra==="spotify",url=config?spotifyConfig:service.url+"cdn-cgi/trace"
   const response=await fetch(url,{headers:{"Cache-Control":"no-cache"},timeout:6.5,signal,handleRedirect:async()=>null})
@@ -171,7 +132,7 @@ async function supplement(service:Service,signal:AbortController["signal"]):Prom
   const colo=field("colo"),ip=publicAddress(field("ip"))
   return {region:country(field("loc")),ip,node:/^[A-Z]{3}$/.test(colo)?colo:""}
 }
-async function probe(service:Service,signal:AbortController["signal"],onHeaders?:()=>void):Promise<ServiceCheck> {
+async function probe(service:Service,signal:AbortController["signal"]):Promise<ServiceCheck> {
   const started=Date.now()
   const ai=service.group==="ai"
   let final=service.url
@@ -193,7 +154,6 @@ async function probe(service:Service,signal:AbortController["signal"],onHeaders?
   }
   const status=response.status,ms=Math.max(0,Date.now()-started)
   final=response.url||final
-  if(sameSite(service,final)&&!signal.aborted)onHeaders?.()
   const limit=ai?(response.ok?(service.id==="gemini"?1048576:200000):0):1048576
   const {text,read}=await sample(response,limit)
   if(!sameSite(service,final))return {status,ms,state:"未知",reason:"站外重定向",source:"",region:""}
@@ -206,8 +166,8 @@ async function probe(service:Service,signal:AbortController["signal"],onHeaders?
     region=service.id==="disney"?country(response.headers.get("region")):pageRegion(service.id,text,final.replace(/^https:\/\/[^/]+/,""))
     if(region)source=service.id==="tiktok"?"服务区域":service.id==="gemini"?"页面区域":"站点地区"
   }
-  const detected=ai&&service.id!=="gemini"?publicAddress(response.headers.get("x-client-ip")?.trim()||""):""
-  const node=ai&&service.id!=="gemini"?/^[a-f0-9]+-([A-Z]{3})$/i.exec(response.headers.get("cf-ray")||"")?.[1]?.toUpperCase():undefined
+  const detected=ai?publicAddress(response.headers.get("x-client-ip")?.trim()||""):""
+  const node=ai?/^[a-f0-9]+-([A-Z]{3})$/i.exec(response.headers.get("cf-ray")||"")?.[1]?.toUpperCase():undefined
   return {status,ms,region,source,...classify(status,text,read),...(detected?{ip:detected}:{}),...(node?{node}:{})}
 }
 export async function inspectServices(group:ServiceGroup|"all",signal:AbortController["signal"],publish:(id:string,result:ServiceCheck)=>void,score?:(ip:string)=>Promise<number|undefined>) {
@@ -217,10 +177,7 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
     while(!signal.aborted){
       const service=queue.shift()
       if(!service)return
-      const observe=service.id==="gemini"?await geminiRoute(signal).catch(()=>undefined):undefined
-      if(signal.aborted)return
-      let reading:ReturnType<NonNullable<typeof observe>>|undefined
-      const result=await probe(service,signal,observe?()=>{reading=observe().catch(()=>undefined)}:undefined).catch(():ServiceCheck=>({state:"未知",status:null,ms:null,reason:"连接失败或超时",region:"",source:""}))
+      const result=await probe(service,signal).catch(():ServiceCheck=>({state:"未知",status:null,ms:null,reason:"连接失败或超时",region:"",source:""}))
       if(signal.aborted)return
       let current=result
       if(service.extra&&(service.extra==="trace"||!result.region)&&(service.group!=="ai"||result.status!==null)){
@@ -231,10 +188,6 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
         const source=result.region||!region?result.source:service.extra==="spotify"?"匿名配置":"同域观测"
         current={...result,region,source,ip:extra.ip||result.ip,node:extra.node||result.node}
       }
-      if(reading)publish(service.id,{...current,pending:"details"})
-      const route=reading?await reading:undefined
-      if(signal.aborted)return
-      if(route?.valid())current={...current,ip:route.ip}
       if(service.group==="ai"&&current.ip&&score&&!signal.aborted){
         const address=current.ip
         publish(service.id,{...current,pending:"score"})
@@ -242,7 +195,7 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
         if(!scores.has(key))scores.set(key,score(address).catch(()=>undefined))
         const purity=await scores.get(key)
         if(signal.aborted)return
-        current=route&&!route.valid()?result:{...current,purity}
+        current={...current,purity}
       }
       if(!signal.aborted)publish(service.id,current)
     }

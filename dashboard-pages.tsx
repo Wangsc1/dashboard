@@ -997,7 +997,6 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
   function cell(index:number){
     const item=services[index],result=results[item.id]
     const pending=active&&!result
-    const missing=item.id==="gemini"?"未匹配节点":"未提供"
     const detailsPending=pending||active&&result?.pending==="details"
     const scorePending=detailsPending||active&&result?.pending==="score"
     const {ip,node,purity}=result??{}
@@ -1021,10 +1020,10 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
           <Divider/>
           <Text font={11} foregroundStyle="secondaryLabel">出口 IP</Text>
           <Text font={12} fontWeight="medium" monospacedDigit foregroundStyle={ip?"label":"secondaryLabel"}
-            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{ip?displayExitIP(ip,privacy):detailsPending?"检测中…":missing}</Text>
-          {item.id!=="gemini"?<HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">节点</Text><Spacer minLength={0}/>
-            <Text font={12} fontWeight="medium" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>{node||(detailsPending?"检测中…":missing)}</Text>
-          </HStack>:null}
+            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{ip?displayExitIP(ip,privacy):detailsPending?"检测中…":"未提供"}</Text>
+          <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}}>节点</Text><Spacer minLength={0}/>
+            <Text font={12} fontWeight="medium" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>{node||(detailsPending?"检测中…":"未提供")}</Text>
+          </HStack>
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
             <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
               {band<0?(scorePending?"检测中…":ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
