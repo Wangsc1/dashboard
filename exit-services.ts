@@ -19,7 +19,7 @@ export const EXIT_SERVICES:readonly Service[] = [
 export interface ServiceCheck {
   state:"可用"|"受限"|"失败"|"未知"; status:number|null; ms:number|null; reason:string
   region:string; source:string
-  ip?:string; node?:string; purity?:number
+  ip?:string; node?:string; purity?:number; pending?:"details"|"score"
 }
 const countries=new Set(("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ "+
   "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR "+
@@ -30,6 +30,10 @@ const countries=new Set(("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB 
 function country(raw:unknown) {
   const code=typeof raw==="string"?raw.trim().toUpperCase():""
   return code==="UK"?"GB":countries.has(code)?code:""
+}
+export function regionFlag(value:string){
+  const code=country(value)
+  return code?String.fromCodePoint(0x1f1e6+code.charCodeAt(0)-65,0x1f1e6+code.charCodeAt(1)-65):""
 }
 function uniqueCode(text:string,pattern:RegExp) {
   let found=""
@@ -175,22 +179,24 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
       if(!service)return
       const result=await probe(service,signal).catch(():ServiceCheck=>({state:"未知",status:null,ms:null,reason:"连接失败或超时",region:"",source:""}))
       if(signal.aborted)return
-      publish(service.id,result)
       let current=result
       if(service.extra&&(service.extra==="trace"||!result.region)&&(service.group!=="ai"||result.status!==null)){
+        publish(service.id,{...result,pending:"details"})
         const extra:Partial<ServiceCheck>=await supplement(service,signal).catch(()=>({}))
         if(signal.aborted)return
         const region=result.region||extra.region||""
         const source=result.region||!region?result.source:service.extra==="spotify"?"匿名配置":"同域观测"
         current={...result,region,source,ip:extra.ip||result.ip,node:extra.node||result.node}
-        publish(service.id,current)
       }
       if(service.group==="ai"&&current.ip&&score&&!signal.aborted){
+        publish(service.id,{...current,pending:"score"})
         const key=expanded(current.ip)
         if(!scores.has(key))scores.set(key,score(current.ip).catch(()=>undefined))
         const purity=await scores.get(key)
-        if(!signal.aborted&&purity!=null)publish(service.id,{...current,purity})
+        if(signal.aborted)return
+        current={...current,purity}
       }
+      if(!signal.aborted)publish(service.id,current)
     }
   }
   await Promise.all(Array.from({length:6},worker))

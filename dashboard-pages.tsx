@@ -1,6 +1,6 @@
 import { LogCenterPage } from "./nikki-logs"
 import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, rankTransfers, transferValue } from "./dashboard-model"
-import { EXIT_SERVICES, ServiceCheck, ServiceGroup, inspectServices } from "./exit-services"
+import { EXIT_SERVICES, regionFlag, ServiceCheck, ServiceGroup, inspectServices } from "./exit-services"
 import { FinalReport, aiPurityReader, refreshConnectivity, finalSnapshot, parseFinalSnapshot, finalText } from "./ip-final"
 import { displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
 import { checkPhoneExit, ExitInfo, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
@@ -927,7 +927,7 @@ function exitHeading(title:string,icon:string,color:string,action?:{label:string
     </VStack>
     {action?<Button accessibilityLabel={action.accessibility} buttonStyle="plain" disabled={action.disabled} action={action.run}>
       <HStack spacing={5} foregroundStyle="systemBlue" padding={{horizontal:10,vertical:7}} background={<RoundedRectangle cornerRadius={11} fill={tintSurface("systemBlue")}/>}>
-        {action.label==="检测中…"?<ProgressView controlSize="mini"/>:<Image systemName="arrow.clockwise" font={12} fontWeight="semibold"/>}
+        {action.label==="检测中…"||action.label==="取消"?<ProgressView controlSize="mini"/>:<Image systemName="arrow.clockwise" font={12} fontWeight="semibold"/>}
         <Text font={12.5} fontWeight="semibold" lineLimit={1}>{action.label}</Text>
       </HStack>
     </Button>:null}
@@ -989,13 +989,17 @@ function exitMetric(icon:string,title:string,value:string,color:string){
   </HStack>
 }
 function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>,privacy:boolean){
-  const services=EXIT_SERVICES.filter(s=>s.group===group),active=busy==="all"||busy===group
+  const services=EXIT_SERVICES.filter(s=>s.group===group)
   const title=group==="media"?"流媒体连通性":"AI 服务连通性"
-  const done=services.filter(s=>results[s.id]).length,available=services.filter(s=>results[s.id]?.state==="可用").length
+  const done=services.filter(s=>results[s.id]&&!results[s.id].pending).length,available=services.filter(s=>results[s.id]?.state==="可用").length
+  const active=(busy==="all"||busy===group)&&done<services.length
   const count=active||done>0&&done<services.length?`已检测 ${done} / ${services.length}`:done?`可用 ${available} / ${services.length}`:`共 ${services.length} 项`
   function cell(index:number){
     const item=services[index],result=results[item.id]
     const pending=active&&!result
+    const missing=item.id==="gemini"&&result?.status!=null?"站点未返回":"未提供"
+    const detailsPending=pending||active&&result?.pending==="details"
+    const scorePending=detailsPending||active&&result?.pending==="score"
     const purity=result?.purity
     const band=purity==null?-1:finalStops.slice(1,6).filter(n=>purity>=n).length
     const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
@@ -1008,7 +1012,7 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
       </HStack>
       {result||active?<VStack alignment="leading" spacing={6}>
         <HStack spacing={5} frame={{minHeight:16}}>
-          <Image systemName="globe" font={11} foregroundStyle={result?.region?"systemBlue":"secondaryLabel"}/>
+          {result?.region?<Text font={14}>{regionFlag(result.region)}</Text>:null}
           {result?.region?<Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">{result.region}</Text>:null}
           <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{result?.source||(pending?"检测中…":"地区未知")}</Text>
         </HStack>
@@ -1023,13 +1027,13 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
           <Divider/>
           <Text font={11} foregroundStyle="secondaryLabel">出口 IP</Text>
           <Text font={12} fontWeight="medium" monospacedDigit foregroundStyle={result?.ip?"label":"secondaryLabel"}
-            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{result?.ip?displayExitIP(result.ip,privacy):active?"检测中…":"未提供"}</Text>
+            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{result?.ip?displayExitIP(result.ip,privacy):detailsPending?"检测中…":missing}</Text>
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">节点</Text><Spacer minLength={0}/>
-            <Text font={12} fontWeight="medium">{result?.node||(active?"—":"未提供")}</Text>
+            <Text font={12} fontWeight="medium">{result?.node||(detailsPending?"检测中…":missing)}</Text>
           </HStack>
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
             <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
-              {band<0?(active?"—":"未提供"):`${purity} · ${finalLevels[band]}`}
+              {band<0?(scorePending?"检测中…":result?.ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
             </Text>
           </HStack>
         </VStack>:null}
@@ -1171,17 +1175,21 @@ function finalNetwork(pings:string[][],privacy:boolean,refresh:()=>void,refreshi
   </>
 }
 function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
-  const [session]=useState(()=>({web:null as WebViewController|null,visit:0,ping:null as AbortController|null,
+  const [session]=useState(()=>({web:null as WebViewController|null,visit:0,ping:null as WebViewController|null,
     task:null as Promise<void>|null,resume:"" as ""|"report"|"ping"}))
   const [pings,setPings]=useState<string[][]|null>(null),[refreshing,setRefreshing]=useState(false)
-  function cancelPing(){const ping=session.ping;session.ping=null;ping?.abort()}
+  const [pingError,setPingError]=useState(false)
+  function cancelPing(){const ping=session.ping;session.ping=null;ping?.dispose()}
   async function refresh(){
     if(!visible()||session.task||session.ping)return
-    const req=new AbortController();session.ping=req;setRefreshing(true)
+    let ctrl:WebViewController|null=null
+    setPingError(false);setRefreshing(true)
     try{
-      const result=await refreshConnectivity(req.signal)
-      if(session.ping===req)setPings(result)
-    }finally{if(session.ping===req){session.ping=null;setRefreshing(false)}}
+      ctrl=new WebViewController({ephemeral:true});session.ping=ctrl
+      const result=await refreshConnectivity(ctrl,()=>session.ping===ctrl)
+      if(session.ping===ctrl)setPings(result)
+    }catch{if(session.ping===ctrl)setPingError(true)}
+    finally{if(session.ping===ctrl){cancelPing();setRefreshing(false)}}
   }
   const [expanded,setExpanded]=useState(false)
   const [report,setReport]=useState<FinalReport|null>(null),[tab,setTab]=useState<IPFinalID>("sec-info")
@@ -1209,7 +1217,7 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
     if(session.task)return session.task
     if(!visible())return Promise.resolve()
     const visit=++session.visit
-    cancelPing();setRefreshing(false)
+    cancelPing();setRefreshing(false);setPingError(false)
     if(!resuming){setPings(null);setReport(null);setExpanded(false)}
     setLoading(true);setNotice("")
     const task=readReport(visit,resuming).finally(()=>{
@@ -1243,13 +1251,14 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
   const visit=session.visit
   const ready=report&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.graph||report.origin||report.paths.length:(pings??report.pings).length)
   const card=<Section listRowBackground={panelRowBackground()}>
-    {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"取消":report?"重新检测":"检测",accessibility:loading?"取消检测":"检测 IPFinal",disabled:checkingAll&&!loading,run:loading?()=>{if(visit===session.visit)cancel()}:()=>load()},"IPFinal")}
+    {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"取消":report?"重新检测":"检测",accessibility:loading?"取消检测":"检测 IPFinal",disabled:checkingAll&&!loading,run:loading?()=>{if(visit===session.visit)cancel()}:()=>load()},loading?"IPFinal · 检测中…":"IPFinal")}
     <Picker title="IPFinal 检测项目" labelsHidden pickerStyle="segmented" value={tab} onChanged={setTab}>
       {ipFinalSections.map(([id,title])=><Text key={id} tag={id}>{title}</Text>)}
     </Picker>
     {notice?<Text font={12} foregroundStyle="secondaryLabel">{notice}</Text>:null}
     {loading&&!ready?<HStack><ProgressView controlSize="small"/><Text font={13} foregroundStyle="secondaryLabel">正在获取检测结果…</Text></HStack>:null}
     {report&&!loading&&!ready?<Text font={13} foregroundStyle="secondaryLabel">{report.reportError&&tab!=="sec-net"?"IPFinal 未返回 IP 报告":tab==="sec-bgp"&&report.graphError?"暂无可用的上游路径":"此项暂无数据"}</Text>:null}
+    {tab==="sec-net"&&pingError?<Text font={12} foregroundStyle="secondaryLabel">连通性刷新失败，请重试</Text>:null}
     {tab==="sec-net"?finalNetwork(pings??report?.pings??[],privacy,refresh,refreshing,loading):report&&ready?(
       tab==="sec-info"?finalInfo(report,privacy):tab==="sec-risk"?finalRisk(report,privacy,expanded,()=>setExpanded(v=>!v)):finalBGP(report,privacy)
     ):null}

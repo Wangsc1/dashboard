@@ -58,6 +58,7 @@ declare const Safari: { openURL(url:string):Promise<boolean>; present(url:string
 declare class WebViewController {
   constructor(options?:{ephemeral?:boolean});
   loadURL(url:string):Promise<boolean>;
+  loadHTML(html:string,baseURL?:string):Promise<boolean>;
   evaluateJavaScript<T>(javascript:string):Promise<T>;
   dispose():void;
 }

@@ -80,7 +80,7 @@ export function finalText(value:string,privacy:boolean){
 }
 
 const puritySnapshot=`
-if(location.origin!=="https://ipfinal.com"||location.pathname!=="/ip"||document.querySelector(".error-card"))return null;
+if(location.origin!=="https://ipfinal.com"||!["/ip","/ip/"].includes(location.pathname)||document.querySelector(".error-card"))return null;
 const info=document.querySelector("#sec-info");
 const ip=info?.querySelector(".hero-ip")?.textContent?.trim();
 const score=info?.querySelector(".score-big")?.textContent?.trim();
@@ -94,8 +94,8 @@ export function aiPurityReader(){
     const ctrl=new WebViewController({ephemeral:true})
     active.add(ctrl)
     try{
-      if(!await ctrl.loadURL("https://ipfinal.com/ip?q="+encodeURIComponent(ip)))return
-      for(let attempt=0;attempt<32&&active.has(ctrl);attempt++){
+      if(!await ctrl.loadURL("https://ipfinal.com/ip/?q="+encodeURIComponent(ip)))return
+      for(let attempt=0;attempt<80&&active.has(ctrl);attempt++){
         const raw=await ctrl.evaluateJavaScript<string|null>(puritySnapshot)
         if(raw===null||!active.has(ctrl))return
         if(raw){
@@ -125,24 +125,44 @@ const connectivityTargets=[
   ["X","https://abs.twimg.com/favicons/twitter.3.ico"],
   ["Netflix","https://assets.nflxext.com/us/ffe/siteui/common/icons/nficon2016.ico"],
 ]
-export async function refreshConnectivity(signal:AbortController["signal"]):Promise<Rows>{
-  async function measure(url:string){
-    const start=Date.now()
-    try{
-      const response=await fetch(url,{headers:{"Cache-Control":"no-cache"},timeout:3,signal,handleRedirect:async()=>null})
-      const ms=Math.max(0,Date.now()-start)
-      try{await response.body?.cancel()}catch{}
-      return ms
-    }catch{return -1}
-  }
-  await Promise.all(connectivityTargets.map(([,url])=>measure(url)))
-  return Promise.all(connectivityTargets.map(async([name,url])=>{
-    const samples:number[]=[]
-    for(let i=0;i<6&&!signal.aborted;i++){
-      const ms=await measure(url)
-      if(ms>=0)samples.push(ms)
+const browserTimings=`
+const targets=${JSON.stringify(connectivityTargets)};
+async function measure(url){
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),3000);
+  const start=performance.now();
+  try{
+    await fetch(url,{method:"GET",mode:"no-cors",cache:"no-store",signal:ctrl.signal});
+    return Math.round(performance.now()-start);
+  }catch{return -1}finally{clearTimeout(timer)}
+}
+window.dashboardTimings=null;
+(async()=>{
+  await Promise.all(targets.map(([,url])=>measure(url)));
+  const values=await Promise.all(targets.map(async([,url])=>{
+    const samples=[];
+    for(let i=0;i<6;i++){
+      const ms=await measure(url);
+      if(ms>=0)samples.push(ms);
     }
-    samples.sort((a,b)=>a-b)
-    return [name,samples.length?`${samples[Math.floor(samples.length/2)]} ms`:"超时"]
-  }))
+    samples.sort((a,b)=>a-b);
+    return samples.length?samples[Math.floor(samples.length/2)]:-1;
+  }));
+  window.dashboardTimings=JSON.stringify(values);
+})();
+return true;`
+
+export async function refreshConnectivity(ctrl:WebViewController,valid:()=>boolean):Promise<Rows>{
+  if(!await ctrl.loadHTML("<!doctype html><meta charset=utf-8><title>Network</title>")||!valid())throw Error()
+  await ctrl.evaluateJavaScript(browserTimings)
+  for(let i=0;i<110&&valid();i++){
+    const data=await ctrl.evaluateJavaScript<string|null>("return window.dashboardTimings;")
+    if(data){
+      const values=JSON.parse(data)
+      if(!Array.isArray(values)||values.length!==connectivityTargets.length||values.some(v=>!Number.isSafeInteger(v)||v< -1))throw Error()
+      return connectivityTargets.map(([name],index)=>[name,values[index]===-1?"超时":`${values[index]} ms`])
+    }
+    await new Promise<void>(resolve=>setTimeout(resolve,250))
+  }
+  throw Error()
 }
