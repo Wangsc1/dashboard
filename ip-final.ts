@@ -1,5 +1,5 @@
 import { validExitAddress } from "./api"
-import { displayExitIP } from "./exit-network"
+import { displayExitIP, expanded } from "./exit-network"
 
 export const finalSnapshot=String.raw`
 if(location.origin!=="https://ipfinal.com"||location.pathname!=="/")return null;
@@ -28,7 +28,6 @@ return JSON.stringify({done,reportError,graphError,ip:text(info,".hero-ip"),scor
  bounds:graph?.getAttribute("viewBox"),
  layout:all(graph,".node").map(el=>[text(el,".asn"),el.getAttribute("transform"),el.classList.contains("t-tier1")?"tier1":""]),
  edges:all(graph,".edges path").map(el=>[el.getAttribute("d"),el.classList.contains("peer")?"peer":"transit"]),
- nodes:all(graph,".node").map(el=>[text(el,".asn"),text(el,".name"),el.classList.contains("t-tier1")?"tier1":""]),
  pings:pings.map(el=>[text(el,".name"),text(el,".ms")])
 });`
 
@@ -71,13 +70,45 @@ export function parseFinalSnapshot(json:string){
     human:human?Number(human[2]):machine&&Number(machine[2])===100?0:null,
     factors:records(data.factors,4),lists:strings(data.lists),origin:/^AS\d+$/.test(origin)?origin:"",note,paths,
     graph:topology(data.bounds,records(data.layout,3),records(data.edges,2),origin),
-    nodes:records(data.nodes,3).filter(([as])=>/^AS\d+$/.test(as)),pings:records(data.pings,2),
+    pings:records(data.pings,2),
   }
 }
 export type FinalReport=ReturnType<typeof parseFinalSnapshot>
 export function finalText(value:string,privacy:boolean){
   if(!privacy)return value
   return value.replace(/(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-f]{0,4}:){2,7}[\da-f]{0,4}/gi,ip=>validExitAddress(ip)?displayExitIP(ip,true):ip)
+}
+
+const puritySnapshot=`
+if(location.origin!=="https://ipfinal.com"||location.pathname!=="/ip"||document.querySelector(".error-card"))return null;
+const info=document.querySelector("#sec-info");
+const ip=info?.querySelector(".hero-ip")?.textContent?.trim();
+const score=info?.querySelector(".score-big")?.textContent?.trim();
+return ip&&score?JSON.stringify([ip,score]):"";`
+
+export function aiPurityReader(){
+  const active=new Set<WebViewController>()
+  function release(ctrl:WebViewController){if(active.delete(ctrl))ctrl.dispose()}
+  async function score(ip:string){
+    if(!validExitAddress(ip))return
+    const ctrl=new WebViewController({ephemeral:true})
+    active.add(ctrl)
+    try{
+      if(!await ctrl.loadURL("https://ipfinal.com/ip?q="+encodeURIComponent(ip)))return
+      for(let attempt=0;attempt<32&&active.has(ctrl);attempt++){
+        const raw=await ctrl.evaluateJavaScript<string|null>(puritySnapshot)
+        if(raw===null||!active.has(ctrl))return
+        if(raw){
+          const [address,value]=strings(JSON.parse(raw))
+          if(address&&validExitAddress(address)&&expanded(address)===expanded(ip)&&/^\d{1,3}$/.test(value)&&Number(value)<=100)return Number(value)
+          return
+        }
+        await new Promise<void>(resolve=>setTimeout(resolve,500))
+      }
+      return undefined
+    }finally{release(ctrl)}
+  }
+  return {score,close:()=>{for(const ctrl of active)release(ctrl)}}
 }
 
 const connectivityTargets=[

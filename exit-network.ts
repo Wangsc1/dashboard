@@ -7,7 +7,7 @@ export function exitPrivacy() {
 export function saveExitPrivacy(value: boolean) {
   try { return Storage.set(PRIVACY_KEY,value) } catch { return false }
 }
-function expanded(ip: string) {
+export function expanded(ip: string) {
   if (!ip.includes(":")) return ip
   const [head,tail] = ip.toLowerCase().split("::")
   const left = head ? head.split(":") : [], right = tail ? tail.split(":") : []

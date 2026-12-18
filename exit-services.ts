@@ -1,3 +1,5 @@
+import { validExitAddress } from "./api"
+import { expanded } from "./exit-network"
 export type ServiceGroup = "media" | "ai"
 export interface Service {
   id:string; name:string; group:ServiceGroup; url:string; extra?:"spotify"|"trace"
@@ -17,6 +19,7 @@ export const EXIT_SERVICES:readonly Service[] = [
 export interface ServiceCheck {
   state:"可用"|"受限"|"失败"|"未知"; status:number|null; ms:number|null; reason:string
   region:string; source:string
+  ip?:string; node?:string; purity?:number
 }
 const countries=new Set(("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ "+
   "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR "+
@@ -99,17 +102,31 @@ async function sample(response:any,limit:number) {
   return {text,read}
 }
 const spotifyConfig="https://spclient.wg.spotify.com/signup/public/v1/account?validate=1"
-async function supplement(service:Service,signal:AbortController["signal"]) {
+function publicAddress(value:string){
+  if(!validExitAddress(value))return ""
+  if(value.includes(":"))return /^[23][0-9a-f]{3}:/i.test(value)?value:""
+  const [a,b]=value.split(".").map(Number)
+  if(!a||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&b===168||a===100&&b>=64&&b<=127)return ""
+  return value
+}
+async function supplement(service:Service,signal:AbortController["signal"]):Promise<Partial<ServiceCheck>> {
   const config=service.extra==="spotify",url=config?spotifyConfig:service.url+"cdn-cgi/trace"
   const response=await fetch(url,{headers:{"Cache-Control":"no-cache"},timeout:6.5,signal,handleRedirect:async()=>null})
   const type=response.headers.get("content-type")||""
   const {text,read}=await sample(response,config?65536:16384)
-  if(!read||!response.ok||response.url&&response.url!==url)return ""
-  if(config&&/^application\/json(?:;|$)/i.test(type)){
+  if(!read||!response.ok||response.url&&response.url!==url)return {}
+  if(config){
+    if(!/^application\/json(?:;|$)/i.test(type))return {}
     const data=JSON.parse(text)
-    return data?.status===1?country(data.country):""
+    return data?.status===1?{region:country(data.country)}:{}
   }
-  return !config&&/^text\/plain(?:;|$)/i.test(type)&&!/[<>]/.test(text)?uniqueCode(text,/^loc=([A-Za-z]{2})\r?$/gm):""
+  if(!/^text\/plain(?:;|$)/i.test(type)||/[<>]/.test(text))return {}
+  const field=(key:string)=>{
+    const values=text.split(/\r?\n/).filter(line=>line.startsWith(key+"="))
+    return values.length===1?values[0].slice(key.length+1).trim():""
+  }
+  const colo=field("colo"),ip=publicAddress(field("ip"))
+  return {region:country(field("loc")),ip,node:/^[A-Z]{3}$/.test(colo)?colo:""}
 }
 async function probe(service:Service,signal:AbortController["signal"]):Promise<ServiceCheck> {
   const started=Date.now()
@@ -145,9 +162,12 @@ async function probe(service:Service,signal:AbortController["signal"]):Promise<S
     region=service.id==="disney"?country(response.headers.get("region")):pageRegion(service.id,text,final.replace(/^https:\/\/[^/]+/,""))
     if(region)source=service.id==="tiktok"?"服务区域":service.id==="gemini"?"页面区域":"站点地区"
   }
-  return {status,ms,region,source,...classify(status,text,read)}
+  const detected=ai?publicAddress(response.headers.get("x-client-ip")?.trim()||""):""
+  const node=ai?/^[a-f0-9]+-([A-Z]{3})$/i.exec(response.headers.get("cf-ray")||"")?.[1]?.toUpperCase():undefined
+  return {status,ms,region,source,...classify(status,text,read),...(detected?{ip:detected}:{}),...(node?{node}:{})}
 }
-export async function inspectServices(group:ServiceGroup|"all",signal:AbortController["signal"],publish:(id:string,result:ServiceCheck)=>void) {
+export async function inspectServices(group:ServiceGroup|"all",signal:AbortController["signal"],publish:(id:string,result:ServiceCheck)=>void,score?:(ip:string)=>Promise<number|undefined>) {
+  const scores=new Map<string,Promise<number|undefined>>()
   const queue=EXIT_SERVICES.filter(s=>group==="all"||s.group===group)
   async function worker(){
     while(!signal.aborted){
@@ -156,9 +176,20 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
       const result=await probe(service,signal).catch(():ServiceCheck=>({state:"未知",status:null,ms:null,reason:"连接失败或超时",region:"",source:""}))
       if(signal.aborted)return
       publish(service.id,result)
-      if(service.extra&&!result.region&&!signal.aborted&&(service.group!=="ai"||result.status!==null)){
-        const region=await supplement(service,signal).catch(()=>"")
-        if(region&&!signal.aborted)publish(service.id,{...result,region,source:service.extra==="spotify"?"匿名配置":"同域观测"})
+      let current=result
+      if(service.extra&&(service.extra==="trace"||!result.region)&&(service.group!=="ai"||result.status!==null)){
+        const extra:Partial<ServiceCheck>=await supplement(service,signal).catch(()=>({}))
+        if(signal.aborted)return
+        const region=result.region||extra.region||""
+        const source=result.region||!region?result.source:service.extra==="spotify"?"匿名配置":"同域观测"
+        current={...result,region,source,ip:extra.ip||result.ip,node:extra.node||result.node}
+        publish(service.id,current)
+      }
+      if(service.group==="ai"&&current.ip&&score&&!signal.aborted){
+        const key=expanded(current.ip)
+        if(!scores.has(key))scores.set(key,score(current.ip).catch(()=>undefined))
+        const purity=await scores.get(key)
+        if(!signal.aborted&&purity!=null)publish(service.id,{...current,purity})
       }
     }
   }

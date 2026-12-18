@@ -1,7 +1,7 @@
 import { LogCenterPage } from "./nikki-logs"
 import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, rankTransfers, transferValue } from "./dashboard-model"
 import { EXIT_SERVICES, ServiceCheck, ServiceGroup, inspectServices } from "./exit-services"
-import { FinalReport, refreshConnectivity, finalSnapshot, parseFinalSnapshot, finalText } from "./ip-final"
+import { FinalReport, aiPurityReader, refreshConnectivity, finalSnapshot, parseFinalSnapshot, finalText } from "./ip-final"
 import { displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
 import { checkPhoneExit, ExitInfo, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
@@ -988,7 +988,7 @@ function exitMetric(icon:string,title:string,value:string,color:string){
       frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{value||"—"}</Text>
   </HStack>
 }
-function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>){
+function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>,privacy:boolean){
   const services=EXIT_SERVICES.filter(s=>s.group===group),active=busy==="all"||busy===group
   const title=group==="media"?"流媒体连通性":"AI 服务连通性"
   const done=services.filter(s=>results[s.id]).length,available=services.filter(s=>results[s.id]?.state==="可用").length
@@ -996,6 +996,8 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
   function cell(index:number){
     const item=services[index],result=results[item.id]
     const pending=active&&!result
+    const purity=result?.purity
+    const band=purity==null?-1:finalStops.slice(1,6).filter(n=>purity>=n).length
     const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
     return <VStack key={item.id} alignment="leading" spacing={8}
       modifiers={modifiers().padding({horizontal:10,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
@@ -1017,6 +1019,20 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
           {result?.ms!=null?<><Spacer minLength={0}/><Text font={11} monospacedDigit fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.76}>{`${result.ms} ms`}</Text></>:null}
         </HStack>
         {result?.status!=null&&result.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
+        {group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+          <Divider/>
+          <Text font={11} foregroundStyle="secondaryLabel">出口 IP</Text>
+          <Text font={12} fontWeight="medium" monospacedDigit foregroundStyle={result?.ip?"label":"secondaryLabel"}
+            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{result?.ip?displayExitIP(result.ip,privacy):active?"检测中…":"未提供"}</Text>
+          <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">节点</Text><Spacer minLength={0}/>
+            <Text font={12} fontWeight="medium">{result?.node||(active?"—":"未提供")}</Text>
+          </HStack>
+          <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
+            <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
+              {band<0?(active?"—":"未提供"):`${purity} · ${finalLevels[band]}`}
+            </Text>
+          </HStack>
+        </VStack>:null}
       </VStack>:null}
     </VStack>
   }
@@ -1129,7 +1145,6 @@ function finalBGP(report:FinalReport,privacy:boolean){
         {j===path.length-1?<MiniPill text="Tier 1" color="systemGreen"/>:null}
       </HStack>)}
     </VStack>)}
-    {report.nodes.filter(([asn])=>asn!==report.origin&&!report.paths.some(path=>path.some(([hop])=>hop===asn))).map(([asn,name])=>exitMetric("network",asn,finalText(name,privacy),"systemBlue"))}
   </>
 }
 function finalNetwork(pings:string[][],privacy:boolean,refresh:()=>void,refreshing:boolean,loading:boolean){
@@ -1215,7 +1230,7 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
         if(json&&json!==last){
           const next=parseFinalSnapshot(json)
           last=json
-          const hasData=next.score!==null||next.rows.length||next.factors.length||next.nodes.length||next.pings.length
+          const hasData=next.score!==null||next.rows.length||next.factors.length||next.graph||next.origin||next.paths.length||next.pings.length
           if(hasData&&(!resuming||next.done||next.score!==null||next.rows.length)){setReport(next);partial=true}
           if(next.done){if(!partial)setNotice("IPFinal 未返回检测数据");return}
         }
@@ -1226,7 +1241,7 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
     }catch{if(session.visit===visit)setNotice(partial?"部分检测未完成":"IPFinal 报告读取失败，请重试")}
   }
   const visit=session.visit
-  const ready=report&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.nodes.length||report.paths.length:(pings??report.pings).length)
+  const ready=report&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.graph||report.origin||report.paths.length:(pings??report.pings).length)
   const card=<Section listRowBackground={panelRowBackground()}>
     {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"取消":report?"重新检测":"检测",accessibility:loading?"取消检测":"检测 IPFinal",disabled:checkingAll&&!loading,run:loading?()=>{if(visit===session.visit)cancel()}:()=>load()},"IPFinal")}
     <Picker title="IPFinal 检测项目" labelsHidden pickerStyle="segmented" value={tab} onChanged={setTab}>
@@ -1247,7 +1262,8 @@ export function PhoneExitPage() {
   const [results,setResults]=useState<Record<string,ServiceCheck>>({})
   const [privacy,setPrivacy]=useState(owner.privacy)
   const ipFinal=useIPFinal(()=>owner.active&&owner.foreground,privacy,busy==="all")
-  const cancel=()=>{const req=owner.request;owner.request=null;req?.abort()}
+  const [purity]=useState(aiPurityReader)
+  const cancel=()=>{const req=owner.request;owner.request=null;req?.abort();purity.close()}
   const stop=()=>{owner.active=false;cancel()}
   useEffect(()=>{
     const phase=(value:string)=>{
@@ -1278,7 +1294,7 @@ export function PhoneExitPage() {
         })
         jobs.push(inspectServices(action,req.signal,(id,result)=>{
           if(valid())setResults(previous=>({...previous,[id]:result}))
-        }))
+        },purity.score))
       }
       await Promise.all(jobs)
     }finally{if(valid()){owner.request=null;setBusy(null)}}
@@ -1309,8 +1325,8 @@ export function PhoneExitPage() {
       {info?.point?exitMap(info.point,info.location,()=>owner.active&&locationId===owner.locationId):null}
     </Section>
     {ipFinal.card}
-    {serviceGrid("media",results,busy,check)}
-    {serviceGrid("ai",results,busy,check)}
+    {serviceGrid("media",results,busy,check,privacy)}
+    {serviceGrid("ai",results,busy,check,privacy)}
   </Form>
 }
 export function DNSPage({c}:{c:Controller}) {

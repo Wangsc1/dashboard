@@ -113,14 +113,48 @@ function mock(pages,extras={}){
   }
   unmount();assert.equal(sceneListeners.size,0)
  })
+ await test('AI 逐服务出口 IP、接入节点和纯净度：同 IP 复用，地址不符拒收，支持隐藏、取消和未知',async()=>{
+  const normal=context.WebViewController,urls=[];let disposed=0,wrong=false,late
+  const v6='2001:db8:1:2::9',v4='203.0.113.29'
+  context.WebViewController=class{
+   constructor(options){assert.equal(options.ephemeral,true)}
+   async loadURL(url){assert.ok(url.startsWith('https://ipfinal.com/ip?q='));this.ip=decodeURIComponent(url.split('q=')[1]);urls.push(this.ip);return true}
+   async evaluateJavaScript(script){
+    if(late)await late
+    const ip=wrong?'198.51.100.10':this.ip,score=this.ip===v4?'70':'80'
+    const info={querySelector:q=>({textContent:q==='.hero-ip'?ip:score})}
+    return vm.runInNewContext('(function(){'+script+'})()',{location:{origin:'https://ipfinal.com',pathname:'/ip'},document:{querySelector:q=>q==='#sec-info'?info:null}})
+   }
+   dispose(){disposed++}
+  }
+  context.fetch=async(url,init)=>{
+   if(url.includes('cdn-cgi/trace')){
+    const grok=url.includes('grok.com'),ip=grok?v4:url.includes('claude.ai')?v6:'2001:0db8:0001:0002:0000:0000:0000:0009'
+    responder=()=>({text:'ip='+ip+'\ncolo='+(grok?'HKG':'NRT')+'\nloc='+(grok?'HK':'JP')+'\n',contentType:'text/plain'})
+   }else responder=()=>url.includes('gemini')?{text:'ok',headers:{'x-client-ip':'10.0.0.1'}}:{text:'ok',status:url.includes('grok')?403:200}
+   return original(url,init)
+  }
+  try{
+   const draw=()=>render(pages.PhoneExitPage,{}),run=()=>button(draw(),'检测AI 服务连通性').props.action(),tiles=()=>nodes(draw(),'Section')[3].props.children[1].props.children.flatMap(r=>r.props.children).map(x=>text(x))
+   const t=render(pages.PhoneExitPage,{},true);await flush();t.props.onAppear();await run();assert.equal(disposed,2);assert.equal(urls.length,2)
+   const rows=tiles();for(const row of rows){assert.ok(row.includes('出口 IP')&&row.includes('纯净度')&&row.includes('节点'))}
+   for(const row of rows.slice(0,2))assert.ok(row.includes('NRT')&&row.includes('80 · 纯净')&&row.includes('/64'))
+   assert.ok(rows[2].includes('未提供')&&!rows[2].includes('10.0.0.1'));assert.ok(rows[3].includes('HKG')&&rows[3].includes('70 · 正常')&&rows[3].includes('受限')&&rows[3].includes('203.0.x.x'))
+   assert.ok(!text(draw()).includes(v4)&&!text(draw()).includes(v6));const n=calls.length
+   button(draw(),'显示完整 IP').props.action();assert.ok(tiles()[1].includes(v6)&&tiles()[3].includes(v4));button(draw(),'隐藏 IP').props.action();assert.equal(calls.length,n);assert.equal(urls.length,2)
+   wrong=true;await run();assert.ok(!text(draw()).includes('80 · 纯净')&&!text(draw()).includes('70 · 正常'));assert.ok(tiles()[3].includes('HKG'))
+   wrong=false;let release;late=new Promise(resolve=>release=resolve);const task=run();await flush();assert.equal(urls.length,6);button(draw().props.toolbar.topBarTrailing,'取消').props.action();assert.equal(disposed,6);release();await task;assert.ok(!text(draw()).includes('80 · 纯净'))
+   assert.ok(!JSON.stringify([...store]).includes(v6));unmount()
+  }finally{context.WebViewController=normal;context.fetch=original}
+ })
  await test('IPFinal 原生完整信息、四项复用、隐私、失败和迟到结果隔离',async()=>{
   const urls=[],normal=context.WebViewController,ipFinal=load('ip-final')
   const sample={done:true,ip:'203.0.113.7',score:'70',confidence:'置信度 高',level:'正常',description:'存在少量风险信号，日常使用基本无碍',
    signals:[['good','注册地与使用地一致'],['bad','机房网络'],['bad','机器人流量偏高']],ranks:[['站内排名','#146,848/ 292,638'],['优于已查询 IP','49.8%'],['AS64512 内排名','#371/ 613']],
    rows:[['位置','香港',''],['ASN 号码','AS64512 - fixture.invalid',''],['ASN 归属','Fixture ISP','机房 / IDC'],['企业归属','Demo','机房 / IDC'],['实际用途','Web Hosting',''],['人机比例','',''],['邮编','—',''],['经纬度','22.2842, 114.1759',''],['详细信息','复制报告','']],
    ratio:['人类 38.9%','机器 61.1%'],factors:[['代理检测','VPN','2/5 命中','factor warn']],lists:['✓ 示例名单'],
-   origin:'AS64512',bounds:'0 0 392 104',layout:[['AS64512','translate(12,46)',''],['AS64513','translate(244,46)','tier1']],edges:[['M148,69 C194,69 194,69 240,69','transit']],
-   paths:[[['AS64513','Demo Network']]],nodes:[['AS64512','Fixture',''],['AS64513','Demo','tier1']],pings:[['GitHub','89 ms'],['淘宝','23 ms']],sites:[['Cloudflare','2001:db8::1','示例',''],['示例','198.51.100.87','示例','']]}
+   origin:'AS64512',bounds:'0 0 392 166',layout:[['AS64512','translate(12,46)',''],['AS64513','translate(244,46)','tier1'],['AS64514','translate(244,108)','tier1']],edges:[['M148,69 C194,69 194,69 240,69','transit']],
+   paths:[[['AS64513','Demo Network']]],nodes:[['AS64512','Fixture',''],['AS64513','Demo','tier1'],['AS64514','Extra carrier','tier1']],pings:[['GitHub','89 ms'],['淘宝','23 ms']],sites:[['Cloudflare','2001:db8::1','示例',''],['示例','198.51.100.87','示例','']]}
   let disposed=0,ok=true,late,snapshot=sample
   context.WebViewController=class{
    constructor(options){assert.deepEqual(clone(options),{ephemeral:true})}
@@ -139,7 +173,10 @@ function mock(pages,extras={}){
    pick('sec-risk');assert.ok(text(card()).includes('2/5 命中'));assert.ok(!text(card()).includes('示例名单'))
    button(card(),'展开黑名单').props.action();assert.ok(text(card()).includes('示例名单'))
    button(card(),'收起黑名单').props.action();assert.ok(!text(card()).includes('示例名单'))
-   pick('sec-bgp');assert.ok(text(card()).includes('AS64513'));assert.ok(nodes(card(),'SVG')[0].props.code.includes('M148,69'))
+   pick('sec-bgp');const graph=nodes(card(),'SVG')[0].props.code
+   assert.ok(graph.includes('M148,69')&&graph.includes('AS64514'))
+   for(const v of ['本网络','AS64512','上游路径 1','AS64513','Demo Network','Tier 1'])assert.ok(text(card()).includes(v),v)
+   assert.ok(!/AS64514|Extra carrier/.test(text(card())))
    pick('sec-net');assert.ok(text(card()).includes('89 ms'));assert.ok(!/网站分流出口|198.51|2001:/.test(text(card())))
    assert.equal(ipFinal.parseFinalSnapshot(JSON.stringify(sample)).sites,undefined)
    context.fetch=original;const lastCalls=calls.length
