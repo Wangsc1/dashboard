@@ -927,7 +927,7 @@ function exitHeading(title:string,icon:string,color:string,action?:{label:string
     </VStack>
     {action?<Button accessibilityLabel={action.accessibility} buttonStyle="plain" disabled={action.disabled} action={action.run}>
       <HStack spacing={5} foregroundStyle="systemBlue" padding={{horizontal:10,vertical:7}} background={<RoundedRectangle cornerRadius={11} fill={tintSurface("systemBlue")}/>}>
-        {action.label==="检测中…"||action.label==="取消"?<ProgressView controlSize="mini"/>:<Image systemName="arrow.clockwise" font={12} fontWeight="semibold"/>}
+        {action.label==="检测中…"?<ProgressView controlSize="mini"/>:<Image systemName="arrow.clockwise" font={12} fontWeight="semibold"/>}
         <Text font={12.5} fontWeight="semibold" lineLimit={1}>{action.label}</Text>
       </HStack>
     </Button>:null}
@@ -1016,13 +1016,7 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
           {result?.region?<Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">{result.region}</Text>:null}
           <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{result?.source||(pending?"检测中…":"地区未知")}</Text>
         </HStack>
-        <HStack spacing={4} frame={{minHeight:15}}>
-          <Text font={11} monospacedDigit foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.76}>
-            {result?.status!=null?`HTTP ${result.status}`:result?.reason||"—"}
-          </Text>
-          {result?.ms!=null?<><Spacer minLength={0}/><Text font={11} monospacedDigit fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.76}>{`${result.ms} ms`}</Text></>:null}
-        </HStack>
-        {result?.status!=null&&result.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
+        {result?.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
         {group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
           <Divider/>
           <Text font={11} foregroundStyle="secondaryLabel">出口 IP</Text>
@@ -1251,7 +1245,9 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
   const visit=session.visit
   const ready=report&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.graph||report.origin||report.paths.length:(pings??report.pings).length)
   const card=<Section listRowBackground={panelRowBackground()}>
-    {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"取消":report?"重新检测":"检测",accessibility:loading?"取消检测":"检测 IPFinal",disabled:checkingAll&&!loading,run:loading?()=>{if(visit===session.visit)cancel()}:()=>load()},loading?"IPFinal · 检测中…":"IPFinal")}
+    {exitHeading("IP 检测","globe","systemIndigo",{
+      label:loading?"检测中…":report?"重新检测":"检测",accessibility:loading?"检测中…":"检测 IPFinal",disabled:loading||checkingAll,run:()=>load()
+    },"IPFinal")}
     <Picker title="IPFinal 检测项目" labelsHidden pickerStyle="segmented" value={tab} onChanged={setTab}>
       {ipFinalSections.map(([id,title])=><Text key={id} tag={id}>{title}</Text>)}
     </Picker>
@@ -1263,7 +1259,7 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
       tab==="sec-info"?finalInfo(report,privacy):tab==="sec-risk"?finalRisk(report,privacy,expanded,()=>setExpanded(v=>!v)):finalBGP(report,privacy)
     ):null}
   </Section>
-  return {card,load,cancel,pause,resume}
+  return {card,load,cancel,pause,resume,cancelCurrent:loading?()=>{if(visit===session.visit)cancel()}:null}
 }
 export function PhoneExitPage() {
   const scheme=usePageColorScheme(),[owner]=useState(()=>({active:false,foreground:true,request:null as AbortController|null,privacy:exitPrivacy(),locationId:0}))
@@ -1312,7 +1308,14 @@ export function PhoneExitPage() {
   const exitAction={label:reading?"检测中…":info?"重新检测":"检测",accessibility:info?"重新检测":"检测出口 IP",disabled:busy!==null,run:()=>check("exit")}
   const ipv6=info?.ip.includes(":")
   const request=owner.request,locationId=owner.locationId
-  const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{if(request&&request===owner.request){if(busy==="all")ipFinal.cancel();cancel();setBusy(null)}}}/>:<Button title="全部检测" action={()=>check("all")}/>}
+  const allButton=<Button title="全部检测" action={()=>check("all")}/>
+  const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{
+    if(!request||request!==owner.request)return
+    if(busy==="all")ipFinal.cancel()
+    cancel();setBusy(null)
+  }}/>:ipFinal.cancelCurrent?<HStack spacing={12}>
+    <Button title="取消" action={ipFinal.cancelCurrent}/>{allButton}
+  </HStack>:allButton}
   return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null);ipFinal.resume()}} onDisappear={()=>{stop();ipFinal.pause()}}>
     <Section listRowBackground={panelRowBackground()}>
       {exitHeading("当前出口","globe","systemTeal",exitAction)}
