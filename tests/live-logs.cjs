@@ -103,6 +103,25 @@ async function mount(next='ok'){
   assert.equal(rows(page(changed)).length,0);await last().send(line('queued'));unmount();stopped(last())
   assert.equal(timers.size,0);assert.equal(sceneListeners.size,0);await last().send(line('late'));assert.equal(timers.size,0)
  })
+ await test('27: scene restore with Root phase owner resumes one armed stream, never an unopened, paused or pushed page',async()=>{
+  const details=load('router-details')
+  for(const order of ['hide-first','scene-first']){
+   unmount();streams.length=0;mode='ok';const release=details.observeDetailsPhase()
+   try{
+    const lock=()=>{
+     if(order==='scene-first')emitScene('inactive')
+     page().props.onDisappear();now+=100;emitScene('inactive');emitScene('background');now+=5000;emitScene('active')
+    }
+    page();await flush();lock();await flush();assert.equal(streams.length,0)
+    page().props.onAppear();await flush();const s=last();lock();await flush();stopped(s);assert.equal(streams.length,2)
+    await last().send(line('resumed'));tick();assert.deepEqual(rows(page()),['[INFO] resumed'])
+    page().props.onAppear();assert.equal(streams.length,2);tap('暂停');stopped(last());lock();await flush();assert.equal(streams.length,2)
+    tap('继续');await flush();assert.equal(streams.length,3);page().props.onDisappear();stopped(last());now+=5000
+    emitScene('inactive');emitScene('active');await flush();assert.equal(streams.length,3)
+   }finally{unmount();release()}
+   assert.equal(sceneListeners.size,0)
+  }
+ })
  await test('a cancelled open resolving after replacement releases the stale reader without a read',async()=>{
   const s=await mount('pending');mode='ok';const other={...c,url:'http://replacement.invalid'}
   page(other);await flush();assert.ok(s.signal.aborted);assert.equal(streams.length,2)

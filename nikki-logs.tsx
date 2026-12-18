@@ -309,9 +309,12 @@ export function LiveLogsPage({c}:{c:Controller}){
       if(!visible())return
       stream?.parser.clear();rows.length=0;skipped=0;publish()
     }
+    // Arm once on a real native appearance; after that, logical visibility
+    // (including scene restoration without a second onAppear) owns the stream.
+    page.listeners.add(sync)
     AppEvents.scenePhase.addListener(phase)
     sync()
-    return ()=>{alive=false;stop();AppEvents.scenePhase.removeListener(phase)}
+    return ()=>{alive=false;page.listeners.delete(sync);stop();AppEvents.scenePhase.removeListener(phase)}
   },[source,page])
 
   const {query,level}=filter.source===source?filter:{query:"",level:"all"}
@@ -324,7 +327,7 @@ export function LiveLogsPage({c}:{c:Controller}){
   const status=view.source===source?view.status:"连接中",failed=status==="连接中断",paused=status==="已暂停"
   const action=failed?"重试":paused?"继续":"暂停"
   const appear=()=>{page.onAppear();owner.appeared=true;owner.sync()}
-  const disappear=()=>{owner.appeared=false;page.onDisappear();owner.sync()}
+  const disappear=()=>page.onDisappear()
   const last=rows[0]?.receivedAt
   const count=keyword||level!=="all"?`匹配 ${matches.length} / ${rows.length} 条`:`共 ${rows.length} 条`
   const toolbar={topBarTrailing:<Menu accessibilityLabel="实时日志选项" label={<Image systemName="ellipsis.circle"/>}>

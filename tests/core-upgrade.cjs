@@ -44,6 +44,31 @@ context.setTimeout=(fn,ms)=>{if(ms===1000)fn();return 1} // finite waits immedia
    assert.equal(posts,1);assert.equal(versionCalls().length,9);assert.equal(message(final),'尚未确认核心升级完成，版本未变化或无法验证');assert.equal(nodes(final.props.overlay.content,'Image')[0].props.systemName,'exclamationmark.circle.fill');assert.equal(button(final,'升级核心').props.disabled,false);unmount()
   }
  })
+ await test('26: normalize stable releases; equal, lower, hash-only and incomparable builds cannot prove upgrade',async()=>{
+  for(const [pre,version,success] of [['v1.19.0','1.19.0',false],['v1.19.0','v1.18.0',false],['alpha-1234567','alpha-7654321',false],['1.9.9','v1.10.0',true],['v1.19.0','v1.20.0-beta',false]]){
+   scenario({pre,versions:[version]});const t=await page();calls.length=0
+   await button(t,'升级核心').props.action();assert.equal(posts,1);assert.equal(core(draw()).props.value,version)
+   assert.equal(message(draw())==='核心升级成功',success);assert.equal(versionCalls().length,success?2:9);unmount()
+  }
+ })
+ await test('28: slow independent plugin version settles after core replacement; late core fallback never wins',async()=>{
+  for(const failed of [false,true]){
+   const plugin=deferred(),device={...c,id:'late-plugin-'+failed,kind:'openwrt',plugin:'nikki',auto:false,cport:9090}
+   scenario();const network=responder
+   responder=(url,init)=>{
+    if(!url.endsWith('/ubus'))return network(url,init)
+    const [,obj,method]=JSON.parse(init.body).params
+    if(obj==='session')return {body:{result:[0,{ubus_rpc_session:'synthetic'}]}}
+    if(obj==='luci.nikki'&&method==='version')return {wait:plugin.promise,body:{result:failed?[4]:[0,{core:old,app:'1.26.2'}]}}
+    return {body:{result:[0,{}]}}
+   }
+   const appTile=t=>rawNodes(t,'MoreMetricTile').find(n=>n.props.title==='插件版本').props.value
+   draw(device,true);await flush();const t=draw(device);assert.equal(appTile(t),'读取中…')
+   await button(t,'升级核心').props.action();assert.equal(posts,1);assert.equal(core(draw(device)).props.value,next)
+   plugin.resolve();await flush();const final=draw(device)
+   assert.equal(appTile(final),failed?'读取失败':'1.26.2');assert.equal(core(final).props.value,next);assert.equal(core(final).props.updateDot,false);unmount()
+  }
+ })
  await test('POST disconnect/timeout plus recovery to changed version succeeds, but same-version restart remains unconfirmed',async()=>{
   for(const post of [{throw:'connection reset after restart'},{throw:'timeout'}]){
    scenario({post,versions:[{throw:'restarting'},{status:503},next]});const tree=await page();calls.length=0;await button(tree,'升级核心').props.action();assert.equal(posts,1);assert.equal(versionCalls().length,4);assert.equal(message(draw()),'核心升级成功');assert.equal(core(draw()).props.value,next);unmount()

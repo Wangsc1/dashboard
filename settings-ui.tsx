@@ -228,6 +228,7 @@ function NestedDelayRow({ icon }: { icon: any }) {
 }
 
 const finishingConfigWrites = new Map<string, Promise<void>>()
+const configWarnings = new Map<string, string>()
 function useKernelConfigSession(c: Controller) {
   // One source-scoped session owns drafts and a serial, latest-value queue.
   // Native callbacks may outlive their render; never read their captured state.
@@ -246,6 +247,11 @@ function useKernelConfigSession(c: Controller) {
     session.work = (async () => {
       if (previous) await previous
       if (!sameSource() || (!session.active && !session.pending.size)) return
+      const warning = configWarnings.get(source)
+      if (warning && session.active) {
+        session.errors.previous = warning
+        configWarnings.delete(source)
+      }
       // A same-source cached copy is only a first frame; the fresh result replaces it but never the user's drafts.
       try { const result = await loadConfig(session.controller); if (sameSource()) session.cfg = result }
       catch {
@@ -261,8 +267,16 @@ function useKernelConfigSession(c: Controller) {
       // Only committed edits survive navigation. A reopened page must read after these writes.
       const work = session.work
       if (!work || !sameSource() || (!session.saving && !session.pending.size)) return
-      finishingConfigWrites.set(source, work)
-      void work.finally(() => { if (finishingConfigWrites.get(source) === work) finishingConfigWrites.delete(source) })
+      const final = work.then(async () => {
+        if (!sameSource() || (!session.uncertain.size && !session.errors.load)) return
+        const message = "上次离开时未能确认设置已保存，请核对内核实际配置。"
+        if (configWarnings.size >= 16) configWarnings.delete(configWarnings.keys().next().value!)
+        configWarnings.set(source, message)
+        void Dialog.alert({title: `${session.controller.name} · 保存未确认`, message}).catch(() => {})
+        try { await loadConfig(session.controller) } catch { forgetKernelConfig(session.controller) }
+      })
+      finishingConfigWrites.set(source, final)
+      void final.finally(() => { if (finishingConfigWrites.get(source) === final) finishingConfigWrites.delete(source) })
     }
   }, [session])
   const provided = (key: string) => key === "tun" ? typeof session.cfg?.tun?.enable === "boolean" : key === "tun.stack" ? typeof (session.cfg as any)?.tun?.stack === "string" : (session.cfg as any)?.[key] !== undefined
@@ -284,9 +298,6 @@ function useKernelConfigSession(c: Controller) {
           const next = key === "tun" ? edit.value.enable : edit.value
           if (next !== previous || session.uncertain.has(key)) patch[key] = edit.value
         }
-        if ("tun.stack" in patch && !("tun" in patch) && typeof session.cfg?.tun?.enable === "boolean") {
-          patch.tun = { enable: session.cfg.tun.enable }
-        }
         try {
           // The TUN rows confirm inline and never surface the page-level
           // "saving" hint; other fields keep it, failure notices unchanged.
@@ -297,23 +308,20 @@ function useKernelConfigSession(c: Controller) {
           // TUN writes change kernel-side defaults (stack etc.) beyond the patch
           // body; a silent re-read keeps tun fields reflecting the real kernel.
           if (patch.tun || "tun.stack" in patch) {
-            try {
-              const fresh = await loadConfig(session.controller)
-              if (sameSource()) { session.cfg = fresh; for (const [key, edit] of batch) if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }; paint(); continue }
-            } catch { if (!sameSource()) return }
+            const fresh = await loadConfig(session.controller)
+            if (!sameSource()) return
+            session.cfg = fresh
+            for (const [key, edit] of batch) {
+              if (session.revisions[key] !== edit.revision) continue
+              delete session.dirty[key]; delete session.errors[key]
+              if (key === "tun.stack" && tunStackLabel(fresh.tun?.stack) !== edit.value) {
+                session.errors[key] = "堆栈未按预期生效，已显示内核返回的值"
+                session.uncertain.add(key)
+              }
+            }
+            paint(); continue
           }
-          const { "tun.stack": nextStack, tun: nextTun, ...restPatch } = patch
-          session.cfg = {
-            ...session.cfg,
-            ...restPatch,
-            ...((nextTun || nextStack !== undefined) ? {
-              tun: {
-                ...session.cfg?.tun,
-                ...(nextTun ? { enable: nextTun.enable } : {}),
-                ...(nextStack !== undefined ? { stack: nextStack } : {}),
-              },
-            } : {}),
-          }
+          session.cfg = { ...session.cfg, ...patch }
           for (const [key, edit] of batch) {
             if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }
           }

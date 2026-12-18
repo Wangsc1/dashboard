@@ -48,8 +48,8 @@ export function thermalCelsius(type:string,raw:string):number|undefined {
 }
 export interface OverviewHistory { down:number[];up:number[];cpu:Record<string,number[]> }
 export function newHistory():OverviewHistory{return {down:[],up:[],cpu:{}}}
-export function appendHistory(h:OverviewHistory,down:number,up:number,cpus:CpuUsage[],limit=60):OverviewHistory {
+export function appendHistory(h:OverviewHistory,down:number|undefined,up:number|undefined,cpus:CpuUsage[],limit=60):OverviewHistory {
   const cpu:Record<string,number[]>={}
   for(const c of cpus)cpu[c.id]=c.usage===undefined?[]:[...(h.cpu[c.id]??[]),c.usage].slice(-limit)
-  return {down:[...h.down,down].slice(-limit),up:[...h.up,up].slice(-limit),cpu}
+  return {down:down===undefined?h.down:[...h.down,down].slice(-limit),up:up===undefined?h.up:[...h.up,up].slice(-limit),cpu}
 }

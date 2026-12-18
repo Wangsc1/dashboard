@@ -489,13 +489,13 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     responder = () => ({}); calls.length = 0
     await api.patchConfig(c, valid); assert.deepEqual(JSON.parse(calls[0].init.body), valid)
     responder = () => ({ body: { mode: 'rule', tun: { enable: true, stack: 'legacy' } } }); calls.length = 0
-    await api.patchConfig(c, { 'tun.stack': 'mixed' }); assert.deepEqual(JSON.parse(calls[0].init.body), { tun: { enable: true, stack: 'mixed' } }, 'cached tun.enable is preserved when only the stack changes')
+    await api.patchConfig(c, { 'tun.stack': 'mixed' }); assert.deepEqual(calls.map(x=>x.init.method), ['GET','PATCH']); assert.deepEqual(JSON.parse(calls[1].init.body), { tun: { enable: true, stack: 'mixed' } }, 'fresh tun.enable is preserved when only the stack changes')
     for (const key of ['port', 'socks-port', 'mixed-port', 'redir-port', 'tproxy-port']) {
       for (const value of [0, 65535]) assert.equal(api.validateConfigPatch({ [key]: value })[key], value)
       for (const value of [-1, 65536, 1.5, '', '80', null, undefined]) assert.throws(() => api.validateConfigPatch({ [key]: value }))
     }
     for (const patch of [{ ipv6: 0 }, { ipv6: null }, { 'bind-address': '' }, { 'bind-address': ' ' }, { 'bind-address': 'bad address' }, { 'bind-address': 'http://host' }, { 'bind-address': 'a'.repeat(254) }, { tun: {} }, { tun: { enable: 1 } }, { tun: { enable: false, stack: 'system' } }, { 'tun.stack': 'bogus' }, { tun: null }, { tun: [] }]) await assert.rejects(() => api.patchConfig(c, patch))
-    assert.equal(calls.length, 1)
+    assert.deepEqual(calls.map(x=>x.init.method), ["GET","PATCH"], "invalid patches issue no requests")
     for (const address of ['*', '0.0.0.0', '::', '127.0.0.1']) assert.equal(api.validateConfigPatch({ 'bind-address': address })['bind-address'], address)
   })
   await test('代理配置不再渲染代理模式分组：无标题、无三选项按钮且mode不可从这里写入；其余分组与保存不受影响', async () => {
@@ -830,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.195'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.196'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -1128,6 +1128,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const seen = []; let failSet = false
     responder = (url, init) => { const b = JSON.parse(init.body || '{}'), [, obj, method, args] = b.params || []
       if (obj === 'session') return { body: { result: [0, { ubus_rpc_session: 'sid' }] } }
+      if (obj === 'rc' && method === 'list') return { body: { result: [0, { frpc: { running: true, enabled: true } }] } }
       seen.push({ obj, method, args })
       if (obj === 'uci' && method === 'set' && failSet) return { body: { result: [2] } }
       if (obj === 'uci' && method === 'get') return { body: { result: [0, { values: { common: { '.type': 'conf', server_addr: '1.2.3.4', server_port: '8055', token: 'SECRET' }, c1: { '.type': 'conf', '.name': 'c1', name: 'ssh', type: 'tcp', local_ip: '10.0.0.1', local_port: '22', remote_port: '8022' }, globals: { log_level: 'warn', data_root: '/opt/docker/' }, proxies: { http_proxy: 'http://127.0.0.1:8080' } } }] } }
@@ -1143,8 +1144,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     await assert.rejects(() => api.saveFrpCommon(router, { addr: 'bad host', port: '8055', tls: false })); await assert.rejects(() => api.saveFrpCommon(router, { addr: 'a.com', port: '70000', tls: false }))
     await assert.rejects(() => api.saveFrpProxy(router, { name: 'a b', type: 'tcp', local_ip: '10.0.0.1', local_port: '1', remote_port: '2' })); await assert.rejects(() => api.saveFrpProxy(router, { name: 'x', type: 'http', local_ip: '10.0.0.1', local_port: '1', remote_port: '2' }))
     seen.length = 0; await api.saveFrpProxy(router, { name: 'new', type: 'tcp', local_ip: '10.0.0.1', local_port: '80', remote_port: '8008' }); assert.ok(seen.some(x => x.obj === 'uci' && x.method === 'add'))
-    seen.length = 0; await api.deleteFrpProxy(router, 'c1'); assert.ok(seen.some(x => x.method === 'delete' && x.args.section === 'c1'))
-    seen.length = 0; failSet = true; await assert.rejects(() => api.saveFrpProxy(router, { id: 'c1', name: 'x', type: 'tcp', local_ip: '10.0.0.1', local_port: '1', remote_port: '2' })); assert.ok(seen.some(x => x.method === 'revert')); assert.ok(!seen.some(x => x.method === 'commit')); assert.ok(!seen.some(x => x.obj === 'rc')); failSet = false
+    seen.length = 0; await api.deleteFrpProxy(router, f.proxies[0]); assert.ok(seen.some(x => x.method === 'delete' && x.args.section === 'c1'))
+    seen.length = 0; failSet = true; await assert.rejects(() => api.saveFrpProxy(router, { id: 'c1', name: 'x', type: 'tcp', local_ip: '10.0.0.1', local_port: '1', remote_port: '2' }, f.proxies[0])); assert.ok(seen.some(x => x.method === 'revert')); assert.ok(!seen.some(x => x.method === 'commit')); assert.ok(!seen.some(x => x.obj === 'rc')); failSet = false
     const d = await api.loadDockerSettings(router); assert.equal(d.logLevel, 'warn'); assert.equal(d.dataRoot, '/opt/docker/')
     await assert.rejects(() => api.saveDockerSettings(router, { logLevel: 'warn', httpProxy: 'http://a;rm -rf', httpsProxy: '', noProxy: '' })); await assert.rejects(() => api.saveDockerSettings(router, { logLevel: 'x', httpProxy: '', httpsProxy: '', noProxy: '' }))
     seen.length = 0; await api.saveDockerSettings(router, { logLevel: 'info', httpProxy: '', httpsProxy: '', noProxy: '' }); assert.ok(seen.some(x => x.method === 'commit' && x.args.config === 'dockerd')); assert.ok(seen.some(x => x.obj === 'rc' && x.args.name === 'dockerd'))
@@ -1188,7 +1189,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const f = api.filterPkgs(a, 'proxy', 1); assert.equal(f.total, 2); assert.equal(f.items.length, 1)
     assert.ok(reqs[0].url.endsWith('/cgi-bin/cgi-exec')); assert.ok(reqs[0].body.includes('sessionid=sid')); assert.ok(reqs[0].body.includes('stderr=1'))
     const r = await api.pkgInstall(router, ['htop']); assert.equal(r.code, 0); assert.ok(reqs.some(x => decodeURIComponent(x.body).includes('package-manager-call install htop')))
-    await api.pkgRemove(router, ['htop']); await api.pkgUpgrade(router, ['nikki']); await api.pkgUpdateLists(router)
+    await api.pkgRemove(router, ['htop']); await api.pkgUpgrade(router, up, false, () => up); assert.ok(reqs.some(x=>decodeURIComponent(x.body).includes('package-manager-call upgrade nikki'))); await api.pkgUpdateLists(router)
     for (const bad of [['a b'], ['../x'], ['x;rm'], ['-f'], []]) { await assert.rejects(() => api.pkgInstall(router, bad)); await assert.rejects(() => api.pkgRemove(router, bad)) }
     const d = await api.loadDiskUsage(router); assert.equal(d.size, 20957446144); assert.equal(d.avail, 19443449856); assert.equal(d.used, 20957446144 - 19443449856)
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('title="软件管理"')); assert.ok(src.includes('function SoftwarePage')); assert.ok(!src.includes('<LogsPage')); assert.ok(!src.includes('setPage("logs")')); assert.ok(src.includes('<Button title="安装" tint="systemBlue"')); assert.ok(src.includes('<Button title="卸载" tint="systemRed"')); assert.ok(src.includes('<Button title="升级" tint="systemBlue"')); assert.ok(!src.includes('Dialog.actionSheet')); assert.ok(!src.includes('title="安装" systemImage')); assert.ok(!/(停止|启动|删除|卸载|升级|安装)" systemImage/.test(src)); assert.ok(!/title="重启" systemImage="arrow.clockwise" tint=/.test(src)) // 左滑按钮纯文字
@@ -1564,7 +1565,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   })
   await test('1.5所有危险入口UI取消：核心/服务/DNS/网页/订阅均无请求或外发', async () => {
     const n={...c,id:'cancel-nikki',kind:'openwrt',plugin:'nikki',url:'http://cancel-device.invalid'}
-    responder=(url,init)=>({body:url.endsWith('/ubus')?{result:[0,JSON.parse(init.body).params[1]==='session'?{ubus_rpc_session:'session'}:JSON.parse(init.body).params[1]==='uci'?{values:{s1:{'.type':'subscription','.name':'s1',name:'Real subscription'}}}:JSON.parse(init.body).params[1]==='file'?{entries:[]}:{app:'nikki',core:'mihomo'}]}:{version:'mihomo',mode:'rule'}})
+    responder=(url,init)=>({body:url.endsWith('/ubus')?{result:[0,JSON.parse(init.body).params[1]==='session'?{ubus_rpc_session:'session'}:JSON.parse(init.body).params[2]==='changes'?{changes:[]}:JSON.parse(init.body).params[1]==='uci'?{values:{s1:{'.type':'subscription','.name':'s1',name:'Real subscription'}}}:JSON.parse(init.body).params[1]==='file'?{entries:[]}:{app:'nikki',core:'mihomo'}]}:{version:'mihomo',mode:'rule'}})
     render(pages.MorePage,{active:n,onChanged(){}},true);await flush();let tree=render(pages.MorePage,{active:n,onChanged(){}})
     context.confirmResult=false;calls.length=0;openedURLs.length=0
     for(const title of ['重启核心','重载配置'])await button(tree,title).props.action()
@@ -1731,10 +1732,12 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.equal(nodes(cards(tree)[1], 'VStack')[0].props.background.props.fill.light, 'rgba(52,133,235,0.11)')
     assert.equal(nodes(cards(tree)[0], 'Image').length, 0)
     await flush(); release(); await pending; await flush(); unmount()
-    tree = await open(); responder = () => ({ status: 500 }); context.confirmResult = true
+    tree = await open(); calls.length = 0
+    responder = (url,init) => init.method === 'PUT' ? { status: 500 } : { body: url.endsWith('/providers/proxies') ? { providers: {} } : { proxies: { SwitchGroup:g } } }; context.confirmResult = true
     await cards(tree)[1].props.action(); await flush(); tree = render(pages.GroupSection, { c, g, onChanged() {} })
     assert.equal(nodes(cards(tree)[0], 'Image').length, 0); assert.equal(nodes(cards(tree)[1], 'Image').length, 0)
     assert.equal(nodes(cards(tree)[0], 'VStack')[0].props.background.props.fill.light, 'rgba(52,133,235,0.11)')
+    assert.deepEqual(calls.map(c=>c.init.method),['PUT','GET','GET']); assert.ok(calls.some(c=>c.url.endsWith('/proxies')))
     responder = () => ({ status: 204 }); unmount()
   })
   await test('策略组：点标题和点箭头都能展开/收拢；节点卡片显示协议；重新进入保留最近一次测速延迟', async () => {
@@ -2558,6 +2561,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       if (url.endsWith('/cgi-bin/cgi-download')) return { status: 200, text: remoteYaml }
       const p = JSON.parse(init.body).params
       if (p[1] === 'session') return { body: { result: [0, { ubus_rpc_session: 'nf-sid' }] } }
+      if (p[1] === 'uci' && p[2] === 'changes') return { body: { result: [0, { changes: [] }] } }
       if (p[1] === 'uci') return { body: { result: [0, { values: { config: { profile: 'file:test.yaml' } } }] } }
       if (p[1] === 'file' && p[2] === 'list') return { body: { result: [0, { entries: [{ name: 'test.yaml', type: 'file', size: Buffer.byteLength(remoteYaml), mtime: 1700000001, mode: 33188 }] }] } }
       if (p[1] === 'file' && p[2] === 'lstat') return { body: { result: [0, { type: p[3].path.endsWith('.yaml') ? 'file' : 'directory' }] } }

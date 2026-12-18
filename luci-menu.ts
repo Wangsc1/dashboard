@@ -50,24 +50,36 @@ function menuTitle(raw:string,translations:Record<string,string>){
     return typeof translated==="string"&&translated.trim()?translated.trim().slice(0,160):fallback
   }catch{return fallback}
 }
-function visible(node:MenuNode,depth=0):boolean {
-  if(!node||node.satisfied!==true||typeof node.title!=="string"||!node.title.trim()||depth>16)return false
-  if(node.action?.type!=="firstchild")return true
-  return object(node.children)&&Object.values(node.children!).some(child=>child&&!child.firstchild_ineligible&&visible(child,depth+1))
+// A firstchild directory has no action of its own. Only eligible, visible
+// descendants can make it visible, and at least one must permit editing.
+function access(node:MenuNode,depth=0):"read"|"write"|undefined {
+  if(!node||node.satisfied!==true||typeof node.title!=="string"||!node.title.trim()||depth>16)return undefined
+  if(node.action?.type!=="firstchild")return node.readonly?"read":"write"
+  if(!object(node.children))return undefined
+  let visible=false
+  for(const [key,child] of Object.entries(node.children!)){
+    if(!validKey(key)||child?.firstchild_ineligible)continue
+    const mode=access(child,depth+1)
+    if(!mode)continue
+    if(!node.readonly && mode==="write")return "write"
+    visible=true
+  }
+  return visible?"read":undefined
 }
 function entries(node:MenuNode){
   const order=(x:MenuNode)=>x.order!=null&&Number.isFinite(+x.order)?+x.order:1000
-  return Object.entries(node.children??{}).filter(([key,item])=>validKey(key)&&visible(item))
+  return Object.entries(node.children??{}).filter(([key,item])=>validKey(key)&&access(item))
     .sort(([a,x],[b,y])=>order(x)-order(y)||a.localeCompare(b,"en",{numeric:true}))
 }
 export function parseLuCIMenu(root:MenuNode,translations:Record<string,string>={}):LuCIGroup[]{
   const admin=root?.children?.admin
-  if(!admin||admin.satisfied===false||!object(admin.children))throw new Error("LuCI 菜单格式无效")
+  if(!admin||!object(admin.children))throw new Error("LuCI 菜单格式无效")
+  if(admin.satisfied===false)return []
   const result:LuCIGroup[]=[]
   for(const [key,section] of entries(admin)){
     if(!Object.prototype.hasOwnProperty.call(groups,key))continue
     const items=entries(section).map(([name,node])=>({key:name,title:menuTitle(node.title!,translations),
-      readonly:!!(admin.readonly||section.readonly||node.readonly)}))
+      readonly:!!(admin.readonly||section.readonly||access(node)==="read")}))
     if(items.length)result.push({key,title:groups[key],items})
   }
   return result
@@ -111,21 +123,28 @@ export async function loadLuCIMenu(c:Controller,alive:()=>boolean){
   }
   const cached=logins.get(c.id)
   const reuse=cached?.source===source&&cached.until>Date.now()
-  let session=reuse?cached:await login()
+  const session=reuse?cached:await login()
+  const forget=()=>{if(logins.get(c.id)===session)logins.delete(c.id)}
   const read=async()=>{
     check()
     const response=await fetch(base+"/admin/menu",{...options,headers:{...headers,Cookie:session.cookie}})
+    if(response.status===403){check();forget();return null}
     if(!response.ok)throw new Error("菜单读取失败")
     const data=JSON.parse(await response.text())
     check()
+    if(!object(data))throw new Error("菜单格式无效")
     return data
   }
   let tree
-  try{tree=await read()}catch{
-    if(logins.get(c.id)===session)logins.delete(c.id)
+  try{
+    tree=await read()
+    if(tree===null)return []
+    if(tree?.children?.admin?.satisfied===false)forget()
+    if(!parseLuCIMenu(tree).length)return []
+  }catch{
+    forget()
     throw new Error("LuCI 菜单读取失败")
   }
-  if(reuse&&!parseLuCIMenu(tree).length){session=await login();tree=await read()}
   let translations:Record<string,string>={}
   try{
     check()

@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.195"
+export const VERSION = "1.196"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -28,9 +28,9 @@ function connectionInfo(meta:any):ConnectionInfo|undefined {
 export interface Conn { info?:ConnectionInfo; id: string; host: string; src: string; dst: string; network: string; rule: string; chain: string; up: number; down: number; start: number; upSpeed?: number; downSpeed?: number; ruleType?: string; rulePayload?: string; sourceIP?: string; inboundType?: string; chains?: string[]; closedAt?: number }
 // index/disabled come from Mihomo GET /rules (index, extra.disabled); absent on kernels without rule toggling.
 export interface Rule { hitCount?:number; hitAt?:number; type: string; payload: string; proxy: string; index?: number; disabled?: boolean }
-export interface Traffic { up: number; down: number; upTotal?: number; downTotal?: number }
+export interface Traffic { up?: number; down?: number; upTotal?: number; downTotal?: number }
 export interface WrtInfo { model: string; release: string; uptime: number; load: number[]; memTotal: number; memFree?: number; wan: string; target?: string; kernel?: string; cpu?: number; cpus?: CpuUsage[]; cpuModel?: string; cpuMeta?: Record<string,CpuMeta>; arch?: string; temperature?: number; disk?: DiskUsage | null }
-export interface Overview { version: string; mode: string; traffic: Traffic; upTotal: number; downTotal: number; connCount: number; wrt?: WrtInfo; mem?: number }
+export interface Overview { version: string; mode: string; traffic: Traffic; upTotal?: number; downTotal?: number; connCount?: number; wrt?: WrtInfo; mem?: number }
 export interface WrtIface { name: string; proto: string; up: boolean; ip: string; device: string; uptime: number }
 export interface DockerContainer { id: string; name: string; image: string; state: string; status: string }
 export interface FrpProxy { id: string; name: string; type: string; local: string; remote: string }
@@ -442,7 +442,7 @@ const MAX_RATE = 1.31e9
 export interface DiskUsage { size:number; used:number; avail:number; mount?:string; device?:string }
 const slowCache: Record<string, { at: number; board: any; dump: any; arch?:string; thermal:string[]; disk:DiskUsage|null }> = {}
 const cpuSamplers: Record<string,CpuSampler>={}
-const ratePrevious: Record<string,{t:number;rx:number;tx:number;up:number;down:number;uptime:number}>={}
+const ratePrevious: Record<string,{device:string;t:number;rx:number;tx:number;up:number;down:number;uptime:number}>={}
 const samplingEpoch:Record<string,number>={}
 const overviewPending:Record<string,Promise<Overview>|undefined>={}
 const overviewAbort:Record<string,AbortController|undefined>={}
@@ -525,20 +525,24 @@ async function wrtOverview(c: Controller, signal?: AbortController["signal"], ke
     if(Object.keys(slowCache).length>16){const oldest=Object.keys(slowCache).find(k=>k!==key);if(oldest){delete slowCache[oldest];delete ratePrevious[oldest];delete cpuSamplers[oldest];cpuInfoCache[oldest]?.abort?.abort();delete cpuInfoCache[oldest]}}
   }
   const slow=slowCache[key]??cached!,board=slow.board,dump=slow.dump,wan=pickWan(dump),st=devs?.[wan.device]?.statistics??{}
-  const rx=num(st.rx_bytes),tx=num(st.tx_bytes),now=Date.now(),prev=ratePrevious[key]
+  const rx=st.rx_bytes,tx=st.tx_bytes,now=Date.now(),prev=ratePrevious[key]
+  const hasCounters=!!wan.device&&Number.isFinite(rx)&&Number.isFinite(tx)&&rx>=0&&tx>=0
+  const count=String(ct.data??"").trim()
+  const connCount=/^\d+$/.test(count)&&Number.isSafeInteger(+count)?+count:undefined
   const rebooted=!!(prev&&num(info.uptime)<prev.uptime)
   let up=0,down=0,keep=false
-  if(prev&&!rebooted&&now>prev.t&&rx>=prev.rx&&tx>=prev.tx&&now-prev.t<600000){
+  if(hasCounters&&prev&&prev.device===wan.device&&!rebooted&&now>prev.t&&rx>=prev.rx&&tx>=prev.tx&&now-prev.t<600000){
     const dt=(now-prev.t)/1000
     if(dt<0.5){up=prev.up;down=prev.down;keep=true}else{down=(rx-prev.rx)/dt;up=(tx-prev.tx)/dt;if(down>MAX_RATE||up>MAX_RATE){up=prev.up;down=prev.down}}
   }
-  if(!keep)ratePrevious[key]={t:now,rx,tx,up,down,uptime:num(info.uptime)}
+  if(hasCounters&&!keep)ratePrevious[key]={device:wan.device,t:now,rx,tx,up,down,uptime:num(info.uptime)}
+  else if(!hasCounters&&(rebooted||prev?.device!==wan.device))delete ratePrevious[key]
   const cpus=sampler.sample(String(stat.data??""),typeof info.uptime==="number"?info.uptime:undefined),meta=cpuInfoSnapshot(c,cpus.filter(x=>x.id!=="cpu").map(x=>x.id),epoch,rebooted,key)
   let temperature:number|undefined
   const confirmedZones=stale?new Set(slow.thermal):null
   for(let i=0;i<zones.length;i++){if(confirmedZones&&!confirmedZones.has(zones[i]))continue;const value=thermalCelsius(String(r[4+i*2]?.data??""),String(r[5+i*2]?.data??""));if(value!==undefined){temperature=value;break}}
-  return {version:String(board.release?.description??""),mode:"",traffic:{up,down},upTotal:tx,downTotal:rx,
-    connCount:parseInt(String(ct.data??"0"),10)||0,
+  return {version:String(board.release?.description??""),mode:"",traffic:hasCounters?{up,down}:{},upTotal:hasCounters?tx:undefined,downTotal:hasCounters?rx:undefined,
+    connCount,
     wrt:{model:String(board.model??board.hostname??""),release:String(board.release?.description??""),uptime:num(info.uptime),
       load:(info.load??[]).map((v:number)=>num(v)/65536),memTotal:num(info.memory?.total),memFree:typeof (info.memory?.available??info.memory?.free)==="number"?num(info.memory?.available??info.memory?.free):undefined,wan:wan.name,
       target:board.release?.target?String(board.release.target):undefined,kernel:board.kernel?String(board.kernel):undefined,cpu:cpus.find(x=>x.id==="cpu")?.usage,cpus,
@@ -547,14 +551,16 @@ async function wrtOverview(c: Controller, signal?: AbortController["signal"], ke
 }
 export async function loadWrtInterfaces(c: Controller): Promise<WrtIface[]> {
   const j = await ubus(c, "network.interface", "dump")
-  return (j.interface ?? []).filter((i: any) => i.interface !== "loopback").map((i: any): WrtIface => ({
+  if (!Array.isArray(j.interface) || j.interface.some((i:any) => typeof i?.interface !== "string" || !i.interface || typeof i.up !== "boolean")) throw new Error("网络接口响应无效")
+  return j.interface.filter((i: any) => i.interface !== "loopback").map((i: any): WrtIface => ({
     name: String(i.interface), proto: String(i.proto ?? ""), up: !!i.up, device: String(i.l3_device ?? i.device ?? ""),
     ip: String(i["ipv4-address"]?.[0]?.address ?? ""), uptime: num(i.uptime),
   }))
 }
 export async function loadWrtLeases(c: Controller): Promise<WrtLease[]> {
   const j = await ubus(c, "luci-rpc", "getDHCPLeases", { family: 4 })
-  return (j.dhcp_leases ?? []).map((l: any): WrtLease => ({ host: String(l.hostname ?? ""), ip: String(l.ipaddr ?? ""), mac: String(l.macaddr ?? ""), expires: num(l.expires) }))
+  if (!Array.isArray(j.dhcp_leases) || j.dhcp_leases.some((l:any) => typeof l?.ipaddr !== "string" || !l.ipaddr)) throw new Error("DHCP 租约响应无效")
+  return j.dhcp_leases.map((l: any): WrtLease => ({ host: String(l.hostname ?? ""), ip: String(l.ipaddr ?? ""), mac: String(l.macaddr ?? ""), expires: num(l.expires) }))
 }
 
 export type WrtPanel = "overview" | "routes" | "system" | "startup" | "mounts" | "wireless"
@@ -678,17 +684,28 @@ async function resolveClashOnce(c: Controller, rKey: string): Promise<Controller
 async function cc(c: Controller): Promise<Controller> { return c.kind === "clash" ? c : resolveClash(c) }
 
 export async function loadOverview(c: Controller): Promise<Overview> {
-  const check=sourceGuard(c)
+  const check=sourceGuard(c),source=overviewSource(c),epoch=samplingEpoch[source]
+  const fresh=()=>c.kind!=="openwrt"||epoch===samplingEpoch[source]
   try {
     let o:Overview
     if(c.kind==="openwrt"){
-      const key=overviewSource(c)
-      if(!overviewPending[key]){const abort=new AbortController();overviewAbort[key]=abort;const pending=wrtOverview(c,abort.signal,key);overviewPending[key]=pending;void pending.finally(()=>{if(overviewPending[key]===pending){delete overviewPending[key];delete overviewAbort[key]}}).catch(()=>{})}
+      const key=source
+      if(overviewAbort[key]?.signal.aborted){
+        await overviewPending[key]?.catch(()=>{})
+        check()
+        if(!fresh())throw changedSource()
+      }
+      if(!overviewPending[key]){
+        const abort=new AbortController(),pending=wrtOverview(c,abort.signal,key)
+        overviewAbort[key]=abort;overviewPending[key]=pending
+        void pending.finally(()=>{if(overviewPending[key]===pending){delete overviewPending[key];delete overviewAbort[key]}}).catch(()=>{})
+      }
       o=await overviewPending[key]!
     }else o=await loadClashOverview(c)
     check()
-    controllerHealth[c.id] = true; return o
-  } catch (e) { check(); controllerHealth[c.id] = false; throw e }
+    if(fresh())controllerHealth[c.id] = true
+    return o
+  } catch (e) { check(); if(fresh())controllerHealth[c.id] = false; throw e }
 }
 // Compare request order, not wall time: a PATCH acknowledged while a GET was
 // pending wins over that read. /configs also feeds the separate mode cache.
@@ -732,23 +749,35 @@ export async function loadClashOverview(c0: Controller): Promise<Overview> {
 export const CLASH_MODES = [["rule", "规则"], ["global", "全局"], ["direct", "直连"]]
 export async function setMode(c: Controller, mode: string) { await patchConfig(c, { mode }) }
 
-export async function loadGroups(c0: Controller, options: { includeGlobal?: boolean } = {}): Promise<Group[]> {
+export type TimedGroup = Group & { delayTimes?: Record<string,number> }
+export async function loadGroups(c0: Controller, options: { includeGlobal?: boolean } = {}): Promise<TimedGroup[]> {
   const c = await cc(c0)
   {
     const [j, pj] = await Promise.all([http(c, "/proxies"), fetchProvidersRaw(c, "proxies").catch(() => ({}))])
     if (!isRecord(j.proxies) || Object.values<any>(j.proxies).some(x => !isRecord(x) || (x.all != null && (!Array.isArray(x.all) || x.all.some((n:any)=>typeof n!=="string"))))) throw new ControllerHTTPError("代理组响应无效")
-    const all: Record<string, any> = j.proxies, providerNodes: Record<string, any> = Object.create(null), providerNames: Record<string, string> = Object.create(null)
-    const testableProviders = new Set<string>()
-    for (const [name, provider] of Object.entries<any>(pj.providers ?? {})) {
-      const testable = name !== "default" && provider.vehicleType !== "Compatible"
-      if (testable) testableProviders.add(name)
+    const all: Record<string, any> = j.proxies, nodes: Record<string, any> = Object.create(null)
+    // Select the metadata and the route from the same provider. A bare name
+    // is not an identity when several independent subscriptions export it.
+    const providers = new Map<string,Map<string,any>>(), testable = new Set<string>()
+    const providerNames: Record<string,string> = Object.create(null)
+    for (const [source, provider] of Object.entries<any>(pj.providers ?? {})) {
+      if (source !== "default" && provider.vehicleType !== "Compatible") testable.add(source)
       for (const node of provider.proxies ?? []) if (typeof node?.name === "string") {
-        providerNodes[node.name] = node
-        if (testable && !providerNames[node.name]) providerNames[node.name] = name
+        let entries = providers.get(node.name)
+        if (!entries) providers.set(node.name,entries=new Map())
+        entries.set(source,node)
       }
     }
-    const nodes: Record<string, any> = Object.assign(Object.create(null), providerNodes)
-    for (const [name, node] of Object.entries<any>(all)) nodes[name] = { ...providerNodes[name], ...node }
+    for (const name of new Set([...Object.keys(all),...providers.keys()])) {
+      const global = Object.prototype.hasOwnProperty.call(all,name) ? all[name] : undefined
+      const entries = providers.get(name), declared = global?.["provider-name"]
+      const source = typeof declared === "string" && declared ? declared : entries?.size === 1 ? entries.keys().next().value : undefined
+      // With conflicting exports use only the global lookup, if any; never
+      // synthesize one provider's target from another provider's history.
+      if (source && testable.has(source)) providerNames[name] = source
+      const local = source ? entries?.get(source) : undefined
+      if (global || local) nodes[name] = global && local ? { ...local, ...global } : global ?? local
+    }
     function targetOf(name: string): ProxyTestTarget {
       const seen = new Set<string>()
       let current = name, node = nodes[current]
@@ -757,29 +786,28 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
         if (!nodes[node.now]) break
         current = String(node.now); node = nodes[current]
       }
-      const declared = node?.["provider-name"]
-      const provider = typeof declared === "string" && testableProviders.has(declared) ? declared : providerNames[current]
+      const provider = providerNames[current]
       return { name: current, ...(provider ? { provider } : {}), ...(typeof node?.type === "string" ? { type: node.type } : {}) }
     }
     const order: string[] = all.GLOBAL?.all ?? Object.keys(all)
     const ordered = new Set(order)
     const names = [...order.filter(n => all[n]?.all), ...Object.keys(all).filter(n => all[n]?.all && !ordered.has(n))]
     const prefs = getPreferences()
-    function lastDelay(node: any): number | undefined {
-      const h = node?.history
-      if (h?.length && num(h[h.length - 1]?.delay) > 0) return num(h[h.length - 1]?.delay)
-      let best: { t: number; d: number } | undefined
+    function lastDelay(node: any): {delay:number; at:number} | undefined {
+      const h = node?.history, last = h?.length ? h[h.length - 1] : undefined
+      const main = last ? {delay:num(last.delay),at:typeof last.time === "string" ? Date.parse(last.time) || 0 : 0} : undefined
+      if (main && !main.at && main.delay > 0) return main
+      let best: {delay:number; at:number} | undefined
       for (const st of Object.values<any>(node?.extra ?? {})) {
-        const eh = st?.history
-        const last = eh?.length ? eh[eh.length - 1] : undefined
-        if (!last) continue
-        const t = Date.parse(last.time) || 0
-        if (!best || t > best.t) best = { t, d: num(last.delay) }
+        const eh = st?.history, sample = eh?.length ? eh[eh.length - 1] : undefined
+        if (!sample) continue
+        const at = Date.parse(sample.time) || 0
+        if (!best || at > best.at) best = {at, delay:num(sample.delay)}
       }
-      if (best && best.d > 0) return best.d
-      return h?.length ? num(h[h.length - 1]?.delay) : best?.d
+      if (main?.at && main.at >= (best?.at ?? 0)) return main
+      return best ?? main
     }
-    function delayOf(name: string, seen = new Set<string>()): number | undefined {
+    function delayOf(name: string, seen = new Set<string>()): ReturnType<typeof lastDelay> {
       if (seen.has(name)) return undefined
       seen.add(name)
       const node = nodes[name]
@@ -796,30 +824,41 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
     }
     // Request-local, top-level results only: shared members need one traversal,
     // while recursive cycle detection keeps its original per-start semantics.
-    const members = new Map<string, { delay: number | undefined; type: string; target: ProxyTestTarget }>()
+    const members = new Map<string, { delay: ReturnType<typeof lastDelay>; type: string; target: ProxyTestTarget }>()
     return visible.map(n => {
-      const g = all[n]; const delays: Record<string, number> = Object.create(null), types: Record<string, string> = Object.create(null), testTargets: Record<string, ProxyTestTarget> = Object.create(null)
+      const g = all[n], delayTimes: Record<string,number> = Object.create(null)
+      const delays: Record<string, number> = Object.create(null), types: Record<string, string> = Object.create(null), testTargets: Record<string, ProxyTestTarget> = Object.create(null)
       for (const m of g.all as string[]) {
         let member = members.get(m)
         if (!member) { member = { delay: delayOf(m), type: protocolOf(m) || (nodes[m] ? "无type字段" : "无节点信息"), target: targetOf(m) }; members.set(m, member) }
-        if (member.delay !== undefined) delays[m] = member.delay
+        if (member.delay) {
+          delays[m] = member.delay.delay
+          if (member.delay.at) delayTimes[m] = member.delay.at
+        }
         types[m] = member.type; testTargets[m] = { ...member.target }
       }
-      return { name: n, type: String(g.type ?? ""), now: String(g.now ?? ""), all: g.all, delays, types, testTargets, hidden: !!g.hidden, icon: typeof g.icon === "string" ? g.icon : undefined, testUrl: typeof g.testUrl === "string" && /^https?:\/\/[^\s]+$/i.test(g.testUrl) ? g.testUrl : undefined }
+      return { name: n, type: String(g.type ?? ""), now: String(g.now ?? ""), all: g.all, delays, delayTimes, types, testTargets, hidden: !!g.hidden, icon: typeof g.icon === "string" ? g.icon : undefined, testUrl: typeof g.testUrl === "string" && /^https?:\/\/[^\s]+$/i.test(g.testUrl) ? g.testUrl : undefined }
     })
   }
 }
 export class ProxySwitchedDisconnectError extends Error {}
 export async function selectProxy(c0: Controller, group: string, name: string) {
+  const disconnect = getPreferences().disconnectOnSwitch
   const c = await cc(c0)
   await http(c, "/proxies/" + pathSegment(group), { method: "PUT", body: { name } })
-  if (getPreferences().disconnectOnSwitch) {
-    try { await closeAllConnections(c) } catch { throw new ProxySwitchedDisconnectError("代理已切换，但断开旧连接失败，请手动检查连接") }
+  if (disconnect && getPreferences().disconnectOnSwitch) {
+    try { await http(c, "/connections", { method: "DELETE" }) } catch { throw new ProxySwitchedDisconnectError("代理已切换，但断开旧连接失败，请手动检查连接") }
   }
 }
 
 // Only share requests still in flight. Completed measurements are never reused as a new test.
-const pendingDelayRequests = new Map<string, Promise<any>>()
+type DelayJob = { promise:Promise<any>; interested:Set<()=>boolean> }
+const pendingDelayRequests = new Map<string, DelayJob>()
+const manualDelay = () => true
+function needed(subscribers:Set<()=>boolean>) {
+  for (const current of subscribers) if (current()) return true
+  return false
+}
 const delayQueue: Array<() => void> = []
 let activeDelayRequests = 0
 function pumpDelayQueue() {
@@ -835,18 +874,22 @@ async function delayRequest(c: Controller, path: string, timeout: number, canSta
   const headers = customHeaders(), secret = resolvedClashMeta.get(c)?.secret ?? getSecret(c.id)
   if (secret) headers["Authorization"] = "Bearer " + secret
   const key = JSON.stringify([c, headers, path, timeout])
-  const previous = pendingDelayRequests.get(key)
-  if (previous) return previous
-  // Automatic queued work may be invalidated while waiting; do not let an
-  // explicit manual test attach to a cancellable queued request.
-  const check = sourceGuard(c,true)
-  const request = scheduleDelay(async () => {
-    if (canStart && !canStart()) return undefined
+  const previous = pendingDelayRequests.get(key), interested = canStart ?? manualDelay
+  // A queued request belongs to all live consumers. Manual actions cannot
+  // be cancelled by hiding a group, and a retired job is never resurrected.
+  if (previous && needed(previous.interested)) {
+    previous.interested.add(interested)
+    return previous.promise
+  }
+  const check = sourceGuard(c,true), subscribers = new Set([interested])
+  const promise = scheduleDelay(async () => {
+    if (!needed(subscribers)) return undefined
     check()
     return http(c, path, { timeout: Math.ceil(timeout / 1000) + 2, headers })
   })
-  if (!canStart) pendingDelayRequests.set(key, request)
-  try { return await request } finally { if (pendingDelayRequests.get(key) === request) pendingDelayRequests.delete(key) }
+  const job = {promise, interested:subscribers}
+  pendingDelayRequests.set(key,job)
+  try { return await promise } finally { if (pendingDelayRequests.get(key) === job) pendingDelayRequests.delete(key) }
 }
 // Global proxies and provider-owned proxies have different lookup tables/routes.
 function proxyNodePath(target: ProxyTestTarget): string {
@@ -921,13 +964,28 @@ export function validExitAddress(ip:string) {
     (!ip.startsWith(":")||ip.startsWith("::"))&&(!ip.endsWith(":")||ip.endsWith("::"))&&
     (compressed?blocks.filter(Boolean).length<8:blocks.length===8&&blocks.every(Boolean))
 }
+// Keep syntax checks separate: masking must also recognize private and example addresses.
+export function publicExitAddress(ip:string):string {
+  if(!validExitAddress(ip))return ""
+  if(ip.includes(":")){
+    const [a,b]=ip.split(":",2).map(v=>parseInt(v||"0",16))
+    // Global unicast only; exclude special-purpose, documentation and 6to4 prefixes.
+    if(a<0x2000||a>=0x4000||a===0x2002||a===0x2001&&(b<0x200||b===0xdb8)||a===0x3fff&&b<0x1000)return ""
+    return ip
+  }
+  const [a,b,c,d]=ip.split(".").map(Number)
+  if(!a||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===100&&b>=64&&b<=127)return ""
+  if(a===192&&(b===168||b===0&&(c===2||c===0&&d!==9&&d!==10)||b===88&&c===99))return ""
+  if(a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113)return ""
+  return ip
+}
 export async function checkPhoneExit(signal:AbortController["signal"]):Promise<ExitInfo> {
   const response=await fetch("https://ipwho.is/",{headers:{},signal,timeout:10,handleRedirect:async()=>null})
   if(!response.ok)throw new Error("出口检测失败")
   const data=JSON.parse(await response.text())
   const field=(v:unknown)=>typeof v==="string"?v.trim().slice(0,120):""
   const ip=field(data?.ip)
-  if(data?.success!==true||!validExitAddress(ip))throw new Error("未获得有效的公网地址")
+  if(data?.success!==true||!publicExitAddress(ip))throw new Error("未获得有效的公网地址")
   const location=Array.from(new Set([data.country,data.region,data.city].map(field).filter(Boolean))).join(" · ")
   const {latitude,longitude}=data,asn=data.connection?.asn,org=field(data.connection?.org)
   const point=Number.isFinite(latitude)&&Number.isFinite(longitude)&&Math.abs(latitude)<=90&&Math.abs(longitude)<=180&&(latitude!==0||longitude!==0)
@@ -1007,14 +1065,28 @@ export function ruleToggleSupported(r: Rule): boolean { return Number.isInteger(
 export async function setRuleDisabled(c: Controller, index: number, disabled: boolean) {
   await http(await cc(c), "/rules/disable", { method: "PATCH", body: { [String(index)]: disabled } })
 }
-const RULE_INTERRUPT_MAX = 500
-// Closes only active connections hit by this rule (connection rule/rulePayload == rule type/payload), by id.
-export async function closeRuleConnections(c: Controller, type: string, payload: string): Promise<{ matched: number; failed: number; readFailed?: boolean }> {
-  let xs: Conn[]
-  try { xs = await loadConnections(c) } catch { return { matched: 0, failed: 0, readFailed: true } }
-  const ids = xs.filter(x => x.ruleType === type && (x.rulePayload ?? "") === payload).slice(0, RULE_INTERRUPT_MAX).map(x => x.id)
-  const rs = await Promise.allSettled(ids.map(id => closeConnection(c, id)))
-  return { matched: ids.length, failed: rs.filter(r => r.status === "rejected").length }
+const RULE_INTERRUPT_MAX = 500, RULE_INTERRUPT_CONCURRENCY = 5
+// Only disconnect exact hits. Keep the work limit visible to the caller, and
+// check the user's permission again before each DELETE, not just before GET.
+export async function closeRuleConnections(c: Controller, type: string, payload: string, permitted:()=>boolean = ()=>true) {
+  const result = {matched:0, attempted:0, failed:0, skipped:0, readFailed:false}
+  let xs: Conn[], resolved:Controller
+  try { resolved = await cc(c); xs = await loadConnections(resolved) }
+  catch { result.readFailed = true; return result }
+  const ids:string[] = []
+  for (const x of xs) if (x.ruleType === type && (x.rulePayload ?? "") === payload) {
+    result.matched++
+    if (ids.length < RULE_INTERRUPT_MAX) ids.push(x.id)
+  }
+  await Promise.all(Array.from({length:Math.min(RULE_INTERRUPT_CONCURRENCY,ids.length)},async()=>{
+    while (result.attempted < ids.length && permitted()) {
+      const id = ids[result.attempted++]
+      try { await http(resolved, "/connections/" + pathSegment(id), {method:"DELETE"}) }
+      catch { result.failed++ }
+    }
+  }))
+  result.skipped = result.matched - result.attempted
+  return result
 }
 
 export interface ClashConfig { mode?: string; "log-level"?: string; port?: number; "socks-port"?: number; "mixed-port"?: number; "redir-port"?: number; "tproxy-port"?: number; "allow-lan"?: boolean; ipv6?: boolean; "bind-address"?: string; tun?: { enable?: boolean; [key:string]: any } }
@@ -1066,10 +1138,15 @@ export function validateConfigPatch(patch: Partial<ClashConfig>): Partial<ClashC
 export async function patchConfig(c: Controller, patch: Partial<ClashConfig>) {
   const { "tun.stack": stack, ...flat } = patch as any
   const flatBody = validateConfigPatch("tun.stack" in (patch as any) ? { ...flat, "tun.stack": stack } : patch)
-  const knownEnable = (flat as any).tun?.enable ?? cachedKernelConfig(c)?.tun?.enable
-  const body = "tun.stack" in flatBody ? { ...flatBody, "tun.stack": undefined, tun: { ...(typeof knownEnable === "boolean" ? { enable: knownEnable } : {}), stack: flatBody["tun.stack"] } } as any : flatBody
   const check=sourceGuard(c)
   try {
+    let body = flatBody
+    if ("tun.stack" in flatBody) {
+      const enable = flatBody.tun?.enable ?? (await loadConfig(c)).tun?.enable
+      check()
+      if (typeof enable !== "boolean") throw new Error("无法确认 TUN 开关状态，未修改堆栈")
+      body = { ...flat, tun: { enable, stack } }
+    }
     const resolved=await cc(c)
     check()
     await http(resolved, "/configs", { method:"PATCH", body })
@@ -1152,9 +1229,12 @@ export function parseProviders(j: any, kind: "proxies" | "rules"): Provider[] {
     updatedAt: typeof p.updatedAt === "string" && Date.parse(p.updatedAt)>0 ? p.updatedAt : "", behavior: p.behavior, format: p.format, ...(kind==="proxies"&&p.subscriptionInfo?{quota:providerQuota(p.subscriptionInfo)}:{}) }))
 }
 const pendingProviders = new Map<string, Promise<any>>()
-async function fetchProvidersRaw(c: Controller, kind: "proxies" | "rules"): Promise<any> {
+function providerRequestKey(c: Controller, kind: "proxies" | "rules") {
   const meta = resolvedClashMeta.get(c)
-  const key = JSON.stringify([c.id, c.url, kind, meta?.key, meta?.secret ?? getSecret(c.id), customHeaders()])
+  return JSON.stringify([c.id, c.url, kind, meta?.key, meta?.secret ?? getSecret(c.id), customHeaders()])
+}
+async function fetchProvidersRaw(c: Controller, kind: "proxies" | "rules"): Promise<any> {
+  const key = providerRequestKey(c,kind)
   const existing = pendingProviders.get(key)
   if (existing) return existing
   const req = http(c, "/providers/" + kind).then(j=>{
@@ -1191,7 +1271,9 @@ export function providerUpdateError(error: unknown, kind: "proxies" | "rules"): 
 }
 export async function loadProviders(c: Controller, kind: "proxies" | "rules") { return parseProviders(await fetchProvidersRaw(await cc(c), kind), kind) }
 export async function updateProvider(c: Controller, kind: "proxies" | "rules", name: string) {
-  await http(await cc(c), "/providers/" + kind + "/" + pathSegment(name), { method: "PUT", timeout: Math.max(getPreferences().requestTimeout, 30) })
+  const resolved = await cc(c), key = providerRequestKey(resolved,kind)
+  try { await http(resolved, "/providers/" + kind + "/" + pathSegment(name), { method: "PUT", timeout: Math.max(getPreferences().requestTimeout, 30) }) }
+  finally { pendingProviders.delete(key) } // Even a lost acknowledgement may have changed the provider.
 }
 function requireNikki(c: Controller) { if (c.kind !== "openwrt" || c.plugin !== "nikki") throw new Error("仅支持 Nikki 的 LuCI RPC；当前来源不是 Nikki") }
 export async function nikkiInfo(c: Controller): Promise<{ app: string; core: string }> { requireNikki(c); const j = await ubus(c,"luci.nikki","version"); return { app: String(j.app || "未提供"), core: String(j.core || "未提供") } }
@@ -1228,6 +1310,11 @@ async function readCoreUpdate(version: string): Promise<boolean | null> {
     if (result.status === "identical" || result.status === "behind") return false
     return null
   }
+  return newerStableCore(version,latest)
+}
+// Only a strict increase of a comparable release proves an upgrade. Hashes,
+// custom builds and channel changes have no reliable local ordering.
+function newerStableCore(version:string,latest:string):boolean|null {
   const parse = (s: string) => /^v?\d+\.\d+\.\d+$/.test(s) ? s.replace(/^v/, "").split(".").map(Number) : null
   const current = parse(version), target = parse(latest)
   if (!current || !target || [...current, ...target].some(n => !Number.isSafeInteger(n))) return null
@@ -1344,8 +1431,12 @@ export async function upgradeCoreAndVerify(c:Controller,current:()=>boolean=()=>
   if(!current())return {verified:false,version:null}
   const before=await read()
   if(!current())return {verified:false,version:null}
-  try { await coreAction(resolved,"upgrade") } catch(error) {
-    if(error instanceof ControllerHTTPError)throw error
+  try {
+    const write=()=>coreAction(resolved,"upgrade")
+    if(c.kind==="openwrt"&&c.plugin==="nikki")await nikkiExclusive(c,write)
+    else await write()
+  } catch(error) {
+    if(!coreActionMayHaveExecuted(error))throw error
     // Transport timeout/disconnect is not an acknowledgement, nor proof of failure.
   }
   let last:string|null=null
@@ -1355,7 +1446,7 @@ export async function upgradeCoreAndVerify(c:Controller,current:()=>boolean=()=>
     const version=await read()
     if(!current())break
     if(version)last=version
-    if(before&&version&&version!==before)return {verified:true,version}
+    if(before&&version&&newerStableCore(before,version)===true)return {verified:true,version}
   }
   return {verified:false,version:last}
 }
@@ -1398,6 +1489,7 @@ function serviceFailure(error:unknown,session:boolean):Error {
 }
 // Only trusted, locally constructed categories reach the four service-button alerts.
 export function nikkiServiceErrorText(error:unknown):string {
+  if(error instanceof NikkiBusyError)return "管理操作进行中，未发送服务动作，请稍后重试。"
   return (error instanceof Error?serviceFailures.get(error)?.message:undefined)??"动作请求或响应未确认，可能已执行；不会自动重试。类别：未知异常"
 }
 // Session failures and explicit HTTP/RPC rejections must not turn an old running state into success.
@@ -1410,25 +1502,29 @@ export function nikkiServiceNeedsVerification(error:unknown):boolean {
 const NIKKI_SERVICE_TIMEOUT = 65
 export async function nikkiService(c: Controller, action: "start"|"stop"|"restart"|"reload") {
   requireNikki(c); if (!["start","stop","restart","reload"].includes(action)) throw new Error("不支持的服务动作")
-  let sid:string
-  try {
-    const check=sourceGuard(c),cached=sessions[c.id]
-    sid=cached?.sid&&cached.auth===overviewSource(c)&&Date.now()-cached.at<=50*60*1000?cached.sid:await wrtLogin(c)
-    check()
-  } catch(error) { throw serviceFailure(error,true) }
-  // Never replay a service write, including when its response is ACCESS.
-  try { await ubusRaw(c,sid,"rc","init",{name:"nikki",action},NIKKI_SERVICE_TIMEOUT) }
-  catch(error) { throw serviceFailure(error,false) }
+  await nikkiExclusive(c,async()=>{
+    let sid:string
+    try {
+      const check=sourceGuard(c),cached=sessions[c.id]
+      sid=cached?.sid&&cached.auth===overviewSource(c)&&Date.now()-cached.at<=50*60*1000?cached.sid:await wrtLogin(c)
+      check()
+    } catch(error) { throw serviceFailure(error,true) }
+    // Never replay a service write, including when its response is ACCESS.
+    try { await ubusRaw(c,sid,"rc","init",{name:"nikki",action},NIKKI_SERVICE_TIMEOUT) }
+    catch(error) { throw serviceFailure(error,false) }
+  })
 }
 export type CoreAction = "upgrade"|"restart"|"reload"|"geo"|"dns"|"fakeip"
 // Definite HTTP/contract rejection must never be reinterpreted as a restart.
-export function coreActionMayHaveExecuted(error:unknown):boolean { return !(error instanceof ControllerHTTPError) }
+export function coreActionMayHaveExecuted(error:unknown):boolean { return !(error instanceof ControllerHTTPError||error instanceof NikkiBusyError) }
 export async function coreAction(c: Controller, action: CoreAction) {
   // Mihomo hub/route/upgrade.go: POST /upgrade uses the core's default channel,
   // downloads/replaces its executable and schedules a restart (not a version probe).
   const paths = { upgrade: ["POST","/upgrade"], restart: ["POST","/restart"], reload: ["PUT","/configs?force=true"], geo: ["POST","/configs/geo"], dns: ["POST","/cache/dns/flush"], fakeip: ["POST","/cache/fakeip/flush"] } as const
   const entry = paths[action]; if (!entry) throw new Error("不支持的核心动作")
-  await http(await cc(c),entry[1],{method:entry[0],response:action==="upgrade"||action==="restart"?"ack":"empty", ...(action === "reload" ? {body:{}} : {})})
+  const write=async()=>{await http(await cc(c),entry[1],{method:entry[0],response:action==="upgrade"||action==="restart"?"ack":"empty", ...(action === "reload" ? {body:{}} : {})})}
+  if(c.kind==="openwrt"&&c.plugin==="nikki"&&["restart","reload","upgrade"].includes(action))await nikkiExclusive(c,write)
+  else await write()
 }
 export function isValidDnsQuery(name: string, type: string): boolean {
   return /^(?=.{1,253}\.?$)[a-z0-9_*-]+(?:\.[a-z0-9_-]+)*\.?$/i.test(name) && ["A","AAAA","CNAME","TXT","MX","HTTPS"].includes(type)
@@ -1447,6 +1543,7 @@ export interface NikkiManagement { profile:string; files:NikkiFile[]; subscripti
 export class NikkiManagementError extends Error {}
 const nikkiFail = (message:string):never => { throw new NikkiManagementError(message) }
 const nikkiSnapshots = new WeakMap<NikkiManagement,{source:string; values:any}>()
+class NikkiBusyError extends NikkiManagementError {}
 const nikkiBusy = new Set<string>()
 const nikkiSource = (c:Controller) => [c.id,c.kind,c.plugin,c.url,c.username,overviewSource(c)].join("|")
 function nikkiID(id:string) { if (!/^[a-zA-Z0-9_]+$/.test(id)) nikkiFail("标识无效") }
@@ -1482,13 +1579,34 @@ async function nikkiDownload(c:Controller,path:string):Promise<any> {
 // Read-only requests may refresh an expired shared login; writes below never replay.
 async function nikkiRead(c:Controller,obj:string,method:string,args:any) {requireNikki(c);return ubus(c,obj,method,args)}
 async function nikkiExclusive<T>(c:Controller,fn:()=>Promise<T>):Promise<T> {
-  requireNikki(c);const key=nikkiSource(c);if(nikkiBusy.has(key))return nikkiFail("该来源正在执行管理操作，请稍后重试")
+  requireNikki(c);const key=nikkiSource(c);if(nikkiBusy.has(key))throw new NikkiBusyError("该来源正在执行管理操作，请稍后重试")
   nikkiBusy.add(key);try{return await fn()}finally{nikkiBusy.delete(key)}
+}
+// uci.get includes this session's uncommitted changes. Never publish those as
+// active settings. If authentication expires, restart the entire read bracket.
+async function readNikkiSnapshot(c:Controller,check:()=>void) {
+  const clean=(result:any)=>{
+    if(!Array.isArray(result.changes))return nikkiFail("无法核验 Nikki 暂存状态，当前配置未确认，请重试")
+    if(result.changes.length)return nikkiFail("当前会话有未提交的 Nikki 暂存改动，当前配置未确认；请先处理暂存改动后刷新")
+  }
+  let sid=await nikkiSession(c)
+  for(let attempt=0;;attempt++){
+    const read=(method:string)=>{check();return ubusRaw(c,sid,"uci",method,{config:"nikki"})}
+    try{
+      clean(await read("changes"))
+      const snapshot=await read("get")
+      clean(await read("changes"))
+      return snapshot
+    }catch(error){
+      if(attempt||!ubusStatus(error,6))throw error
+      check();sid=await wrtLogin(c)
+    }
+  }
 }
 export async function loadNikkiManagement(c:Controller):Promise<NikkiManagement> {
   requireNikki(c)
   const check=sourceGuard(c),call=(obj:string,method:string,args:any)=>nikkiRead(c,obj,method,args)
-  const [j,local,remote]=await Promise.all([call("uci","get",{config:"nikki"}),call("file","list",{path:"/etc/nikki/profiles"}).catch(()=>null),call("file","list",{path:"/etc/nikki/subscriptions"}).catch(()=>null)])
+  const [j,local,remote]=await Promise.all([readNikkiSnapshot(c,check),call("file","list",{path:"/etc/nikki/profiles"}).catch(()=>null),call("file","list",{path:"/etc/nikki/subscriptions"}).catch(()=>null)])
   check()
   if(!isRecord(j.values)||!Object.values(j.values).every(isRecord))return nikkiFail("未能读取 Nikki 配置")
   const vs:any[]=Object.entries(j.values).map(([id,v]:[string,any])=>({...v,".name":id})).sort((a,b)=>(a[".index"]??0)-(b[".index"]??0))
@@ -1771,14 +1889,23 @@ export async function dockerAction(c: Controller, id: string, action: "start" | 
 function frpCommon(common:any):FrpInfo["common"] {
   return { addr: String(common.server_addr ?? ""), port: String(common.server_port ?? ""), tls: common.tls_enable === "true" || common.tls_enable === "1", token: String(common.token ?? "") }
 }
+// Keep the full UCI section (including options not shown by the editor) off the UI model.
+const frpSnapshots = new WeakMap<FrpProxy, { source:string; id:string; section:Record<string,any> }>()
 export async function loadFrp(c: Controller): Promise<FrpInfo> {
+  const source=overviewSource(c)
   const [rc, uci] = await Promise.all([ubus(c, "rc", "list", { name: "frpc" }), ubus(c, "uci", "get", { config: "frpc" })])
-  const values: Record<string, any> = uci.values ?? {}, st = rc?.frpc ?? {}
-  const proxies = Object.values(values).filter((v: any) => v?.[".type"] === "conf" && v.type && v.name && v[".name"] !== "common").map((v: any): FrpProxy => ({
-    id: String(v[".name"]), name: String(v.name), type: String(v.type), local: joinHostPort(v.local_ip ?? "", v.local_port ?? ""), remote: String(v.remote_port ?? v.custom_domains ?? v.subdomain ?? ""),
-  }))
+  const values: Record<string, any> = uci.values, st = rc.frpc
+  if(typeof st?.running !== "boolean" || typeof st.enabled !== "boolean" || !isRecord(values) || !Object.values(values).every(isRecord))throw new Error("FRP 状态或配置响应无效")
+  const proxies:FrpProxy[]=[]
+  for(const [id,v] of Object.entries(values)){
+    if(id==="common" || v[".type"]!=="conf" || !v.type || !v.name)continue
+    if(v[".name"]!==undefined && v[".name"]!==id)throw new Error("FRP 规则标识不一致")
+    const proxy={id,name:String(v.name),type:String(v.type),local:joinHostPort(v.local_ip,v.local_port),remote:String(v.remote_port ?? v.custom_domains ?? v.subdomain ?? "")}
+    frpSnapshots.set(proxy,{source,id,section:v})
+    proxies.push(proxy)
+  }
   const common = values.common ?? {}
-  return { running: !!st.running, enabled: !!st.enabled, server: common.server_addr ? joinHostPort(common.server_addr, common.server_port ?? "") : "", proxies,
+  return { running: st.running, enabled: st.enabled, server: common.server_addr ? joinHostPort(common.server_addr, common.server_port ?? "") : "", proxies,
     common: frpCommon(common) }
 }
 export async function frpAction(c: Controller, action: "start" | "stop" | "restart") {
@@ -1789,8 +1916,22 @@ export async function frpAction(c: Controller, action: "start" | "stop" | "resta
 const okName = (v: string) => /^[A-Za-z0-9_.-]{1,40}$/.test(v)
 const okHost = (v: string) => {
   if (!v || v.length > 253) return false
-  if (v.includes(":")) return /^[0-9a-fA-F:.]+$/.test(v) && v.indexOf(":") !== v.lastIndexOf(":")
-  return /^[A-Za-z0-9._-]+$/.test(v)
+  const ipv4 = (address:string) => {
+    const parts=address.split(".")
+    return parts.length===4 && parts.every(n => /^(0|[1-9]\d{0,2})$/.test(n) && +n <= 255)
+  }
+  if (v.includes(":")) {
+    // An embedded IPv4 tail occupies exactly two IPv6 words.
+    if(v.includes(".")){
+      const start=v.lastIndexOf(":")+1
+      if(!ipv4(v.slice(start)))return false
+      v=v.slice(0,start)+"0:0"
+    }
+    const halves=v.split("::"), words=halves.flatMap(h=>h?h.split(":"):[])
+    return (halves.length===1 ? words.length===8 : halves.length===2 && words.length<8) && words.every(w=>/^[0-9a-f]{1,4}$/i.test(w))
+  }
+  if (/^[0-9.]+$/.test(v)) return ipv4(v)
+  return v.replace(/\.$/,"").split(".").every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
 }
 const okPort = (v: string) => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535
 type UciCall = (method:string, args?:any)=>Promise<any>
@@ -1862,23 +2003,40 @@ export async function saveFrpCommon(c: Controller, v: { addr: string; port: stri
     }
   })
 }
-export async function saveFrpProxy(c: Controller, p: { id?: string; name: string; type: string; local_ip: string; local_port: string; remote_port: string }) {
+function frpBase(c:Controller,id:string,base?:FrpProxy){
+  const snap=base&&frpSnapshots.get(base)
+  if(!okName(id)||id==="common"||!snap||snap.id!==id||snap.source!==overviewSource(c)||!["tcp","udp"].includes(snap.section.type))throw new Error("无法核验原穿透规则，请返回刷新")
+  return snap.section
+}
+async function frpSections(call:UciCall,id?:string,base?:Record<string,any>){
+  const current=(await call("get")).values
+  if(!isRecord(current)||!Object.values(current).every(isRecord))throw new Error("无法核验现有穿透规则，请刷新后重试")
+  if(id && (!base || !Object.prototype.hasOwnProperty.call(current,id) || canonical(current[id])!==canonical(base)))throw new Error("穿透规则已改变，请返回刷新后重新编辑")
+  return current
+}
+export async function saveFrpProxy(c: Controller, p: { id?: string; name: string; type: string; local_ip: string; local_port: string; remote_port: string }, base?:FrpProxy) {
   if (!okName(p.name)) throw new Error("规则名只能含字母数字._-"); if (!["tcp", "udp"].includes(p.type)) throw new Error("类型仅支持 tcp/udp")
   if (!okHost(p.local_ip)) throw new Error("本地 IP 无效"); if (!okPort(p.local_port) || !okPort(p.remote_port)) throw new Error("端口无效（1-65535）")
-  const values = { name: p.name, type: p.type, local_ip: p.local_ip, local_port: p.local_port, remote_port: p.remote_port }
-  if (p.id !== undefined && (!okName(p.id) || p.id === "common")) throw new Error("规则标识无效")
+  if(base && p.id===undefined)throw new Error("规则标识无效")
+  const original=p.id===undefined?undefined:frpBase(c,p.id,base)
+  const values:Record<string,string>={}
+  for(const k of ["name","type","local_ip","local_port","remote_port"] as const){
+    if(!original||String(original[k]??"")!==p[k])values[k]=p[k]
+  }
+  if(!Object.keys(values).length)return
   await uciCommit(c,"frpc",async call=>{
-    if(p.id){await call("set",{section:p.id,values});return}
-    // Also protect a fresh form opened after an earlier commit reply was lost.
-    const current=(await call("get")).values
-    if(!isRecord(current)||!Object.values(current).every(isRecord))throw new Error("无法核验现有穿透规则，请刷新后重试")
-    if(Object.values(current).some((v:any)=>v.name===p.name))throw new Error("同名穿透规则已存在，请返回核实或编辑现有规则")
-    await call("add",{type:"conf",values})
+    const current=await frpSections(call,p.id,original)
+    if(values.name && Object.entries(current).some(([id,v]:[string,any])=>id!==p.id && v.name===values.name))throw new Error("同名穿透规则已存在，请返回核实或编辑现有规则")
+    if(p.id)await call("set",{section:p.id,values})
+    else await call("add",{type:"conf",values})
   })
 }
-export async function deleteFrpProxy(c: Controller, id: string) {
-  if (!okName(id) || id === "common") throw new Error("规则标识无效")
-  await uciCommit(c,"frpc",call=>call("delete",{section:id}))
+export async function deleteFrpProxy(c: Controller, base: FrpProxy) {
+  const id=base.id, original=frpBase(c,id,base)
+  await uciCommit(c,"frpc",async call=>{
+    await frpSections(call,id,original)
+    await call("delete",{section:id})
+  })
 }
 function dockerSettings(v:any):DockerSettings {
   if(!isRecord(v)||!isRecord(v.globals)||(v.proxies!==undefined&&!isRecord(v.proxies)))throw new Error("无法核验 Docker 参数，请返回刷新")
@@ -1934,12 +2092,14 @@ export async function loadDockerOverview(c: Controller): Promise<DockerOverview>
 export async function loadContainerDetail(c: Controller, id: string): Promise<DockerContainerDetail> {
   if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error("容器标识无效")
   const b = dockerBody(await ubus(c, "docker.container", "inspect", { id, query: {} }))
-  if (!isRecord(b)) throw new Error("Docker 容器详情响应无效")
+  if (!isRecord(b) || typeof b.Id!=="string" || !b.Id.startsWith(id) || !/^[0-9a-f]{12,64}$/.test(b.Id) ||
+      !["created","running","paused","restarting","removing","exited","dead"].includes(b.State?.Status) ||
+      (b.State.Paused!==undefined && typeof b.State.Paused!=="boolean")) throw new Error("Docker 容器标识或状态无效")
   const ports = Object.entries(b.NetworkSettings?.Ports ?? {}).map(([k, v]: [string, any]) => v?.[0]?.HostPort ? `${v[0].HostPort}→${k}` : k).join(", ")
   const cmd = [b.Path, ...(Array.isArray(b.Args) ? b.Args : [])].filter(Boolean).join(" ")
   return {
     id: String(b.Id ?? id), name: String(b.Name ?? "").replace(/^\//, ""), state: String(b.State?.Status ?? ""), image: String(b.Config?.Image ?? ""),
-    network: String(b.HostConfig?.NetworkMode ?? ""), ports, command: cmd, created: Date.parse(b.Created) || 0, paused: !!b.State?.Paused, policy: String(b.HostConfig?.RestartPolicy?.Name || "no"),
+    network: String(b.HostConfig?.NetworkMode ?? ""), ports, command: cmd, created: Date.parse(b.Created) || 0, paused: b.State.Paused===true || b.State.Status==="paused", policy: String(b.HostConfig?.RestartPolicy?.Name || "no"),
   }
 }
 export async function dockerContainerOp(c: Controller, id: string, op: "pause" | "unpause" | "kill" | "remove" | "force-remove") {
@@ -1966,13 +2126,14 @@ export async function dockerImageRemove(c: Controller, id: string, force: boolea
 export interface Pkg { name: string; version: string; size: number; desc: string; installed: boolean; upgradeTo?: string }
 const PKG = "/usr/libexec/package-manager-call"
 const okPkg = (n: string) => /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/.test(n)
-async function pkgExec(c: Controller, args: string[], timeoutSec = 60): Promise<string> {
+async function pkgExec(c: Controller, args: string[], timeoutSec = 60, beforeSend?: () => void): Promise<string> {
   const check=sourceGuard(c), read=args[0]==="list-installed"||args[0]==="list-available"
   for (let attempt = 0; attempt < 2; attempt++) {
     check()
     let sid = sessions[c.id]?.sid
     if (!sid || sessions[c.id].auth !== overviewSource(c) || Date.now() - sessions[c.id].at > 50 * 60 * 1000) sid = await wrtLogin(c)
     check()
+    beforeSend?.()
     const body = `sessionid=${enc(sid)}&command=${enc([PKG, ...args].join(" "))}&stderr=1`
     const r = await fetch(c.url + "/cgi-bin/cgi-exec", {
       method: "POST", handleRedirect:noRedirect, headers: { ...customHeaders(), "Content-Type": "application/x-www-form-urlencoded" }, body, allowInsecureRequest: true, timeout: timeoutSec,
@@ -2072,11 +2233,11 @@ export function filterPkgs(list: Pkg[], q: string, limit = 100, offset = 0): { i
   return { items, total }
 }
 export interface PkgResult { code: number; out: string }
-async function pkgOp(c: Controller, args: string[]): Promise<PkgResult> {
+async function pkgOp(c: Controller, args: string[], beforeSend?: () => void): Promise<PkgResult> {
   const key=overviewSource(c)
   invalidateAvailable(key)
   let text:string
-  try { text=await pkgExec(c, args, 300) } finally { invalidateAvailable(key) }
+  try { text=await pkgExec(c, args, 300, beforeSend) } finally { invalidateAvailable(key) }
   try {
     const j=JSON.parse(text)
     if(Number.isSafeInteger(j?.code))return {code:j.code,out:[j.stdout,j.stderr].filter(Boolean).join("\n").slice(0,3000)}
@@ -2086,7 +2247,27 @@ async function pkgOp(c: Controller, args: string[]): Promise<PkgResult> {
 export async function pkgUpdateLists(c: Controller) { return pkgOp(c, ["update"]) }
 export async function pkgInstall(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); return pkgOp(c, ["install", ...names]) }
 export async function pkgRemove(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); return pkgOp(c, ["remove", ...names]) }
-export async function pkgUpgrade(c: Controller, names: string[]) { if (!names.length || !names.every(okPkg)) throw new Error("软件包名称无效"); return pkgOp(c, ["upgrade", ...names]) }
+// The CGI command takes only names. Revalidate the exact approved versions using
+// fresh lists after confirmation, including the complete set for upgrade-all.
+export async function pkgUpgrade(c: Controller, expected: Pkg[], all: boolean, current: () => Pkg[] | undefined) {
+  const names=expected.map(p=>p.name)
+  if (!names.length || !names.every(okPkg) || new Set(names).size!==names.length) throw new Error("软件包名称无效")
+  const check=sourceGuard(c)
+  function verify(actual:Pkg[]|undefined){
+    check()
+    const candidates=new Map(actual?.map(p=>[p.name,p]))
+    if(!actual || (all && actual.length!==expected.length) || expected.some(p=>{
+      const next=candidates.get(p.name)
+      return !next || next.version!==p.version || next.upgradeTo!==p.upgradeTo
+    }))throw new Error("升级确认已过期或候选已改变，未升级，请刷新后重新确认")
+  }
+  verify(current())
+  let installed:Pkg[],available:Pkg[]
+  try { [installed,available]=await Promise.all([loadInstalledPkgs(c),loadAvailablePkgs(c,true)]) }
+  catch { throw new Error("无法核验软件包版本，未升级，请刷新后重新确认") }
+  verify(upgradablePkgs(installed,available))
+  return pkgOp(c,["upgrade",...names],()=>verify(current()))
+}
 
 export async function loadDiskUsage(c: Controller): Promise<DiskUsage | null> {
   return mountUsage(await ubus(c,"luci","getMountPoints"))

@@ -1,4 +1,4 @@
-import { validExitAddress } from "./api"
+import { publicExitAddress } from "./api"
 import { expanded } from "./exit-network"
 export type ServiceGroup = "media" | "ai"
 export interface Service {
@@ -79,8 +79,19 @@ function classify(status:number,body:string,read:boolean):Pick<ServiceCheck,"sta
   if(status<200||status>=400)return {state:"失败",reason:"请求失败"}
   if(!read)return {state:"未知",reason:"正文读取失败"}
   if(!body.trim())return {state:"未知",reason:"响应为空"}
-  const page=body.slice(0,200000)
-  if(/cf-chl-|challenge-platform|<title>\s*(just a moment|attention required)|unusual traffic|verify (that )?you are human|(?:complete|solve|enter|verify) (?:the |this |a )?captcha|not available in your (country|region)|unsupported_country|access denied/i.test(page))return {state:"受限",reason:"验证或地区限制"}
+  // The byte sample may end inside a script. Do not treat bundles, translation tables
+  // or an ordinary challenge-platform resource URL as a challenge page.
+  const page=body.slice(0,200000).replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|svg|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)/gi," ")
+  const visible=page.replace(/<[^>]*>?/g," ").replace(/&(?:nbsp|#160|#xA0);/gi," ").replace(/\s+/g," ").trim()
+  const unknown={state:"未知",reason:"未识别有效页面"} as const
+  if(/^(?:[\[{]|(?:window\.|var |let |const )\w+\s*=)/i.test(visible))return unknown
+  const challenge=/<title\b[^>]*>\s*(just a moment|attention required)|<(?:form|div|input)\b[^>]*\b(?:id|name)\s*=\s*["'](?:challenge-form|cf-chl-[^"']+)["']/i.test(page)
+  const verification=/unusual traffic|verify (?:that )?you are (?:a )?human|(?:complete|solve|enter|verify) (?:the |this |a )?captcha|access denied/i.test(visible)
+  const unavailable=/(?:(?:not|isn['’]t) (?:yet |currently )?(?:available|supported|accessible)|unavailable|unsupported|restricted|blocked) (?:in|from|for) (?:your|this|the current) (?:country|region|area|location|territory)/i.test(visible)
+  const unsupported=/(?:your|this) (?:country|region|location) is (?:not supported|unsupported)|unsupported_country|(?:国家|地区).{0,12}(?:不可用|无法使用|不受支持)|(?:不支持|不适用).{0,12}(?:国家|地区)/i.test(visible)
+  if(challenge||verification||unavailable||unsupported)return {state:"受限",reason:"验证或地区限制"}
+  if(!/[a-z\u00c0-\uffef]/i.test(visible)||/^(?:loading|please wait|加载中|error|service unavailable|something went wrong)[. …!]*$/i.test(visible))return unknown
+  if(!/<(?:title|h[1-6]|main|article|body|p|div|section|nav|a)\b/i.test(page)&&!/^ok$/i.test(visible))return unknown
   return {state:"可用",reason:""}
 }
 async function sample(response:any,limit:number) {
@@ -106,13 +117,6 @@ async function sample(response:any,limit:number) {
   return {text,read}
 }
 const spotifyConfig="https://spclient.wg.spotify.com/signup/public/v1/account?validate=1"
-function publicAddress(value:string){
-  if(!validExitAddress(value))return ""
-  if(value.includes(":"))return /^[23][0-9a-f]{3}:/i.test(value)?value:""
-  const [a,b]=value.split(".").map(Number)
-  if(!a||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&b===168||a===100&&b>=64&&b<=127)return ""
-  return value
-}
 async function supplement(service:Service,signal:AbortController["signal"]):Promise<Partial<ServiceCheck>> {
   const config=service.extra==="spotify",url=config?spotifyConfig:service.url+"cdn-cgi/trace"
   const response=await fetch(url,{headers:{"Cache-Control":"no-cache"},timeout:6.5,signal,handleRedirect:async()=>null})
@@ -129,7 +133,7 @@ async function supplement(service:Service,signal:AbortController["signal"]):Prom
     const values=text.split(/\r?\n/).filter(line=>line.startsWith(key+"="))
     return values.length===1?values[0].slice(key.length+1).trim():""
   }
-  const colo=field("colo"),ip=publicAddress(field("ip"))
+  const colo=field("colo"),ip=publicExitAddress(field("ip"))
   return {region:country(field("loc")),ip,node:/^[A-Z]{3}$/.test(colo)?colo:""}
 }
 async function probe(service:Service,signal:AbortController["signal"]):Promise<ServiceCheck> {
@@ -166,9 +170,22 @@ async function probe(service:Service,signal:AbortController["signal"]):Promise<S
     region=service.id==="disney"?country(response.headers.get("region")):pageRegion(service.id,text,final.replace(/^https:\/\/[^/]+/,""))
     if(region)source=service.id==="tiktok"?"服务区域":service.id==="gemini"?"页面区域":"站点地区"
   }
-  const detected=ai?publicAddress(response.headers.get("x-client-ip")?.trim()||""):""
+  const detected=ai?publicExitAddress(response.headers.get("x-client-ip")?.trim()||""):""
   const node=ai?/^[a-f0-9]+-([A-Z]{3})$/i.exec(response.headers.get("cf-ray")||"")?.[1]?.toUpperCase():undefined
   return {status,ms,region,source,...classify(status,text,read),...(detected?{ip:detected}:{}),...(node?{node}:{})}
+}
+// An auxiliary request can use another route. Never splice fields from two observations.
+function withTrace(main:ServiceCheck,trace:Partial<ServiceCheck>):ServiceCheck {
+  const differentIP=main.ip&&trace.ip&&expanded(main.ip)!==expanded(trace.ip)
+  const differentRegion=main.region&&trace.region&&main.region!==trace.region
+  const differentNode=main.node&&trace.node&&main.node!==trace.node
+  const conflict=differentIP||differentRegion?"主站与补查出口不同":differentNode?"主站与补查节点不同":""
+  const reason=[main.reason,conflict].filter(Boolean).join(" · ")
+  // Prefer a main-site IP. Otherwise prefer the trace with an IP, then a location.
+  if(!main.ip&&(trace.ip||!main.region&&(trace.region||trace.node))){
+    return {...main,reason,region:trace.region||"",source:"同域观测",ip:trace.ip,node:trace.node}
+  }
+  return {...main,reason}
 }
 export async function inspectServices(group:ServiceGroup|"all",signal:AbortController["signal"],publish:(id:string,result:ServiceCheck)=>void,score?:(ip:string)=>Promise<number|undefined>) {
   const scores=new Map<string,Promise<number|undefined>>()
@@ -184,9 +201,8 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
         publish(service.id,{...result,pending:"details"})
         const extra:Partial<ServiceCheck>=await supplement(service,signal).catch(()=>({}))
         if(signal.aborted)return
-        const region=result.region||extra.region||""
-        const source=result.region||!region?result.source:service.extra==="spotify"?"匿名配置":"同域观测"
-        current={...result,region,source,ip:extra.ip||result.ip,node:extra.node||result.node}
+        if(service.extra==="trace")current=withTrace(result,extra)
+        else if(extra.region)current={...result,region:extra.region,source:"匿名配置"}
       }
       if(service.group==="ai"&&current.ip&&score&&!signal.aborted){
         const address=current.ip

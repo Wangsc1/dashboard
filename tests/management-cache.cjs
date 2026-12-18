@@ -10,6 +10,7 @@ function install(){
  responder=(url,init)=>{
   const [,obj,method,args]=JSON.parse(init.body).params
   if(obj==='session')return {body:{result:[0,{ubus_rpc_session:'mgc-session'}]}}
+  if(obj==='uci'&&method==='changes')return {body:{result:[0,{changes:[]}]}}
   if(obj==='uci'&&method==='get'&&args.section)return {body:{result:[0,{values:{}}]}}
   if(obj==='uci'&&method==='get'){uciReads++;if(failReads)return {status:500};return {body:{result:[0,{values:values}]},wait:gate?.promise}}
   if(obj==='file'&&method==='list')return {body:{result:[0,{entries:[]}]}}

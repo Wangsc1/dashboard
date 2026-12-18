@@ -12,7 +12,7 @@ export const detailReads = {
   available: (c:Controller) => api.loadAvailablePkgs(c,true), disk: (c:Controller) => api.loadDiskUsage(c),
 }
 export type DetailKey = keyof typeof detailReads | "luciMenu" | `panel:${api.WrtPanel}` | `container:${string}`
-type Entry = { value?: any; pending?: Promise<any>; epoch:number; readers?: Set<()=>boolean>; requestPhase?:number }
+type Entry = { updated?: number; value?: any; pending?: Promise<any>; epoch:number; readers?: Set<()=>boolean>; requestPhase?:number }
 const snapshots = new Map<string, Map<string,Entry>>()
 const sourceByControllerId = new Map<string, Set<string>>()
 api.onControllerRemoved(id => {
@@ -21,7 +21,7 @@ api.onControllerRemoved(id => {
 })
 const invalidations=new Set<(source:string,key:string)=>void>()
 let foreground = true, selectedSource = '', phaseEpoch = 0, working = 0, owners = 0
-const queue: Array<{run:()=>Promise<void>;cancel:()=>void;valid:()=>boolean}> = []
+const queue: Array<{pending:Promise<any>;run:()=>Promise<void>;cancel:()=>void;valid:()=>boolean}> = []
 function entry(c:Controller,key:string):Entry {
   const source=api.overviewSource(c)
   let tracked=sourceByControllerId.get(c.id);if(!tracked){tracked=new Set();sourceByControllerId.set(c.id,tracked)}tracked.add(source)
@@ -36,11 +36,11 @@ export function selectDetailsSource(c:Controller|null){
   if(selectedSource!==source){selectedSource=source;phaseEpoch++;pump()}
   return source
 }
-function pump(){
-  for(let i=queue.length-1;i>=0;i--)if(!queue[i].valid()){queue.splice(i,1)[0].cancel()}
+function pump(prune=true){
+  if(prune)for(let i=queue.length-1;i>=0;i--)if(!queue[i].valid()){queue.splice(i,1)[0].cancel()}
   while(foreground&&working<2&&queue.length){
     const job=queue.shift()!;working++
-    void job.run().finally(()=>{working--;pump()})
+    void job.run().finally(()=>{working--;pump(false)})
   }
 }
 const stale=()=>new Error('路由器详情来源或读取代次已改变')
@@ -51,30 +51,35 @@ export function invalidateDetails(c:Controller,group:'docker'|'frp'|'software',s
   for(const [key,e]of resources)if(keys.includes(key)||(group==='docker'&&key.startsWith('container:'))){e.epoch++;e.value=undefined;e.pending=undefined;for(const notify of invalidations)notify(source,key)}
   pump()
 }
-export function readDetail<T>(c:Controller,key:DetailKey,read:(current:()=>boolean)=>Promise<T>,validOwner:()=>boolean=()=>true):Promise<T>{
+export function readDetail<T>(c:Controller,key:DetailKey,read:(current:()=>boolean)=>Promise<T>,validOwner:()=>boolean=()=>true,prefetch=false):Promise<T>{
   const source=api.overviewSource(c),e=entry(c,key)
   if(e.pending){
     // A destination can adopt a still-running settings prefetch when the
     // settings owner unmounts. Paused/old-generation work must settle first.
     e.readers?.add(validOwner)
+    if(!prefetch){
+      const i=queue.findIndex(job=>job.pending===e.pending)
+      if(i>0)queue.unshift(queue.splice(i,1)[0])
+    }
     if(e.requestPhase!==phaseEpoch){
       return e.pending.catch(error=>{
-        if(foreground&&selectedSource===source&&validOwner())return readDetail(c,key,read,validOwner)
+        if(foreground&&selectedSource===source&&validOwner())return readDetail(c,key,read,validOwner,prefetch)
         throw error
       })
     }
     return e.pending
   }
   const epoch=e.epoch,phase=phaseEpoch,readers=new Set([validOwner]);e.readers=readers;e.requestPhase=phase
-  const valid=()=>foreground&&selectedSource===source&&api.overviewSource(c)===source&&phaseEpoch===phase&&e.epoch===epoch&&[...readers].some(alive=>alive())
+  const queued=()=>foreground&&selectedSource===source&&phaseEpoch===phase&&e.epoch===epoch&&[...readers].some(alive=>alive())
+  const valid=()=>queued()&&api.overviewSource(c)===source
   let resolve!:(v:T)=>void,reject!:(e:any)=>void
   const pending=new Promise<T>((yes,no)=>{resolve=yes;reject=no});e.pending=pending
   const finish=()=>{if(e.pending===pending){e.pending=undefined;e.readers=undefined}}
-  const job={valid,cancel:()=>{finish();reject(stale())},run:async()=>{
-    try{if(!valid())throw stale();const value=await read(valid);if(!valid())throw stale();e.value=value;resolve(value)}catch(error){reject(error)}finally{finish()}
+  const job={pending,valid:queued,cancel:()=>{finish();reject(stale())},run:async()=>{
+    try{if(!valid())throw stale();const value=await read(valid);if(!valid())throw stale();e.value=value;e.updated=Date.now();resolve(value)}catch(error){reject(error)}finally{finish()}
   }}
-  if(key==="luciMenu")queue.unshift(job);else queue.push(job)
-  pump();return pending
+  if(prefetch)queue.push(job);else queue.unshift(job)
+  pump(!foreground||!queued());return pending
 }
 // Only the latest destination can be restored. Reuse Root's phase observer:
 // covered pages must not retain their own scene subscriptions or read owners.
@@ -93,20 +98,30 @@ function own(c:Controller){selectDetailsSource(c);return observeDetailsPhase()}
 
 export function prefetchRouterDetails(c:Controller){
   if(c.kind!=='openwrt')return ()=>{}
-  const release=own(c);let alive=true
+  const release=own(c),source=api.overviewSource(c);let alive=true
   const valid=()=>alive
-  const schedule=()=>{
-    if(!alive||!foreground)return
+  const schedule=(resume=false)=>{
+    if(!alive||!foreground||selectedSource!==source||api.overviewSource(c)!==source)return
+    const recent=(key:DetailKey)=>{
+      const e=snapshots.get(source)?.get(key)
+      const age=Date.now()-(e?.updated??-Infinity)
+      return resume&&age>=0&&age<30000 ? e?.value : undefined
+    }
+    const inspect=(list:api.DockerContainer[])=>{
+      if(!alive||!foreground||selectedSource!==source||api.overviewSource(c)!==source)return
+      for(const container of list){
+        const key:DetailKey=`container:${container.id}`
+        if(recent(key)===undefined)void readDetail(c,key,()=>api.loadContainerDetail(c,container.id),valid,true).catch(()=>{})
+      }
+    }
     for(const key of Object.keys(detailReads) as (keyof typeof detailReads)[]){
+      const cached=recent(key)
+      if(cached!==undefined){if(key==='containers')inspect(cached);continue}
       const read=()=>detailReads[key](c) as Promise<any>
-      void readDetail(c,key,read,valid).then(value=>{
-        if(key==='containers'&&alive&&foreground)for(const container of value as api.DockerContainer[]){
-          void readDetail(c,`container:${container.id}`,()=>api.loadContainerDetail(c,container.id),valid).catch(()=>{})
-        }
-      }).catch(()=>{})
+      void readDetail(c,key,read,valid,true).then(value=>{if(key==='containers')inspect(value)}).catch(()=>{})
     }
   }
-  const changed=(phase:'active'|'inactive'|'background')=>{if(phase==='active')schedule()}
+  const changed=(phase:'active'|'inactive'|'background')=>{if(phase==='active')schedule(true)}
   AppEvents.scenePhase.addListener(changed)
   schedule()
   return ()=>{alive=false;AppEvents.scenePhase.removeListener(changed);release();pump()}

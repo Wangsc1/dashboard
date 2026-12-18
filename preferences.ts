@@ -72,7 +72,9 @@ export function normalizePreferences(raw: Partial<Preferences>): Preferences {
 export function savePreferences(patch: Partial<Preferences>) {
   const p = normalizePreferences({ ...getPreferences(), ...patch })
   if (!Storage.set(KEY, p)) throw new Error("本地设置保存失败")
+  const headerSwitch = preferenceSnapshot?.headersEnabled !== p.headersEnabled
   preferenceSnapshot = p
+  if (headerSwitch) headersChanged()
   // The write has succeeded. Maintenance or one failed UI listener must not
   // block the other pages or turn an accepted write into a save-failed alert.
   try { trimLogs(p.logLimit) } catch {}
@@ -128,6 +130,11 @@ function appendEvent(event: LogEvent, ok: boolean, options: NonNullable<Paramete
 export function logTime(at: number) { const d = new Date(at); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, "0")).join(":") + "." + String(d.getMilliseconds()).padStart(3, "0") }
 export function exportLogs() { return getLogs().map(l => `${new Date(l.at).toISOString()} [${l.level}] ${l.category} ${l.title}${l.count > 1 ? ` ×${l.count}` : ""}${l.detail ? " — " + l.detail : ""}`).join("\n") }
 
+const headerListeners = new Set<() => void>()
+export function subscribeHeaders(fn: () => void) { headerListeners.add(fn); return () => { headerListeners.delete(fn) } }
+function headersChanged() {
+  for (const fn of [...headerListeners]) { try { fn() } catch {} }
+}
 const HEADERS_KEY = "dashboard_headers_v140"
 export function getHeaderText(): string { return Keychain.get(HEADERS_KEY) ?? "{}" }
 export function parseHeaders(text: string): Record<string, string> {
@@ -157,6 +164,7 @@ export function saveHeaders(text: string) {
   const h = parseHeaders(text)
   if (Keychain.set(HEADERS_KEY, JSON.stringify(h)) === false) throw new Error("请求头保存失败")
   parsedHeadersCache = { ...h }
+  if (getPreferences().headersEnabled) headersChanged()
 }
 
 export const controllerHealth: Record<string, boolean | undefined> = {}

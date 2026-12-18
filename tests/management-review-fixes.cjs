@@ -16,7 +16,7 @@ function fixture(){
     const [,obj,method,args]=JSON.parse(init.body).params
     if(obj==='session')return ok({ubus_rpc_session:'mock'})
     ops.push({method,args})
-    if(method==='list')return ok({frpc:{running:true}})
+    if(method==='list')return ok({frpc:{running:true,enabled:true}})
     if(method==='changes')return ok({changes:staged?[['set']]:[]})
     if(method==='get'){
       const current=staged||state[args.config]
@@ -121,7 +121,7 @@ async function newRule(active){
     const pkg=(name,version,installed)=>({name,version,desc:'',installed})
     const list={installed:[pkg('newer','2',true),pkg('older','1',true)],available:[pkg('newer','1',false),pkg('older','2',false)]}
     let names
-    details.useRouterDetail=(_c,key)=>({value:list[key]});api.pkgUpgrade=async(_c,n)=>{names=n;return {code:0,out:''}}
+    details.useRouterDetail=(_c,key)=>({value:list[key]});api.pkgUpgrade=async(_c,n,all,current)=>{assert.equal(all,true);assert.equal(current()[0].upgradeTo,'2');names=n.map(p=>p.name);return {code:0,out:''}}
     try{
       let t=render(app.SoftwarePage,{active},true);await flush();nodes(t,'Picker')[0].props.onChanged('available')
       t=render(app.SoftwarePage,{active});const row=nodes(t,app.PkgRow)[0]

@@ -211,7 +211,7 @@ const sub={name:'Edited',url:'https://new-subscription.invalid/file',userAgent:'
       assert.equal(requests().filter(p=>p[1]==='luci.nikki').length,1)
       const after=requests().slice(requests().length-(calls.length-count))
       if(mode==='success'){
-        assert.deepEqual(after.map(p=>[p[1],p[2],p[3]]),[['uci','get',{config:'nikki'}],['file','list',{path:'/etc/nikki/profiles'}],['file','list',{path:'/etc/nikki/subscriptions'}]])
+        assert.deepEqual(after.map(p=>[p[1],p[2],p[3]]),[['file','list',{path:'/etc/nikki/profiles'}],['file','list',{path:'/etc/nikki/subscriptions'}],['uci','changes',{config:'nikki'}],['uci','get',{config:'nikki'}],['uci','changes',{config:'nikki'}]])
         assert.ok(buttons(tree).every(b=>!b.props.disabled))
       }else{assert.equal(calls.length,count);if(mode==='failure'){assert.ok(text(tree).includes('订阅更新失败'));assert.ok(buttons(tree).every(b=>!b.props.disabled))}else assert.ok(text(tree).includes('来源已改变'))}
     }

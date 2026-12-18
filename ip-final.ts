@@ -1,4 +1,4 @@
-import { validExitAddress } from "./api"
+import { publicExitAddress, validExitAddress } from "./api"
 import { displayExitIP, expanded } from "./exit-network"
 
 export const finalSnapshot=String.raw`
@@ -15,20 +15,29 @@ const rows=all(info,".info-list .info").map(row=>{
  return [text(row,".k"),text(copy),text(v,".chip")];
 });
 const graph=one(bgp,"svg[role=img]"),pings=all(net,".ping-grid .ping");
-const reportError=!!one(root,".error-card"),graphError=!!one(bgp,".box-body.muted");
-const done=!!(reportError||info&&rows.length&&risk&&(!bgp||graph||graphError))&&!!net&&pings.length>0&&!one(pings[0].closest(".box"),"button:disabled");
-return JSON.stringify({done,reportError,graphError,ip:text(info,".hero-ip"),score:text(info,".score-big"),confidence:text(info,".score-head .chip"),level:text(info,".lv-badge"),description:text(info,".lv-desc"),
+const reportError=!!one(root,".error-card"),graphMessage=text(bgp,".box-body.muted");
+const graphError=!!graphMessage&&!/加载|检测中|查询中|计算中|loading|…|\.\.\./i.test(graphMessage);
+const timings=pings.map(el=>[text(el,".name"),text(el,".ms")]);
+const networkReady=timings.length>0&&timings.every(([name,time])=>name&&/^(?:\d+(?:\.\d+)?\s*(?:ms|毫秒)|超时|失败|不可达|timeout|failed)$/i.test(time))&&!one(pings[0].closest(".box"),"button:disabled");
+const factors=all(risk,".factor").map(el=>[text(el.closest(".fg"),".fg-title"),text(el,".f-name"),text(el,".f-state"),el.className]);
+const lists=all(risk,".chip").map(el=>text(el));
+const settled=value=>!!value&&!/检测中|加载|…|\.\.\.|^[-—]+$|loading/i.test(value);
+const riskReady=factors.length?factors.every(([,name,state])=>name&&settled(state)):lists.some(settled);
+const reportReady=rows.some(([key,val])=>key&&settled(val))&&/^(?:\d{1,2}|100)$/.test(text(info,".score-big"))&&riskReady;
+const graphReady=!!(graphError||one(graph,".node")||one(bgp,".paths li .hop"));
+const done=networkReady&&(reportError||reportReady&&graphReady);
+const optionalGraph=networkReady&&reportReady&&!bgp;
+return JSON.stringify({done,optionalGraph,reportError,graphError,ip:text(info,".hero-ip"),score:text(info,".score-big"),confidence:text(info,".score-head .chip"),level:text(info,".lv-badge"),description:text(info,".lv-desc"),
  signals:all(info,".signals li").map(el=>[el.classList.contains("sg-good")?"good":el.classList.contains("sg-warn")?"warn":"bad",text(el)]),
  ranks:all(info,".rank-grid .rk").map(el=>[text(el,".rk-k"),text(el,".rk-v")]),rows,
  ratio:all(info,".ratio i[title]").map(el=>el.title),
- factors:all(risk,".factor").map(el=>[text(el.closest(".fg"),".fg-title"),text(el,".f-name"),text(el,".f-state"),el.className]),
- lists:all(risk,".chip").map(el=>text(el)),
+ factors,lists,
  origin:text(graph,".t-origin .asn,.t-origin-tier1 .asn"),note:text(bgp,".bgp .note"),
  paths:all(bgp,".paths li").map(el=>all(el,".hop").map(h=>[text(h,"b"),text(h,"small")])),
  bounds:graph?.getAttribute("viewBox"),
  layout:all(graph,".node").map(el=>[text(el,".asn"),el.getAttribute("transform"),el.classList.contains("t-tier1")?"tier1":""]),
  edges:all(graph,".edges path").map(el=>[el.getAttribute("d"),el.classList.contains("peer")?"peer":"transit"]),
- pings:pings.map(el=>[text(el,".name"),text(el,".ms")])
+ pings:timings
 });`
 
 type Rows=string[][]
@@ -60,45 +69,39 @@ export function parseFinalSnapshot(json:string){
   if(typeof json!=="string"||json.length>180000)throw Error("报告不可用")
   const data=JSON.parse(json)
   const [ip,score,confidence,level,description,origin,note]=strings([data.ip,data.score,data.confidence,data.level,data.description,data.origin,data.note])
+  // Reject a report explicitly tied to a non-public address; independent timings remain usable.
+  const address=publicExitAddress(ip),invalidIP=!!ip&&!address
   const ratios=strings(data.ratio).map(v=>/^(人类|机器)\s*([\d.]+)%$/.exec(v)).filter(m=>m&&Number(m[2])<=100)
   const human=ratios.find(m=>m?.[1]==="人类"),machine=ratios.find(m=>m?.[1]==="机器")
   const paths:Rows[]=Array.isArray(data.paths)?data.paths.slice(0,12).map((p:unknown)=>records(p,2).filter(([as])=>/^AS\d+$/.test(as))).filter((r:Rows)=>r.length):[]
   return {
-    done:data.done===true,reportError:data.reportError===true,graphError:data.graphError===true,
-    ip:validExitAddress(ip)?ip:"",score:/^\d{1,3}$/.test(score)&&Number(score)<=100?Number(score):null,confidence,level,description,
+    done:data.done===true,optionalGraph:data.optionalGraph===true,reportError:data.reportError===true||invalidIP,graphError:data.graphError===true,
+    ip:address,score:!invalidIP&&/^\d{1,3}$/.test(score)&&Number(score)<=100?Number(score):null,confidence,level,description,
     signals:records(data.signals,2),ranks:records(data.ranks,2),rows:records(data.rows,3).filter(([key])=>allowed.has(key)),
     human:human?Number(human[2]):machine&&Number(machine[2])===100?0:null,
     factors:records(data.factors,4),lists:strings(data.lists),origin:/^AS\d+$/.test(origin)?origin:"",note,paths,
     graph:topology(data.bounds,records(data.layout,3),records(data.edges,2),origin),
-    pings:records(data.pings,2),
+    pings:records(data.pings,2).filter(([,time])=>time&&!/^(?:[—–.…-]+|检测中|加载中|loading)$/i.test(time)),
   }
 }
 export type FinalReport=ReturnType<typeof parseFinalSnapshot>
 export function finalText(value:string,privacy:boolean){
   if(!privacy)return value
-  return value.replace(/(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-f]{0,4}:){2,10}(?:(?:\d{1,3}\.){3}\d{1,3}|[\da-f]{0,4})/gi,(token,offset:number)=>{
-    const mask=(ip:string)=>{
-      if(validExitAddress(ip))return displayExitIP(ip,true)
-      const v4=ip.match(/(?:\d{1,3}\.){3}\d{1,3}$/)?.[0]
-      if(v4&&validExitAddress(v4)&&validExitAddress(ip.slice(0,-v4.length)+"0:0"))return "IPv6 已隐藏"
-      return ""
-    }
+  // Match a whole colon run first: a hex-like label (IPv6:, AS64512:) or trailing
+  // punctuation can make the complete run invalid even when it contains an address.
+  return value.replace(/(?:[\da-f]*:){2,}(?:(?:\d{1,3}\.){3}\d{1,3}|[\da-f]*)|(?:\d{1,3}\.){3}\d{1,3}/gi,(token,offset:number)=>{
     const cut=token.indexOf(":")+1
-    // In labels such as IPv6:2001:… the final hex digit belongs to the label.
-    if(offset>0&&/[a-z_]/i.test(value[offset-1])&&cut>1){
-      const suffix=mask(token.slice(cut))
-      if(suffix)return token.slice(0,cut)+suffix
+    const labelled=cut===1&&!token.startsWith("::")||cut>1&&offset>0&&/[a-z_]/i.test(value[offset-1])
+    const starts=labelled?[cut,0]:cut===2&&offset>0&&/[一-龥]/.test(value[offset-1])?[0,cut]:[0]
+    for(const start of starts){
+      const address=token.slice(start)
+      for(const suffix of address.endsWith(":")?["",":"]:[""]){
+        const ip=address.slice(0,address.length-suffix.length)
+        if(validExitAddress(ip))return token.slice(0,start)+displayExitIP(ip,true)+suffix
+      }
     }
-    const full=mask(token)
-    if(full)return full
-    if(token.startsWith(":")){
-      const suffix=mask(token.slice(1))
-      if(suffix)return ":"+suffix
-    }
-    if(token.endsWith(":")){
-      const address=token.slice(token.startsWith(":")?1:0,-1),masked=mask(address)
-      if(masked)return (token.startsWith(":")?":":"")+masked+":"
-    }
+    // Ambiguous long runs, mapped IPv4 and unbracketed IPv6:port must fail closed.
+    if(token.includes("::")||token.split(":").length>=8||token.includes(".")&&cut)return "IPv6 已隐藏"
     return token
   })
 }
@@ -114,7 +117,7 @@ export function aiPurityReader(){
   const active=new Set<WebViewController>()
   function release(ctrl:WebViewController){if(active.delete(ctrl))ctrl.dispose()}
   async function score(ip:string){
-    if(!validExitAddress(ip))return
+    if(!publicExitAddress(ip))return
     const ctrl=new WebViewController({ephemeral:true})
     active.add(ctrl)
     try{
