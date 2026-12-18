@@ -9,16 +9,14 @@ const one=(el,sel)=>el?.querySelector(sel),all=(el,sel)=>Array.from(el?.querySel
 const clean=value=>(value||"").replace(/\s+/g," ").trim().slice(0,240);
 const text=(el,sel)=>clean((sel?one(el,sel):el)?.textContent);
 const info=one(root,"#sec-info"),risk=one(root,"#sec-risk"),bgp=one(root,"#sec-bgp"),net=one(root,"#sec-net");
-const more=all(net,"button").find(b=>/^展开全部/.test(text(b)));
-if(more&&!more.disabled)more.click();
 const rows=all(info,".info-list .info").map(row=>{
  const v=one(row,".v"),copy=v?.cloneNode(true);
  all(copy,".chip,button,svg").forEach(el=>el.remove());
  return [text(row,".k"),text(copy),text(v,".chip")];
 });
-const graph=one(bgp,"svg[role=img]"),pings=all(net,".ping-grid .ping"),sites=all(net,".split-table tbody tr");
+const graph=one(bgp,"svg[role=img]"),pings=all(net,".ping-grid .ping");
 const reportError=!!one(root,".error-card"),graphError=!!one(bgp,".box-body.muted");
-const done=!!(reportError||info&&rows.length&&risk&&(!bgp||graph||graphError))&&!!net&&pings.length>0&&sites.length>0&&!more&&!one(net,"button:disabled,.skeleton");
+const done=!!(reportError||info&&rows.length&&risk&&(!bgp||graph||graphError))&&!!net&&pings.length>0&&!one(pings[0].closest(".box"),"button:disabled");
 return JSON.stringify({done,reportError,graphError,ip:text(info,".hero-ip"),score:text(info,".score-big"),confidence:text(info,".score-head .chip"),level:text(info,".lv-badge"),description:text(info,".lv-desc"),
  signals:all(info,".signals li").map(el=>[el.classList.contains("sg-good")?"good":el.classList.contains("sg-warn")?"warn":"bad",text(el)]),
  ranks:all(info,".rank-grid .rk").map(el=>[text(el,".rk-k"),text(el,".rk-v")]),rows,
@@ -31,8 +29,7 @@ return JSON.stringify({done,reportError,graphError,ip:text(info,".hero-ip"),scor
  layout:all(graph,".node").map(el=>[text(el,".asn"),el.getAttribute("transform"),el.classList.contains("t-tier1")?"tier1":""]),
  edges:all(graph,".edges path").map(el=>[el.getAttribute("d"),el.classList.contains("peer")?"peer":"transit"]),
  nodes:all(graph,".node").map(el=>[text(el,".asn"),text(el,".name"),el.classList.contains("t-tier1")?"tier1":""]),
- pings:pings.map(el=>[text(el,".name"),text(el,".ms")]),
- sites:sites.map(el=>{const td=el.cells;return [text(el,".site"),text(td[1],".mono"),text(td[2]),one(td[1],".skeleton")?"pending":""]})
+ pings:pings.map(el=>[text(el,".name"),text(el,".ms")])
 });`
 
 type Rows=string[][]
@@ -74,11 +71,47 @@ export function parseFinalSnapshot(json:string){
     human:human?Number(human[2]):machine&&Number(machine[2])===100?0:null,
     factors:records(data.factors,4),lists:strings(data.lists),origin:/^AS\d+$/.test(origin)?origin:"",note,paths,
     graph:topology(data.bounds,records(data.layout,3),records(data.edges,2),origin),
-    nodes:records(data.nodes,3).filter(([as])=>/^AS\d+$/.test(as)),pings:records(data.pings,2),sites:records(data.sites,4),
+    nodes:records(data.nodes,3).filter(([as])=>/^AS\d+$/.test(as)),pings:records(data.pings,2),
   }
 }
 export type FinalReport=ReturnType<typeof parseFinalSnapshot>
 export function finalText(value:string,privacy:boolean){
   if(!privacy)return value
   return value.replace(/(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-f]{0,4}:){2,7}[\da-f]{0,4}/gi,ip=>validExitAddress(ip)?displayExitIP(ip,true):ip)
+}
+
+const connectivityTargets=[
+  ["字节跳动","https://perfops.byte-test.com/500b-bench.jpg"],
+  ["淘宝","https://www.taobao.com/favicon.ico"],
+  ["微信","https://res.wx.qq.com/a/wx_fed/assets/res/NTI4MWU5.ico"],
+  ["百度","https://www.baidu.com/favicon.ico"],
+  ["GitHub","https://github.githubassets.com/favicons/favicon.svg"],
+  ["Cloudflare","https://1.1.1.1/cdn-cgi/trace"],
+  ["Google","https://www.google.com/generate_204"],
+  ["YouTube","https://www.youtube.com/generate_204"],
+  ["ChatGPT","https://chatgpt.com/cdn-cgi/trace"],
+  ["Claude","https://claude.ai/cdn-cgi/trace"],
+  ["X","https://abs.twimg.com/favicons/twitter.3.ico"],
+  ["Netflix","https://assets.nflxext.com/us/ffe/siteui/common/icons/nficon2016.ico"],
+]
+export async function refreshConnectivity(signal:AbortController["signal"]):Promise<Rows>{
+  async function measure(url:string){
+    const start=Date.now()
+    try{
+      const response=await fetch(url,{headers:{"Cache-Control":"no-cache"},timeout:3,signal,handleRedirect:async()=>null})
+      const ms=Math.max(0,Date.now()-start)
+      try{await response.body?.cancel()}catch{}
+      return ms
+    }catch{return -1}
+  }
+  await Promise.all(connectivityTargets.map(([,url])=>measure(url)))
+  return Promise.all(connectivityTargets.map(async([name,url])=>{
+    const samples:number[]=[]
+    for(let i=0;i<6&&!signal.aborted;i++){
+      const ms=await measure(url)
+      if(ms>=0)samples.push(ms)
+    }
+    samples.sort((a,b)=>a-b)
+    return [name,samples.length?`${samples[Math.floor(samples.length/2)]} ms`:"超时"]
+  }))
 }

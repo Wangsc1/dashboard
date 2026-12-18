@@ -125,7 +125,7 @@ function mock(pages,extras={}){
   context.WebViewController=class{
    constructor(options){assert.deepEqual(clone(options),{ephemeral:true})}
    async loadURL(...args){urls.push(args);return ok}
-   async evaluateJavaScript(script){assert.equal(script,ipFinal.finalSnapshot);if(late)await late;return JSON.stringify(snapshot)}
+   async evaluateJavaScript(script){assert.equal(script,ipFinal.finalSnapshot);const data=JSON.stringify(snapshot);if(late)await late;return data}
    dispose(){disposed++}
   }
   try{
@@ -135,20 +135,44 @@ function mock(pages,extras={}){
    assert.ok(!/复制报告|详细信息|收起报告|203.0.113.7|网络状态/.test(text(draw())))
    for(const kind of ['WebView','ScrollView','NavigationLink'])assert.equal(nodes(card(),kind).length,0)
    assert.equal(nodes(card(),'SVG').length,2);assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="150"'))
-   pick('sec-risk');assert.ok(text(card()).includes('2/5 命中'));assert.ok(text(card()).includes('示例名单'))
+   assert.ok(text(card()).includes('Fixture ISP')&&text(card()).includes('AS64512 - fixture.invalid'))
+   pick('sec-risk');assert.ok(text(card()).includes('2/5 命中'));assert.ok(!text(card()).includes('示例名单'))
+   button(card(),'展开黑名单').props.action();assert.ok(text(card()).includes('示例名单'))
+   button(card(),'收起黑名单').props.action();assert.ok(!text(card()).includes('示例名单'))
    pick('sec-bgp');assert.ok(text(card()).includes('AS64513'));assert.ok(nodes(card(),'SVG')[0].props.code.includes('M148,69'))
-   pick('sec-net');assert.ok(text(card()).includes('89 ms'));assert.ok(text(card()).includes('198.51.x.x'));assert.ok(!text(card()).includes('2001:db8::1'))
-   button(draw(),'显示完整 IP').props.action();assert.ok(text(card()).includes('198.51.100.87'));assert.ok(text(card()).includes('2001:db8::1'))
-   pick('sec-info');assert.ok(text(card()).includes('203.0.113.7'));button(draw(),'隐藏 IP').props.action();assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.ok(!JSON.stringify([...store]).includes('203.0.113.7'))
+   pick('sec-net');assert.ok(text(card()).includes('89 ms'));assert.ok(!/网站分流出口|198.51|2001:/.test(text(card())))
+   assert.equal(ipFinal.parseFinalSnapshot(JSON.stringify(sample)).sites,undefined)
+   context.fetch=original;const lastCalls=calls.length
+   responder=url=>url.includes('taobao')?{throw:'timeout'}:{status:204}
+   await button(card(),'刷新网络连通性').props.action()
+   const probes=calls.slice(lastCalls);assert.equal(new Set(probes.map(p=>p.url)).size,12);assert.equal(probes.length,84)
+   assert.ok(probes.every(p=>p.init.timeout===3&&Object.keys(p.init.headers).join()==='Cache-Control'&&!p.url.includes('ipfinal')))
+   assert.ok(text(card()).includes('0 ms')&&text(card()).includes('超时'))
+   pick('sec-info');assert.ok(text(card()).includes('49.8%'));button(draw(),'显示完整 IP').props.action();assert.ok(text(card()).includes('203.0.113.7'));button(draw(),'隐藏 IP').props.action();assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.ok(!JSON.stringify([...store]).includes('203.0.113.7'))
    snapshot={score:'0',done:true};await check();assert.ok(text(card()).includes('高风险'));assert.ok(!text(card()).includes('49.8%'))
    snapshot={score:'100',done:true};await check();assert.ok(text(card()).includes('极度纯净'));assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="294"'))
    snapshot={done:true,reportError:true,pings:sample.pings};await check();assert.ok(text(card()).includes('未返回 IP 报告'));pick('sec-net');assert.ok(text(card()).includes('89 ms'));pick('sec-info')
    ok=false;await check();assert.ok(text(card()).includes('读取失败'));ok=true;snapshot=sample
-   for(const action of ['cancel','background','leave']){
-    let release;late=new Promise(resolve=>release=resolve);const pending=check();await flush()
-    if(action==='cancel')button(card(),'取消检测').props.action();else if(action==='background'){emitScene('background');emitScene('active')}else{draw().props.onDisappear();draw().props.onAppear()}
-    release();await pending;assert.ok(!text(card()).includes('纯净度评分'));assert.equal(disposed,urls.length)
+   await check();const complete=urls.length;pick('sec-risk');button(card(),'展开黑名单').props.action()
+   emitScene('inactive');emitScene('background');draw().props.onDisappear();emitScene('active');draw().props.onAppear();await flush()
+   assert.equal(urls.length,complete);assert.ok(text(card()).includes('示例名单'));pick('sec-info');assert.ok(text(card()).includes('49.8%'))
+   for(const action of ['cancel','background','disappear-first']){
+    const count=urls.length;let release;snapshot={score:'11',done:true};late=new Promise(resolve=>release=resolve);const pending=check();await flush();late=null;snapshot=sample
+    if(action==='cancel')button(card(),'取消检测').props.action()
+    if(action==='disappear-first')draw().props.onDisappear()
+    emitScene('inactive');emitScene('background');emitScene('active');emitScene('active')
+    if(action==='disappear-first')draw().props.onAppear()
+    await flush();release();await pending;await flush()
+    assert.equal(urls.length,count+(action==='cancel'?1:2));assert.equal(text(card()).includes('49.8%'),action!=='cancel');assert.ok(!text(card()).includes('11 '));assert.equal(disposed,urls.length)
    }
+   const all=()=>button(draw().props.toolbar.topBarTrailing,'全部检测').props.action()
+   mock(demo);const beforeAll=urls.length;calls.length=0;await all()
+   assert.equal(urls.length,beforeAll+1);assert.equal(calls.length,15);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('可用 1 / 4')&&text(card()).includes('49.8%'))
+   let release;late=new Promise(resolve=>release=resolve);const manual=check();await flush();const both=all();await flush();assert.equal(urls.length,beforeAll+2)
+   release();await Promise.all([manual,both]);assert.ok(text(card()).includes('49.8%'))
+   late=new Promise(resolve=>release=resolve);const cancelling=all();await flush();button(draw().props.toolbar.topBarTrailing,'取消').props.action();emitScene('background');emitScene('active');release();await cancelling;await flush()
+   assert.equal(urls.length,beforeAll+3);assert.ok(!text(card()).includes('纯净度评分'));assert.equal(disposed,urls.length)
+   late=null;ok=false;await all();assert.ok(text(card()).includes('读取失败'));assert.ok(text(draw()).includes('可用 6 / 6'));ok=true
    assert.equal(ipFinal.parseFinalSnapshot('{"score":"999"}').score,null);assert.equal(ipFinal.parseFinalSnapshot('{"score":""}').score,null)
    assert.equal(ipFinal.parseFinalSnapshot(JSON.stringify({...sample,layout:[['bad','translate(12,46)','']]})).graph,null)
    unmount();assert.equal(disposed,urls.length)

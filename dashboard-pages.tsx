@@ -1,7 +1,7 @@
 import { LogCenterPage } from "./nikki-logs"
 import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, rankTransfers, transferValue } from "./dashboard-model"
 import { EXIT_SERVICES, ServiceCheck, ServiceGroup, inspectServices } from "./exit-services"
-import { FinalReport, finalSnapshot, parseFinalSnapshot, finalText } from "./ip-final"
+import { FinalReport, refreshConnectivity, finalSnapshot, parseFinalSnapshot, finalText } from "./ip-final"
 import { displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
 import { checkPhoneExit, ExitInfo, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
@@ -1098,7 +1098,7 @@ function finalInfo(report:FinalReport,privacy:boolean){
     </HStack>)}
   </>
 }
-function finalRisk(report:FinalReport,privacy:boolean){
+function finalRisk(report:FinalReport,privacy:boolean,expanded:boolean,toggle:()=>void){
   return <>
     {report.factors.map(([group,name,value,cls],i)=><VStack key={i} spacing={8} alignment="leading">
       {report.factors[i-1]?.[0]!==group?<Text font={12} fontWeight="semibold" foregroundStyle="secondaryLabel">{finalText(group,privacy)}</Text>:null}
@@ -1106,8 +1106,13 @@ function finalRisk(report:FinalReport,privacy:boolean){
         <StatusPill text={finalText(value,privacy)} color={cls.includes("danger")?"systemRed":cls.includes("warn")?"systemOrange":cls.includes("good")?"systemGreen":"secondaryLabel"}/>
       </HStack>
     </VStack>)}
-    {report.lists.length?<Text font={13} fontWeight="semibold">黑名单</Text>:null}
-    {report.lists.map((v,i)=><Text key={i} foregroundStyle={v.startsWith("✓")?"systemGreen":"systemRed"} font={13}>{finalText(v,privacy)}</Text>)}
+    {report.lists.length?<Button accessibilityLabel={expanded?"收起黑名单":"展开黑名单"} buttonStyle="plain" action={toggle}>
+      <HStack spacing={8} frame={{minHeight:36}} contentShape="rect">
+        <Text font={14} fontWeight="semibold">黑名单</Text><Spacer/>
+        <Image systemName={expanded?"chevron.up":"chevron.down"} font={12} fontWeight="semibold" foregroundStyle="secondaryLabel"/>
+      </HStack>
+    </Button>:null}
+    {expanded?report.lists.map((v,i)=><Text key={i} foregroundStyle={v.startsWith("✓")?"systemGreen":"systemRed"} font={13}>{finalText(v,privacy)}</Text>):null}
   </>
 }
 function finalBGP(report:FinalReport,privacy:boolean){
@@ -1127,11 +1132,20 @@ function finalBGP(report:FinalReport,privacy:boolean){
     {report.nodes.filter(([asn])=>asn!==report.origin&&!report.paths.some(path=>path.some(([hop])=>hop===asn))).map(([asn,name])=>exitMetric("network",asn,finalText(name,privacy),"systemBlue"))}
   </>
 }
-function finalNetwork(report:FinalReport,privacy:boolean){
+function finalNetwork(pings:string[][],privacy:boolean,refresh:()=>void,refreshing:boolean,loading:boolean){
   return <>
-    {report.pings.length?<Text font={13} fontWeight="semibold">网络连通性 · 延迟中位数</Text>:null}
-    {report.pings.map(([name,ms],i)=>i%2===0?<HStack spacing={9} key={i}>
-      {[[name,ms],report.pings[i+1]].filter(Boolean).map(([label,time],j)=>{
+    <HStack spacing={6}>
+      <Text font={13} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.8}>网络连通性 · 延迟中位数</Text>
+      <Spacer minLength={0}/>
+      <Button accessibilityLabel="刷新网络连通性" buttonStyle="plain" disabled={refreshing||loading} action={refresh}>
+        <HStack spacing={4} foregroundStyle="systemBlue" padding={{horizontal:10,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue")}/>}>
+          {refreshing?<ProgressView controlSize="mini"/>:<Image systemName="arrow.clockwise" font={12} fontWeight="semibold"/>}
+          <Text font={12.5} fontWeight="medium">{refreshing?"刷新中":"刷新"}</Text>
+        </HStack>
+      </Button>
+    </HStack>
+    {pings.map(([name,ms],i)=>i%2===0?<HStack spacing={9} key={i}>
+      {[[name,ms],pings[i+1]].filter(Boolean).map(([label,time],j)=>{
         const delay=parseFloat(time)
         return <VStack key={j} alignment="leading" spacing={4} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
           <Text font={13} fontWeight="medium">{finalText(label,privacy)}</Text>
@@ -1139,29 +1153,57 @@ function finalNetwork(report:FinalReport,privacy:boolean){
         </VStack>
       })}
     </HStack>:null)}
-    {report.sites.length?<Text font={13} fontWeight="semibold">网站分流出口</Text>:null}
-    {report.sites.map(([name,ip,place,state],i)=><VStack key={i} alignment="leading" spacing={5}>
-      <HStack spacing={8}><Text font={13} fontWeight="medium">{finalText(name,privacy)}</Text><Spacer minLength={0}/>
-        <Text font={12} monospacedDigit foregroundStyle="systemBlue" multilineTextAlignment="trailing">{ip?displayExitIP(ip,privacy):state?"—":"未知"}</Text>
-      </HStack>
-      {place?<Text foregroundStyle="secondaryLabel" font={12}>{finalText(place,privacy)}</Text>:null}
-    </VStack>)}
   </>
 }
-function useIPFinal(visible:()=>boolean,privacy:boolean){
-  const [session]=useState(()=>({web:null as WebViewController|null,visit:0}))
+function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
+  const [session]=useState(()=>({web:null as WebViewController|null,visit:0,ping:null as AbortController|null,
+    task:null as Promise<void>|null,resume:"" as ""|"report"|"ping"}))
+  const [pings,setPings]=useState<string[][]|null>(null),[refreshing,setRefreshing]=useState(false)
+  function cancelPing(){const ping=session.ping;session.ping=null;ping?.abort()}
+  async function refresh(){
+    if(!visible()||session.task||session.ping)return
+    const req=new AbortController();session.ping=req;setRefreshing(true)
+    try{
+      const result=await refreshConnectivity(req.signal)
+      if(session.ping===req)setPings(result)
+    }finally{if(session.ping===req){session.ping=null;setRefreshing(false)}}
+  }
+  const [expanded,setExpanded]=useState(false)
   const [report,setReport]=useState<FinalReport|null>(null),[tab,setTab]=useState<IPFinalID>("sec-info")
   const [loading,setLoading]=useState(false),[notice,setNotice]=useState("")
   function dispose(){
     session.visit++
     const old=session.web;session.web=null;old?.dispose()
   }
-  function close(){dispose();setLoading(false);setNotice("");setReport(null)}
-  useEffect(()=>dispose,[])
-  async function load(){
-    if(!visible()||session.web)return
+  function cancel(){
+    session.resume="";session.task=null
+    dispose();cancelPing();setRefreshing(false);setLoading(false)
+  }
+  function pause(){
+    if(!session.task&&!session.ping)return
+    const pending=session.task?"report":"ping"
+    cancel();session.resume=pending
+  }
+  function resume(){
+    if(!visible()||!session.resume)return
+    const pending=session.resume;session.resume=""
+    if(pending==="report")void load(true);else void refresh()
+  }
+  useEffect(()=>()=>{session.resume="";session.task=null;dispose();cancelPing()},[])
+  function load(resuming=false){
+    if(session.task)return session.task
+    if(!visible())return Promise.resolve()
     const visit=++session.visit
-    setLoading(true);setNotice("");setReport(null)
+    cancelPing();setRefreshing(false)
+    if(!resuming){setPings(null);setReport(null);setExpanded(false)}
+    setLoading(true);setNotice("")
+    const task=readReport(visit,resuming).finally(()=>{
+      if(session.visit===visit){session.task=null;dispose();setLoading(false)}
+    })
+    session.task=task
+    return task
+  }
+  async function readReport(visit:number,resuming:boolean){
     let last="",partial=false
     try{
       const ctrl=new WebViewController({ephemeral:true})
@@ -1173,7 +1215,8 @@ function useIPFinal(visible:()=>boolean,privacy:boolean){
         if(json&&json!==last){
           const next=parseFinalSnapshot(json)
           last=json
-          if(next.score!==null||next.rows.length||next.factors.length||next.nodes.length||next.pings.length||next.sites.length){setReport(next);partial=true}
+          const hasData=next.score!==null||next.rows.length||next.factors.length||next.nodes.length||next.pings.length
+          if(hasData&&(!resuming||next.done||next.score!==null||next.rows.length)){setReport(next);partial=true}
           if(next.done){if(!partial)setNotice("IPFinal 未返回检测数据");return}
         }
         if(!json&&attempt>=4)throw Error()
@@ -1181,34 +1224,37 @@ function useIPFinal(visible:()=>boolean,privacy:boolean){
       }
       if(session.visit===visit)setNotice(partial?"部分检测未完成":"未获取到 IPFinal 报告，请重试")
     }catch{if(session.visit===visit)setNotice(partial?"部分检测未完成":"IPFinal 报告读取失败，请重试")}
-    finally{if(session.visit===visit){dispose();setLoading(false)}}
   }
-  const ready=report&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.nodes.length||report.paths.length:report.pings.length||report.sites.length)
+  const visit=session.visit
+  const ready=report&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.nodes.length||report.paths.length:(pings??report.pings).length)
   const card=<Section listRowBackground={panelRowBackground()}>
-    {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"取消":report?"重新检测":"检测",accessibility:loading?"取消检测":"检测 IPFinal",disabled:false,run:loading?close:load},"IPFinal")}
+    {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"取消":report?"重新检测":"检测",accessibility:loading?"取消检测":"检测 IPFinal",disabled:checkingAll&&!loading,run:loading?()=>{if(visit===session.visit)cancel()}:()=>load()},"IPFinal")}
     <Picker title="IPFinal 检测项目" labelsHidden pickerStyle="segmented" value={tab} onChanged={setTab}>
       {ipFinalSections.map(([id,title])=><Text key={id} tag={id}>{title}</Text>)}
     </Picker>
     {notice?<Text font={12} foregroundStyle="secondaryLabel">{notice}</Text>:null}
     {loading&&!ready?<HStack><ProgressView controlSize="small"/><Text font={13} foregroundStyle="secondaryLabel">正在获取检测结果…</Text></HStack>:null}
     {report&&!loading&&!ready?<Text font={13} foregroundStyle="secondaryLabel">{report.reportError&&tab!=="sec-net"?"IPFinal 未返回 IP 报告":tab==="sec-bgp"&&report.graphError?"暂无可用的上游路径":"此项暂无数据"}</Text>:null}
-    {report&&ready?(tab==="sec-info"?finalInfo(report,privacy):tab==="sec-risk"?finalRisk(report,privacy):tab==="sec-bgp"?finalBGP(report,privacy):finalNetwork(report,privacy)):null}
+    {tab==="sec-net"?finalNetwork(pings??report?.pings??[],privacy,refresh,refreshing,loading):report&&ready?(
+      tab==="sec-info"?finalInfo(report,privacy):tab==="sec-risk"?finalRisk(report,privacy,expanded,()=>setExpanded(v=>!v)):finalBGP(report,privacy)
+    ):null}
   </Section>
-  return {card,close}
+  return {card,load,cancel,pause,resume}
 }
 export function PhoneExitPage() {
   const scheme=usePageColorScheme(),[owner]=useState(()=>({active:false,foreground:true,request:null as AbortController|null,privacy:exitPrivacy(),locationId:0}))
   const [info,setInfo]=useState<ExitInfo|null>(null),[busy,setBusy]=useState<ExitAction|null>(null),[error,setError]=useState(false)
   const [results,setResults]=useState<Record<string,ServiceCheck>>({})
   const [privacy,setPrivacy]=useState(owner.privacy)
-  const ipFinal=useIPFinal(()=>owner.active&&owner.foreground,privacy)
+  const ipFinal=useIPFinal(()=>owner.active&&owner.foreground,privacy,busy==="all")
   const cancel=()=>{const req=owner.request;owner.request=null;req?.abort()}
   const stop=()=>{owner.active=false;cancel()}
   useEffect(()=>{
     const phase=(value:string)=>{
       owner.foreground=value==="active"
       if(!owner.foreground&&owner.request){cancel();setBusy(null)}
-      if(value==="background")ipFinal.close()
+      if(value==="background")ipFinal.pause()
+      if(owner.foreground)ipFinal.resume()
     }
     AppEvents.scenePhase.addListener(phase)
     return ()=>{stop();AppEvents.scenePhase.removeListener(phase)}
@@ -1219,6 +1265,7 @@ export function PhoneExitPage() {
     const valid=()=>owner.request===req&&!req.signal.aborted
     const jobs:Promise<void>[]=[]
     try{
+      if(action==="all")jobs.push(ipFinal.load())
       if(action==="exit"||action==="all"){
         owner.locationId++;setError(false);setInfo(null)
         jobs.push(checkPhoneExit(req.signal).then(result=>{if(valid())setInfo(result)},()=>{if(valid())setError(true)}))
@@ -1240,8 +1287,8 @@ export function PhoneExitPage() {
   const exitAction={label:reading?"检测中…":info?"重新检测":"检测",accessibility:info?"重新检测":"检测出口 IP",disabled:busy!==null,run:()=>check("exit")}
   const ipv6=info?.ip.includes(":")
   const request=owner.request,locationId=owner.locationId
-  const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{if(request&&request===owner.request){cancel();setBusy(null)}}}/>:<Button title="全部检测" action={()=>check("all")}/>}
-  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null)}} onDisappear={()=>{stop();ipFinal.close()}}>
+  const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{if(request&&request===owner.request){if(busy==="all")ipFinal.cancel();cancel();setBusy(null)}}}/>:<Button title="全部检测" action={()=>check("all")}/>}
+  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null);ipFinal.resume()}} onDisappear={()=>{stop();ipFinal.pause()}}>
     <Section listRowBackground={panelRowBackground()}>
       {exitHeading("当前出口","globe","systemTeal",exitAction)}
       <HStack spacing={8} listRowSeparator="hidden" padding={{leading:12,trailing:5,vertical:7}}
@@ -1260,13 +1307,6 @@ export function PhoneExitPage() {
       </HStack>
       {error?<Text font={13} foregroundStyle="systemOrange">未获取到有效结果，请稍后重试。</Text>:null}
       {info?.point?exitMap(info.point,info.location,()=>owner.active&&locationId===owner.locationId):null}
-      {info?<VStack spacing={6} padding={{bottom:4}}>
-        {exitMetric("location","位置",info.location,"systemRed")}
-        <Divider padding={{leading:36}}/>
-        {exitMetric("network","网络",info.isp,"systemBlue")}
-        <Divider padding={{leading:36}}/>
-        {exitMetric("number","ASN",info.asn,"systemIndigo")}
-      </VStack>:null}
     </Section>
     {ipFinal.card}
     {serviceGrid("media",results,busy,check)}
