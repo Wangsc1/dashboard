@@ -87,22 +87,21 @@ function mock(pages,extras={}){
  await test('出口 IP 页面整合：初始零请求、分组、全部、计数、失败隔离和取消',async()=>{
   const draw=()=>render(pages.PhoneExitPage,{}),go=(t,title)=>button(t,title).props.action(),tool=(t,title)=>button(t.props.toolbar.topBarTrailing,title).props.action()
   calls.length=0;mock(demo);const first=render(pages.PhoneExitPage,{},true);await flush();first.props.onAppear();assert.equal(calls.length,0)
-  const sections=nodes(first,'Section');assert.equal(sections.length,5);assert.ok(sections.every(s=>!s.props.footer))
-  assert.ok(text(sections[3]).includes('流媒体连通性'));assert.ok(text(sections[4]).includes('AI 服务连通性'))
-  assert.equal(sections[3].props.children[1].props.children.length,3);assert.equal(sections[4].props.children[1].props.children.length,2)
+  const sections=nodes(first,'Section');assert.equal(sections.length,4);assert.ok(sections.every(s=>!s.props.footer))
+  assert.ok(text(sections[2]).includes('流媒体连通性'));assert.ok(text(sections[3]).includes('AI 服务连通性'))
+  assert.equal(sections[2].props.children[1].props.children.length,3);assert.equal(sections[3].props.children[1].props.children.length,2)
   assert.ok(!/DeepSeek|Perplexity|隐私模式/.test(text(first)))
   for(const s of list)assert.ok(text(first).includes(s.name))
   await go(first,'检测流媒体连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 6 / 6'));assert.ok(text(draw()).includes('匿名配置'))
   calls.length=0;await go(draw(),'检测AI 服务连通性');assert.equal(calls.length,7);assert.ok(text(draw()).includes('可用 1 / 4'));assert.ok(text(draw()).includes('HTTP 403'));assert.ok(!text(draw()).includes('访问限制'));assert.ok(text(draw()).includes('可用 6 / 6'))
-  calls.length=0;await tool(draw(),'全部检测');assert.equal(calls.length,16);assert.ok(text(draw()).includes('未获取到有效结果'));assert.ok(text(draw()).includes('可用 1 / 4'))
-  context.fetch=original;calls.length=0;scripting.Device.networkInterfaces=()=>({utun2:[{address:'10.0.0.1',family:'IPv4',isInternal:false}]})
-  responder=url=>url.includes('3322')?{text:'198.51.100.55'}:{body:{success:true,ip:'203.0.113.12',country_code:'HK',connection:{isp:'DATAWAVE GLOBAL LLC'}}}
-  const status=nodes(draw(),'Section')[1];assert.ok(text(status).includes('网络状态'));await go(status,'检测网络状态')
-  assert.deepEqual(calls.map(c=>c.url),['https://ipwho.is/','https://ip.3322.net/'])
-  const updated=text(draw());for(const value of ['203.0.x.x','已连接','原生 · 非家宽','48%','可用 6 / 6','可用 1 / 4'])assert.ok(updated.includes(value),value)
-  const groups=nodes(draw(),'Section'),track=nodes(groups[1],'GeometryReader')[0].props.children[0]({size:{width:100}})
-  const risk=nodes(track,'RoundedRectangle')[1];assert.equal(risk.props.frame.width,48);assert.equal(risk.props.fill,'systemOrange')
-  for(const g of groups.slice(3))for(const row of g.props.children[1].props.children){
+  calls.length=0;await tool(draw(),'全部检测');assert.equal(calls.length,15);assert.ok(text(draw()).includes('未获取到有效结果'));assert.ok(text(draw()).includes('可用 1 / 4'))
+  context.fetch=original;calls.length=0
+  responder=()=>({body:{success:true,ip:'203.0.113.12',country_code:'HK',connection:{isp:'Fixture ISP'}}})
+  assert.ok(!text(draw()).includes('网络状态'));await go(draw(),'检测出口 IP')
+  assert.deepEqual(calls.map(c=>c.url),['https://ipwho.is/'])
+  const updated=text(draw());for(const value of ['203.0.x.x','可用 6 / 6','可用 1 / 4'])assert.ok(updated.includes(value),value)
+  const groups=nodes(draw(),'Section')
+  for(const g of groups.slice(2))for(const row of g.props.children[1].props.children){
    assert.equal(row.props.children.length,2)
    for(const tile of row.props.children){assert.ok(text(tile).includes('HTTP '));assert.ok(text(tile).includes(' ms'))}
   }
@@ -114,36 +113,45 @@ function mock(pages,extras={}){
   }
   unmount();assert.equal(sceneListeners.size,0)
  })
- await test('IPFinal 在出口页内独立展开，切换四项不重复加载，失败、收起、切后台和离页安全释放',async()=>{
-  const urls=[],targets=[],normal=context.WebViewController
-  let disposed=0,ok=true,ctrl,late,ready=true
+ await test('IPFinal 原生完整信息、四项复用、隐私、失败和迟到结果隔离',async()=>{
+  const urls=[],normal=context.WebViewController,ipFinal=load('ip-final')
+  const sample={done:true,ip:'203.0.113.7',score:'70',confidence:'置信度 高',level:'正常',description:'存在少量风险信号，日常使用基本无碍',
+   signals:[['good','注册地与使用地一致'],['bad','机房网络'],['bad','机器人流量偏高']],ranks:[['站内排名','#146,848/ 292,638'],['优于已查询 IP','49.8%'],['AS64512 内排名','#371/ 613']],
+   rows:[['位置','香港',''],['ASN 号码','AS64512 - fixture.invalid',''],['ASN 归属','Fixture ISP','机房 / IDC'],['企业归属','Demo','机房 / IDC'],['实际用途','Web Hosting',''],['人机比例','',''],['邮编','—',''],['经纬度','22.2842, 114.1759',''],['详细信息','复制报告','']],
+   ratio:['人类 38.9%','机器 61.1%'],factors:[['代理检测','VPN','2/5 命中','factor warn']],lists:['✓ 示例名单'],
+   origin:'AS64512',bounds:'0 0 392 104',layout:[['AS64512','translate(12,46)',''],['AS64513','translate(244,46)','tier1']],edges:[['M148,69 C194,69 194,69 240,69','transit']],
+   paths:[[['AS64513','Demo Network']]],nodes:[['AS64512','Fixture',''],['AS64513','Demo','tier1']],pings:[['GitHub','89 ms'],['淘宝','23 ms']],sites:[['Cloudflare','2001:db8::1','示例',''],['示例','198.51.100.87','示例','']]}
+  let disposed=0,ok=true,late,snapshot=sample
   context.WebViewController=class{
-   constructor(options){assert.deepEqual(clone(options),{ephemeral:true});ctrl=this}
-   async loadURL(...args){urls.push(args);if(late)await late;return ok}
-   async evaluateJavaScript(script){
-    const doc={head:{append(){}},getElementById:()=>null,createElement:()=>({}),querySelector:()=>({querySelector:id=>{targets.push(id);return ready}})}
-    return vm.runInNewContext('(function(){'+script+'})()',{location:{origin:'https://ipfinal.com',pathname:'/'},document:doc,window:{scrollTo(){}}})
-   }
+   constructor(options){assert.deepEqual(clone(options),{ephemeral:true})}
+   async loadURL(...args){urls.push(args);return ok}
+   async evaluateJavaScript(script){assert.equal(script,ipFinal.finalSnapshot);if(late)await late;return JSON.stringify(snapshot)}
    dispose(){disposed++}
   }
   try{
-   const draw=()=>render(pages.PhoneExitPage,{}),card=()=>nodes(draw(),'Section')[2],check=()=>button(card(),'检测 IPFinal').props.action(),web=()=>nodes(card(),'WebView')[0]
-   const pick=id=>nodes(card(),'Picker')[0].props.onChanged(id)
-   const t=render(pages.PhoneExitPage,{},true);await flush();t.props.onAppear();assert.equal(ctrl,undefined)
-   assert.ok(text(card()).includes('完整 IP'));assert.equal(nodes(t,'NavigationLink').length,0);assert.equal(web(),undefined)
-   pick('sec-risk');assert.equal(urls.length,0);await check();assert.equal(web().props.controller,ctrl);assert.equal(targets[0],'#sec-risk')
-   for(const [id,title] of [['sec-info','IP 信息'],['sec-risk','风险检测'],['sec-bgp','BGP 拓扑'],['sec-net','网络检测']]){
-    assert.ok(text(card()).includes(title));ready=false;pick(id);await Promise.resolve();ready=true;await flush()
-    assert.equal(targets.at(-1),'#'+id);assert.equal(web().props.frame.height,id==='sec-bgp'?460:390)
+   const draw=()=>render(pages.PhoneExitPage,{}),card=()=>nodes(draw(),'Section')[1],check=()=>button(card(),'检测 IPFinal').props.action(),pick=id=>nodes(card(),'Picker')[0].props.onChanged(id)
+   const t=render(pages.PhoneExitPage,{},true);await flush();t.props.onAppear();assert.equal(urls.length,0);await check();assert.equal(disposed,1)
+   for(const v of ['70','置信度 高','纯净度评分','正常','日常使用','优于已查询 IP','#146,848','292,638','49.8%','#371','613','38.9%','61.1%','注册地与使用地一致','22.2842, 114.1759','203.0.x.x','机房 / IDC'])assert.ok(text(card()).includes(v),v)
+   assert.ok(!/复制报告|详细信息|收起报告|203.0.113.7|网络状态/.test(text(draw())))
+   for(const kind of ['WebView','ScrollView','NavigationLink'])assert.equal(nodes(card(),kind).length,0)
+   assert.equal(nodes(card(),'SVG').length,2);assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="150"'))
+   pick('sec-risk');assert.ok(text(card()).includes('2/5 命中'));assert.ok(text(card()).includes('示例名单'))
+   pick('sec-bgp');assert.ok(text(card()).includes('AS64513'));assert.ok(nodes(card(),'SVG')[0].props.code.includes('M148,69'))
+   pick('sec-net');assert.ok(text(card()).includes('89 ms'));assert.ok(text(card()).includes('198.51.x.x'));assert.ok(!text(card()).includes('2001:db8::1'))
+   button(draw(),'显示完整 IP').props.action();assert.ok(text(card()).includes('198.51.100.87'));assert.ok(text(card()).includes('2001:db8::1'))
+   pick('sec-info');assert.ok(text(card()).includes('203.0.113.7'));button(draw(),'隐藏 IP').props.action();assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.ok(!JSON.stringify([...store]).includes('203.0.113.7'))
+   snapshot={score:'0',done:true};await check();assert.ok(text(card()).includes('高风险'));assert.ok(!text(card()).includes('49.8%'))
+   snapshot={score:'100',done:true};await check();assert.ok(text(card()).includes('极度纯净'));assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="294"'))
+   snapshot={done:true,reportError:true,pings:sample.pings};await check();assert.ok(text(card()).includes('未返回 IP 报告'));pick('sec-net');assert.ok(text(card()).includes('89 ms'));pick('sec-info')
+   ok=false;await check();assert.ok(text(card()).includes('读取失败'));ok=true;snapshot=sample
+   for(const action of ['cancel','background','leave']){
+    let release;late=new Promise(resolve=>release=resolve);const pending=check();await flush()
+    if(action==='cancel')button(card(),'取消检测').props.action();else if(action==='background'){emitScene('background');emitScene('active')}else{draw().props.onDisappear();draw().props.onAppear()}
+    release();await pending;assert.ok(!text(card()).includes('纯净度评分'));assert.equal(disposed,urls.length)
    }
-   assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.equal(nodes(draw(),'NavigationLink').length,0)
-   ready=false;pick('sec-bgp');await flush();assert.equal(web().props.frame.height,1)
-   ready=true;pick('sec-info');await flush();assert.equal(web().props.frame.height,390)
-   button(card(),'收起报告').props.action();assert.equal(disposed,1);assert.equal(web(),undefined)
-   ok=false;await check();assert.ok(text(card()).includes('加载失败'));assert.equal(disposed,2)
-   ok=true;await check();assert.ok(!text(card()).includes('加载失败'));emitScene('background');assert.equal(web(),undefined);assert.equal(disposed,3);emitScene('active')
-   let release;late=new Promise(resolve=>release=resolve);const pending=check();const before=targets.length;button(card(),'取消检测').props.action();release();await pending;assert.equal(targets.length,before);assert.equal(disposed,4)
-   await check();draw().props.onDisappear();assert.equal(web(),undefined);unmount();assert.equal(disposed,5)
+   assert.equal(ipFinal.parseFinalSnapshot('{"score":"999"}').score,null);assert.equal(ipFinal.parseFinalSnapshot('{"score":""}').score,null)
+   assert.equal(ipFinal.parseFinalSnapshot(JSON.stringify({...sample,layout:[['bad','translate(12,46)','']]})).graph,null)
+   unmount();assert.equal(disposed,urls.length)
   }finally{context.WebViewController=normal}
  })
  console.log(count+' exit service groups passed; mock only')

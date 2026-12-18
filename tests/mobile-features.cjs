@@ -82,9 +82,9 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   assert.equal(nodes(button(address(t),'显示完整 IP'),'Image')[0].props.systemName,'eye.slash')
   context.MapCameraPosition={region:o=>o};scripting.Device.networkInterfaces=()=>({utun3:[{address:'10.0.0.7',isInternal:false,family:'IPv4'}]})
   responder=url=>url.includes('3322')?{text:'2001:db8:0:0:0:0:0:2'}:{body:{success:true,ip:'2001:db8::1',connection:{asn:64512,isp:'Fixture ISP'},country:'Demo',city:'City',latitude:31.2,longitude:121.3}}
-  await button(t,'检测出口 IP').props.action();assert.deepEqual(calls.map(x=>x.url),['https://ipwho.is/','https://ip.3322.net/']);for(const call of calls)assert.deepEqual(call.init.headers,{})
+  await button(t,'检测出口 IP').props.action();assert.deepEqual(calls.map(x=>x.url),['https://ipwho.is/']);for(const call of calls)assert.deepEqual(call.init.headers,{})
   t=render(pages.PhoneExitPage,{});assert.ok(text(t).includes('AS64512'));assert.ok(!JSON.stringify([...store]).includes('Fixture ISP'))
-  assert.ok(text(address(t)).includes('2001:0db8:0000:0000::/64'));assert.ok(!text(t).includes('2001:db8::1'));assert.ok(!text(t).includes('出口对比')&&text(t).includes('已连接')&&text(t).includes('原生 · 非家宽')&&text(t).includes('48%'))
+  assert.ok(text(address(t)).includes('2001:0db8:0000:0000::/64'));assert.ok(!text(t).includes('2001:db8::1'));assert.ok(!/出口对比|网络状态|VPN \/ 代理|原生 · 非家宽/.test(text(t)))
   assert.equal(nodes(t,'MapCircle')[0].props.radius,3500);assert.equal(nodes(t,'Marker')[0].props.coordinate.latitude,31.2)
   const open=button(t,'在地图中打开').props.action,originalOpen=context.Safari.openURL,menu=[]
   let choice=null
@@ -125,18 +125,8 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   const twice=button(address(t),'显示完整 IP').props.action;twice();twice();assert.equal(exit.exitPrivacy(),true)
   button(address(t),'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),false)
   assert.equal(nodes(button(address(t),'隐藏 IP'),'Image')[0].props.systemName,'eye');assert.equal(address(t).props.children.at(-1).type,'Button')
-  button(address(t),'隐藏 IP').props.action();t=draw();assert.ok(!text(t).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),true);assert.equal(calls.length,2)
+  button(address(t),'隐藏 IP').props.action();t=draw();assert.ok(!text(t).includes('2001:db8::1'));assert.equal(exit.exitPrivacy(),true);assert.equal(calls.length,1)
   assert.equal(exit.displayExitIP('203.0.113.8',true),'203.0.x.x');assert.equal(exit.displayExitIP('bad',true),'—')
-  const example={ip:'203.0.113.12',countryCode:'HK',isp:'DATAWAVE GLOBAL LLC',org:''}
-  const assess=(other,tunnel,extra={})=>exit.exitAssessment({...example,...extra},other,tunnel)
-  const actual=assess('198.51.100.11',true)
-  assert.deepEqual({...actual},{vpn:'已连接',line:'原生 · 非家宽',score:48})
-  assert.equal(assess('198.51.100.11',false).vpn,'分流代理');assert.equal(assess('',false).vpn,'代理')
-  assert.equal(assess(example.ip,false).vpn,'未连接');assert.equal(assess('',false,{countryCode:'CN'}).vpn,'未连接')
-  assert.equal(assess(example.ip,false,{isp:'Comcast'}).line,'原生 · 家宽')
-  assert.equal(assess('198.51.100.11',true,{isp:'Amazon'}).line,'非原生 · 非家宽')
-  assert.equal(assess('198.51.100.11',true,{countryCode:'IN'}).score,73)
-  assert.equal(assess('2001:0db8:0:0:0:0:0:1',false,{ip:'2001:db8::1'}).vpn,'未连接')
   const launchCount=openedURLs.length;let respondMap
   context.Dialog.actionSheet=()=>new Promise(resolve=>respondMap=resolve)
   const pendingMap=open()

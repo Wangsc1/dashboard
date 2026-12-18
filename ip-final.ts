@@ -1,0 +1,84 @@
+import { validExitAddress } from "./api"
+import { displayExitIP } from "./exit-network"
+
+export const finalSnapshot=String.raw`
+if(location.origin!=="https://ipfinal.com"||location.pathname!=="/")return null;
+const root=document.querySelector("#app main");
+if(!root)return null;
+const one=(el,sel)=>el?.querySelector(sel),all=(el,sel)=>Array.from(el?.querySelectorAll(sel)||[]).slice(0,128);
+const clean=value=>(value||"").replace(/\s+/g," ").trim().slice(0,240);
+const text=(el,sel)=>clean((sel?one(el,sel):el)?.textContent);
+const info=one(root,"#sec-info"),risk=one(root,"#sec-risk"),bgp=one(root,"#sec-bgp"),net=one(root,"#sec-net");
+const more=all(net,"button").find(b=>/^展开全部/.test(text(b)));
+if(more&&!more.disabled)more.click();
+const rows=all(info,".info-list .info").map(row=>{
+ const v=one(row,".v"),copy=v?.cloneNode(true);
+ all(copy,".chip,button,svg").forEach(el=>el.remove());
+ return [text(row,".k"),text(copy),text(v,".chip")];
+});
+const graph=one(bgp,"svg[role=img]"),pings=all(net,".ping-grid .ping"),sites=all(net,".split-table tbody tr");
+const reportError=!!one(root,".error-card"),graphError=!!one(bgp,".box-body.muted");
+const done=!!(reportError||info&&rows.length&&risk&&(!bgp||graph||graphError))&&!!net&&pings.length>0&&sites.length>0&&!more&&!one(net,"button:disabled,.skeleton");
+return JSON.stringify({done,reportError,graphError,ip:text(info,".hero-ip"),score:text(info,".score-big"),confidence:text(info,".score-head .chip"),level:text(info,".lv-badge"),description:text(info,".lv-desc"),
+ signals:all(info,".signals li").map(el=>[el.classList.contains("sg-good")?"good":el.classList.contains("sg-warn")?"warn":"bad",text(el)]),
+ ranks:all(info,".rank-grid .rk").map(el=>[text(el,".rk-k"),text(el,".rk-v")]),rows,
+ ratio:all(info,".ratio i[title]").map(el=>el.title),
+ factors:all(risk,".factor").map(el=>[text(el.closest(".fg"),".fg-title"),text(el,".f-name"),text(el,".f-state"),el.className]),
+ lists:all(risk,".chip").map(el=>text(el)),
+ origin:text(graph,".t-origin .asn,.t-origin-tier1 .asn"),note:text(bgp,".bgp .note"),
+ paths:all(bgp,".paths li").map(el=>all(el,".hop").map(h=>[text(h,"b"),text(h,"small")])),
+ bounds:graph?.getAttribute("viewBox"),
+ layout:all(graph,".node").map(el=>[text(el,".asn"),el.getAttribute("transform"),el.classList.contains("t-tier1")?"tier1":""]),
+ edges:all(graph,".edges path").map(el=>[el.getAttribute("d"),el.classList.contains("peer")?"peer":"transit"]),
+ nodes:all(graph,".node").map(el=>[text(el,".asn"),text(el,".name"),el.classList.contains("t-tier1")?"tier1":""]),
+ pings:pings.map(el=>[text(el,".name"),text(el,".ms")]),
+ sites:sites.map(el=>{const td=el.cells;return [text(el,".site"),text(td[1],".mono"),text(td[2]),one(td[1],".skeleton")?"pending":""]})
+});`
+
+type Rows=string[][]
+function strings(raw:unknown):string[]{
+  return Array.isArray(raw)?raw.slice(0,128).map(v=>typeof v==="string"?v.trim().slice(0,240):""):[]
+}
+function records(raw:unknown,n:number):Rows{
+  return Array.isArray(raw)?raw.slice(0,128).map(strings).filter(row=>row.length===n&&!!row[0]):[]
+}
+function topology(bounds:unknown,layout:Rows,edges:Rows,origin:string){
+  if(typeof bounds!=="string"||!/^0 0 [0-9.]+ [0-9.]+$/.test(bounds))return null
+  const [,,width,height]=bounds.split(" ").map(Number)
+  if(!(width>=100&&width<10000&&height>=60&&height<10000))return null
+  const lines=edges.map(([path,kind])=>{
+    if(!/^M[0-9., CL-]+$/.test(path))return ""
+    return `<path d="${path}" fill="none" stroke="#8493ac" stroke-width="3"${kind==="peer"?' stroke-dasharray="6 4"':""}/>`
+  })
+  const boxes=layout.map(([asn,transform,type])=>{
+    if(!/^AS[0-9]+$/.test(asn)||!/^translate\([0-9.]+, ?[0-9.]+\)$/.test(transform))return ""
+    const color=asn===origin?"#5655bc":type==="tier1"?"#128358":"#2871be"
+    return `<g transform="${transform}"><rect width="136" height="46" rx="8" fill="${color}"/><text x="68" y="30" font-size="19" text-anchor="middle" fill="white">${asn}</text></g>`
+  }).join("")
+  if(!boxes)return null
+  const frame=Math.ceil(300*(height-34)/width)
+  return {height:frame,code:`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="${frame}" viewBox="0 34 ${width} ${height-34}">${lines.join("")}${boxes}</svg>`}
+}
+const allowed=new Set(["位置","ASN 号码","ASN 归属","企业归属","实际用途","人机比例","邮编","经纬度"])
+export function parseFinalSnapshot(json:string){
+  if(typeof json!=="string"||json.length>180000)throw Error("报告不可用")
+  const data=JSON.parse(json)
+  const [ip,score,confidence,level,description,origin,note]=strings([data.ip,data.score,data.confidence,data.level,data.description,data.origin,data.note])
+  const ratios=strings(data.ratio).map(v=>/^(人类|机器)\s*([\d.]+)%$/.exec(v)).filter(m=>m&&Number(m[2])<=100)
+  const human=ratios.find(m=>m?.[1]==="人类"),machine=ratios.find(m=>m?.[1]==="机器")
+  const paths:Rows[]=Array.isArray(data.paths)?data.paths.slice(0,12).map((p:unknown)=>records(p,2).filter(([as])=>/^AS\d+$/.test(as))).filter((r:Rows)=>r.length):[]
+  return {
+    done:data.done===true,reportError:data.reportError===true,graphError:data.graphError===true,
+    ip:validExitAddress(ip)?ip:"",score:/^\d{1,3}$/.test(score)&&Number(score)<=100?Number(score):null,confidence,level,description,
+    signals:records(data.signals,2),ranks:records(data.ranks,2),rows:records(data.rows,3).filter(([key])=>allowed.has(key)),
+    human:human?Number(human[2]):machine&&Number(machine[2])===100?0:null,
+    factors:records(data.factors,4),lists:strings(data.lists),origin:/^AS\d+$/.test(origin)?origin:"",note,paths,
+    graph:topology(data.bounds,records(data.layout,3),records(data.edges,2),origin),
+    nodes:records(data.nodes,3).filter(([as])=>/^AS\d+$/.test(as)),pings:records(data.pings,2),sites:records(data.sites,4),
+  }
+}
+export type FinalReport=ReturnType<typeof parseFinalSnapshot>
+export function finalText(value:string,privacy:boolean){
+  if(!privacy)return value
+  return value.replace(/(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-f]{0,4}:){2,7}[\da-f]{0,4}/gi,ip=>validExitAddress(ip)?displayExitIP(ip,true):ip)
+}

@@ -1,10 +1,11 @@
 import { LogCenterPage } from "./nikki-logs"
 import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, rankTransfers, transferValue } from "./dashboard-model"
 import { EXIT_SERVICES, ServiceCheck, ServiceGroup, inspectServices } from "./exit-services"
-import { ExitReport, inspectExit, displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
-import { Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
+import { FinalReport, finalSnapshot, parseFinalSnapshot, finalText } from "./ip-final"
+import { displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
+import { checkPhoneExit, ExitInfo, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
-import { WebView, Map as ExitMap, MapCircle, MapCompass, MapScaleView, Marker, AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
+import { Map as ExitMap, MapCircle, MapCompass, MapScaleView, Marker, AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
 import { ProxyNodeConnections, loadProxyNodeConnections, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, ProxySwitchedDisconnectError, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, isValidDnsQuery, overviewSource, controllerAuthTag, onControllerRemoved } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, TestTimeoutField, TestURLField } from "./settings-ui"
 import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
@@ -954,7 +955,7 @@ async function openExitMap(latitude:number,longitude:number,current:()=>boolean)
   try{await Safari.present(selected.web,false);return}catch{}
   if(current())await Dialog.alert({message:`未能打开${selected.label}`})
 }
-function exitMap(point: NonNullable<ExitReport["point"]>, location:string, current:()=>boolean) {
+function exitMap(point: NonNullable<ExitInfo["point"]>, location:string, current:()=>boolean) {
   const {latitude,longitude,radius}=point,center={latitude,longitude},span=radius/43750
   const coordinates=`${latitude.toFixed(4)},${longitude.toFixed(4)}`
   return <VStack spacing={6} listRowSeparator="hidden">
@@ -986,16 +987,6 @@ function exitMetric(icon:string,title:string,value:string,color:string){
     <Text font={14} fontWeight="medium" foregroundStyle="label" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}
       frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{value||"—"}</Text>
   </HStack>
-}
-function exitStatus(icon:string,title:string,value:string|undefined,color:string){
-  return <VStack alignment="leading" spacing={7} modifiers={modifiers().padding(11).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
-    .background(<RoundedRectangle cornerRadius={13} fill={tintSurface(color,0.07,0.14)}/>)}>
-    <HStack spacing={5}>
-      <Image systemName={icon} font={12} fontWeight="semibold" foregroundStyle={color as any}/>
-      <Text font={12} foregroundStyle="secondaryLabel">{title}</Text>
-    </HStack>
-    <Text font={15} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.72}>{value||"—"}</Text>
-  </VStack>
 }
 function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>){
   const services=EXIT_SERVICES.filter(s=>s.group===group),active=busy==="all"||busy===group
@@ -1044,85 +1035,173 @@ const ipFinalSections=[
   ["sec-info","IP 信息"],["sec-risk","风险检测"],["sec-bgp","BGP 拓扑"],["sec-net","网络检测"],
 ] as const
 type IPFinalID=typeof ipFinalSections[number][0]
-function useIPFinal(visible:()=>boolean){
-  const [session]=useState(()=>({web:null as WebViewController|null,visit:0,loading:false}))
-  const [web,setWeb]=useState<WebViewController|null>(null),[tab,setTab]=useState<IPFinalID>("sec-info")
+const finalLevels=["高风险","中风险","低风险","正常","纯净","极度纯净"]
+const finalColors=["#dc3737","#f8801c","#eab308","#84bd16","#18b966","#10834d"]
+const finalStops=[0,30,50,70,80,90,100]
+function finalScore(report:FinalReport,privacy:boolean){
+  const score=report.score
+  if(score===null)return null
+  const index=finalStops.slice(1,6).filter(n=>score>=n).length,color=finalColors[index]
+  const x=6+48*(index+(score-finalStops[index])/(finalStops[index+1]-finalStops[index]))
+  const scale=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 18" width="300" height="18">${finalColors.map((c,i)=>`<rect x="${6+i*48}" y="5" width="48" height="8" fill="${c}"/>`).join("")}<circle cx="${x}" cy="9" r="8" fill="${color}" opacity="0.35"/><circle cx="${x}" cy="9" r="5" fill="${color}" stroke="white" stroke-width="2"/></svg>`
+  return <VStack alignment="leading" spacing={12} padding={{vertical:6}}>
+    <HStack spacing={6}><Image systemName="speedometer" foregroundStyle="systemGreen"/><Text font={15} fontWeight="semibold">纯净度评分</Text><Spacer/>
+      {report.confidence?<MiniPill text={report.confidence} color={report.confidence.includes("高")?"systemGreen":"systemOrange"}/>:null}
+    </HStack>
+    <HStack spacing={14}>
+      <Text font={46} fontWeight="bold" monospacedDigit foregroundStyle={color as any}>{score}</Text>
+      <VStack alignment="leading" spacing={5}>
+        <StatusPill text={report.level||finalLevels[index]} color={color} dot={false}/>
+        {report.description?<Text font={13} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{finalText(report.description,privacy)}</Text>:null}
+      </VStack>
+    </HStack>
+    <VStack spacing={3}>
+      <SVG code={scale} resizable frame={{height:19}}/>
+      <HStack spacing={0}>{finalStops.map((n,i)=><><Text key={n} font={10} monospacedDigit foregroundStyle="secondaryLabel">{n}</Text>{i<6?<Spacer minLength={0}/>:null}</>)}</HStack>
+      <HStack spacing={0}>{finalLevels.map((name,i)=><Text key={name} font={10.5} fontWeight={index===i?"semibold":"regular"} lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={index===i?color as any:"secondaryLabel"} frame={{minWidth:0,maxWidth:"infinity"}}>{name}</Text>)}</HStack>
+    </VStack>
+    {report.signals.map(([kind,value],i)=><HStack key={i} alignment="top" spacing={7}>
+      <Image systemName={kind==="good"?"checkmark.circle":kind==="warn"?"exclamationmark.circle":"xmark.circle"} font={14} foregroundStyle={kind==="good"?"systemGreen":kind==="warn"?"systemOrange":"systemRed"}/>
+      <Text font={13} fixedSize={{horizontal:false,vertical:true}}>{finalText(value,privacy)}</Text>
+    </HStack>)}
+    {report.ranks.length?<HStack spacing={6} alignment="top" padding={9} background={<RoundedRectangle cornerRadius={12} fill="tertiarySystemFill"/>}>
+      {report.ranks.map(([title,value],i)=><VStack key={i} alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+        <Text font={11} foregroundStyle="secondaryLabel" lineLimit={2}>{finalText(title,privacy)}</Text>
+        <Text font={15} fontWeight="semibold" foregroundStyle={value.includes("%")?"systemGreen":"label"} lineLimit={1} minimumScaleFactor={0.75}>{value.split("/")[0].trim()}</Text>
+        {value.includes("/")?<Text font={11} foregroundStyle="secondaryLabel">{`/ ${value.split("/")[1].trim()}`}</Text>:null}
+      </VStack>)}
+    </HStack>:null}
+  </VStack>
+}
+function finalRatio(human:number){
+  const machine=Math.round((100-human)*100)/100
+  const bar=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 8" width="200" height="8"><rect width="200" height="8" fill="#ef4444"/><rect width="${human*2}" height="8" fill="#22c55e"/></svg>`
+  return <VStack spacing={5}>
+    <HStack spacing={4}><Text font={11.5} fontWeight="medium" foregroundStyle="systemGreen">{`人类 ${human}%`}</Text><Spacer minLength={0}/><Text font={11.5} fontWeight="medium" foregroundStyle="systemRed">{`机器 ${machine}%`}</Text></HStack>
+    <SVG code={bar} resizable frame={{height:8}}/>
+  </VStack>
+}
+function finalInfo(report:FinalReport,privacy:boolean){
+  const icons:Record<string,string>={"位置":"location","ASN 号码":"network","ASN 归属":"square.stack.3d.up","企业归属":"building.2","实际用途":"point.3.connected.trianglepath.dotted","人机比例":"person.2","邮编":"envelope","经纬度":"scope"}
+  return <>
+    {finalScore(report,privacy)}
+    {report.ip?exitMetric("globe","检测 IP",displayExitIP(report.ip,privacy),"systemTeal"):null}
+    {report.rows.map(([key,value,tag])=><HStack key={key} spacing={10} padding={{vertical:3}}>
+      <HStack spacing={6} frame={{width:87,alignment:"leading"}}>
+        <Image systemName={icons[key]} font={13} foregroundStyle="secondaryLabel" frame={{width:17}}/>
+        <Text font={13} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.85}>{key}</Text>
+      </HStack>
+      <VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+        {key==="人机比例"&&report.human!==null?finalRatio(report.human):<Text font={14} fontWeight="medium" fixedSize={{horizontal:false,vertical:true}}>{finalText(value,privacy)||"—"}</Text>}
+        {tag?<MiniPill text={finalText(tag,privacy)} color={/机房|IDC/.test(tag)?"systemRed":"systemBlue"}/>:null}
+      </VStack>
+    </HStack>)}
+  </>
+}
+function finalRisk(report:FinalReport,privacy:boolean){
+  return <>
+    {report.factors.map(([group,name,value,cls],i)=><VStack key={i} spacing={8} alignment="leading">
+      {report.factors[i-1]?.[0]!==group?<Text font={12} fontWeight="semibold" foregroundStyle="secondaryLabel">{finalText(group,privacy)}</Text>:null}
+      <HStack><Text font={14}>{finalText(name,privacy)}</Text><Spacer/>
+        <StatusPill text={finalText(value,privacy)} color={cls.includes("danger")?"systemRed":cls.includes("warn")?"systemOrange":cls.includes("good")?"systemGreen":"secondaryLabel"}/>
+      </HStack>
+    </VStack>)}
+    {report.lists.length?<Text font={13} fontWeight="semibold">黑名单</Text>:null}
+    {report.lists.map((v,i)=><Text key={i} foregroundStyle={v.startsWith("✓")?"systemGreen":"systemRed"} font={13}>{finalText(v,privacy)}</Text>)}
+  </>
+}
+function finalBGP(report:FinalReport,privacy:boolean){
+  return <>
+    {report.graph?<SVG code={report.graph.code} resizable frame={{height:report.graph.height}}/>:null}
+    {report.note?<Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{finalText(report.note,privacy)}</Text>:null}
+    {report.origin?<HStack><IconBadge icon="network" color="systemIndigo"/><Text font={15} fontWeight="semibold">{report.origin}</Text><MiniPill text="本网络" color="systemIndigo"/></HStack>:null}
+    {report.paths.map((path,i)=><VStack key={i} alignment="leading" spacing={7}>
+      <Text font={12} foregroundStyle="secondaryLabel">{`上游路径 ${i+1}`}</Text>
+      {path.map(([asn,name],j)=><HStack key={j} spacing={6}>
+        <Image systemName="arrow.turn.down.right" font={12} foregroundStyle="secondaryLabel"/>
+        <Text font={13} fontWeight="semibold" foregroundStyle="systemBlue">{asn}</Text>
+        <Text font={12} foregroundStyle="secondaryLabel">{finalText(name,privacy)}</Text>
+        {j===path.length-1?<MiniPill text="Tier 1" color="systemGreen"/>:null}
+      </HStack>)}
+    </VStack>)}
+    {report.nodes.filter(([asn])=>asn!==report.origin&&!report.paths.some(path=>path.some(([hop])=>hop===asn))).map(([asn,name])=>exitMetric("network",asn,finalText(name,privacy),"systemBlue"))}
+  </>
+}
+function finalNetwork(report:FinalReport,privacy:boolean){
+  return <>
+    {report.pings.length?<Text font={13} fontWeight="semibold">网络连通性 · 延迟中位数</Text>:null}
+    {report.pings.map(([name,ms],i)=>i%2===0?<HStack spacing={9} key={i}>
+      {[[name,ms],report.pings[i+1]].filter(Boolean).map(([label,time],j)=>{
+        const delay=parseFloat(time)
+        return <VStack key={j} alignment="leading" spacing={4} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+          <Text font={13} fontWeight="medium">{finalText(label,privacy)}</Text>
+          <Text font={14} monospacedDigit foregroundStyle={!Number.isFinite(delay)?"secondaryLabel":delay<150?"systemGreen":delay<500?"systemOrange":"systemRed"}>{time||"—"}</Text>
+        </VStack>
+      })}
+    </HStack>:null)}
+    {report.sites.length?<Text font={13} fontWeight="semibold">网站分流出口</Text>:null}
+    {report.sites.map(([name,ip,place,state],i)=><VStack key={i} alignment="leading" spacing={5}>
+      <HStack spacing={8}><Text font={13} fontWeight="medium">{finalText(name,privacy)}</Text><Spacer minLength={0}/>
+        <Text font={12} monospacedDigit foregroundStyle="systemBlue" multilineTextAlignment="trailing">{ip?displayExitIP(ip,privacy):state?"—":"未知"}</Text>
+      </HStack>
+      {place?<Text foregroundStyle="secondaryLabel" font={12}>{finalText(place,privacy)}</Text>:null}
+    </VStack>)}
+  </>
+}
+function useIPFinal(visible:()=>boolean,privacy:boolean){
+  const [session]=useState(()=>({web:null as WebViewController|null,visit:0}))
+  const [report,setReport]=useState<FinalReport|null>(null),[tab,setTab]=useState<IPFinalID>("sec-info")
   const [loading,setLoading]=useState(false),[notice,setNotice]=useState("")
   function dispose(){
-    session.visit++;session.loading=false
+    session.visit++
     const old=session.web;session.web=null;old?.dispose()
   }
-  const [presented,setPresented]=useState(false)
-  function close(){dispose();setWeb(null);setLoading(false);setNotice("");setPresented(false)}
+  function close(){dispose();setLoading(false);setNotice("");setReport(null)}
   useEffect(()=>dispose,[])
-  async function show(id:IPFinalID){
-    const ctrl=session.web
-    if(!ctrl||!visible()||session.loading||!ipFinalSections.some(x=>x[0]===id))return
-    const visit=++session.visit
-    setTab(id);setNotice("");setPresented(false)
-    try{
-      for(let attempt=0;attempt<60&&visit===session.visit&&visible();attempt++){
-        const state=await ctrl.evaluateJavaScript<string>(`
-          if(location.origin!=="https://ipfinal.com"||location.pathname!=="/")return "other";
-          const root=document.querySelector("#app main");
-          if(!root)return "unavailable";
-          const node=root.querySelector("#${id}");
-          if(!node)return "waiting";
-          let style=document.getElementById("dashboard-report-view");
-          if(!style){style=document.createElement("style");style.id="dashboard-report-view";document.head.append(style)}
-          style.textContent="body :is(#app, #app *):has(#${id}) > :not(#${id}):not(:has(#${id})){display:none!important} #app main,#${id}{padding-inline:0!important;margin:0!important;max-width:100%!important} #app main{padding-block:0!important} #${id}{border:0!important}";
-          window.scrollTo(0,0);
-          return "done";
-        `)
-        if(visit!==session.visit)return
-        if(state==="done"){setNotice("");setPresented(true);return}
-        if(state!=="waiting"){setNotice("未找到检测报告，请检查官网提示或重试");setPresented(true);return}
-        if(!attempt)setNotice("正在等待 IPFinal 返回此项…")
-        await new Promise<void>(resolve=>setTimeout(resolve,500))
-      }
-      if(visit===session.visit)setNotice("暂未获取此项，可切换其他检测或重试")
-    }catch{if(visit===session.visit)setNotice("无法显示所选区块，请重试")}
-  }
   async function load(){
-    if(!visible()||session.loading)return
-    dispose()
-    const visit=session.visit
-    session.loading=true;setLoading(true);setNotice("");setPresented(false);setWeb(null)
+    if(!visible()||session.web)return
+    const visit=++session.visit
+    setLoading(true);setNotice("");setReport(null)
+    let last="",partial=false
     try{
       const ctrl=new WebViewController({ephemeral:true})
-      session.web=ctrl;setWeb(ctrl)
+      session.web=ctrl
       if(!await ctrl.loadURL("https://ipfinal.com/"))throw Error()
-      if(visit!==session.visit)return
-      session.loading=false;setLoading(false);await show(tab)
-    }catch{
-      if(visit===session.visit){close();setNotice("IPFinal 加载失败，请重试")}
-    }
+      for(let attempt=0;attempt<96&&session.visit===visit;attempt++){
+        const json=await ctrl.evaluateJavaScript<string>(finalSnapshot)
+        if(session.visit!==visit)return
+        if(json&&json!==last){
+          const next=parseFinalSnapshot(json)
+          last=json
+          if(next.score!==null||next.rows.length||next.factors.length||next.nodes.length||next.pings.length||next.sites.length){setReport(next);partial=true}
+          if(next.done){if(!partial)setNotice("IPFinal 未返回检测数据");return}
+        }
+        if(!json&&attempt>=4)throw Error()
+        await new Promise<void>(resolve=>setTimeout(resolve,attempt<8?450:1000))
+      }
+      if(session.visit===visit)setNotice(partial?"部分检测未完成":"未获取到 IPFinal 报告，请重试")
+    }catch{if(session.visit===visit)setNotice(partial?"部分检测未完成":"IPFinal 报告读取失败，请重试")}
+    finally{if(session.visit===visit){dispose();setLoading(false)}}
   }
+  const ready=report&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.nodes.length||report.paths.length:report.pings.length||report.sites.length)
   const card=<Section listRowBackground={panelRowBackground()}>
-    {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"检测中…":web?"重新检测":"检测",accessibility:"检测 IPFinal",disabled:loading,run:load},"IPFinal · 官网可能显示完整 IP")}
-    <VStack spacing={10} padding={{bottom:4}}>
-      <Picker title="IPFinal 检测项目" labelsHidden pickerStyle="segmented" value={tab} onChanged={(id:IPFinalID)=>{
-        if(!ipFinalSections.some(x=>x[0]===id)||session.loading)return
-        if(session.web)void show(id)
-        else setTab(id)
-      }} disabled={loading}>
-        {ipFinalSections.map(([id,title])=><Text key={id} tag={id}>{title}</Text>)}
-      </Picker>
-      {notice?<Text font={12} foregroundStyle="secondaryLabel">{notice}</Text>:null}
-      {web?<VStack spacing={0} opacity={presented?1:0} allowsHitTesting={presented}>
-        <WebView controller={web} frame={{maxWidth:"infinity",height:presented?(tab==="sec-bgp"?460:390):1}}/>
-      </VStack>:null}
-      {web?<Button title={loading?"取消检测":"收起报告"} buttonStyle="borderless" action={close}/>:null}
-    </VStack>
+    {exitHeading("IP 检测","globe","systemIndigo",{label:loading?"取消":report?"重新检测":"检测",accessibility:loading?"取消检测":"检测 IPFinal",disabled:false,run:loading?close:load},"IPFinal")}
+    <Picker title="IPFinal 检测项目" labelsHidden pickerStyle="segmented" value={tab} onChanged={setTab}>
+      {ipFinalSections.map(([id,title])=><Text key={id} tag={id}>{title}</Text>)}
+    </Picker>
+    {notice?<Text font={12} foregroundStyle="secondaryLabel">{notice}</Text>:null}
+    {loading&&!ready?<HStack><ProgressView controlSize="small"/><Text font={13} foregroundStyle="secondaryLabel">正在获取检测结果…</Text></HStack>:null}
+    {report&&!loading&&!ready?<Text font={13} foregroundStyle="secondaryLabel">{report.reportError&&tab!=="sec-net"?"IPFinal 未返回 IP 报告":tab==="sec-bgp"&&report.graphError?"暂无可用的上游路径":"此项暂无数据"}</Text>:null}
+    {report&&ready?(tab==="sec-info"?finalInfo(report,privacy):tab==="sec-risk"?finalRisk(report,privacy):tab==="sec-bgp"?finalBGP(report,privacy):finalNetwork(report,privacy)):null}
   </Section>
   return {card,close}
 }
 export function PhoneExitPage() {
   const scheme=usePageColorScheme(),[owner]=useState(()=>({active:false,foreground:true,request:null as AbortController|null,privacy:exitPrivacy(),locationId:0}))
-  const [info,setInfo]=useState<ExitReport|null>(null),[busy,setBusy]=useState<ExitAction|null>(null),[error,setError]=useState(false)
+  const [info,setInfo]=useState<ExitInfo|null>(null),[busy,setBusy]=useState<ExitAction|null>(null),[error,setError]=useState(false)
   const [results,setResults]=useState<Record<string,ServiceCheck>>({})
   const [privacy,setPrivacy]=useState(owner.privacy)
-  const ipFinal=useIPFinal(()=>owner.active&&owner.foreground)
+  const ipFinal=useIPFinal(()=>owner.active&&owner.foreground,privacy)
   const cancel=()=>{const req=owner.request;owner.request=null;req?.abort()}
   const stop=()=>{owner.active=false;cancel()}
   useEffect(()=>{
@@ -1142,7 +1221,7 @@ export function PhoneExitPage() {
     try{
       if(action==="exit"||action==="all"){
         owner.locationId++;setError(false);setInfo(null)
-        jobs.push(inspectExit(req.signal).then(result=>{if(valid())setInfo(result)},()=>{if(valid())setError(true)}))
+        jobs.push(checkPhoneExit(req.signal).then(result=>{if(valid())setInfo(result)},()=>{if(valid())setError(true)}))
       }
       if(action!=="exit"){
         setResults(previous=>{
@@ -1157,11 +1236,9 @@ export function PhoneExitPage() {
       await Promise.all(jobs)
     }finally{if(valid()){owner.request=null;setBusy(null)}}
   }
-  const score=info?.score,reading=(busy==="exit"||busy==="all")&&!info&&!error
+  const reading=(busy==="exit"||busy==="all")&&!info&&!error
   const exitAction={label:reading?"检测中…":info?"重新检测":"检测",accessibility:info?"重新检测":"检测出口 IP",disabled:busy!==null,run:()=>check("exit")}
   const ipv6=info?.ip.includes(":")
-  const riskColor=score==null?"secondaryLabel":score>60?"systemRed":score>20?"systemOrange":"systemGreen"
-  const vpnColor=info?.vpn==="已连接"?"systemGreen":!info||info.vpn==="未连接"?"systemGray":"systemBlue"
   const request=owner.request,locationId=owner.locationId
   const toolbar={topBarTrailing:busy?<Button title="取消" action={()=>{if(request&&request===owner.request){cancel();setBusy(null)}}}/>:<Button title="全部检测" action={()=>check("all")}/>}
   return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{owner.active=true;if(!owner.request)setBusy(null)}} onDisappear={()=>{stop();ipFinal.close()}}>
@@ -1190,24 +1267,6 @@ export function PhoneExitPage() {
         <Divider padding={{leading:36}}/>
         {exitMetric("number","ASN",info.asn,"systemIndigo")}
       </VStack>:null}
-    </Section>
-    <Section listRowBackground={panelRowBackground()}>
-      {exitHeading("网络状态","waveform.path.ecg","systemBlue",{...exitAction,accessibility:"检测网络状态"})}
-      <VStack spacing={14} padding={{bottom:7}}>
-        <HStack spacing={9}>
-          {exitStatus("lock.shield","VPN / 代理",info?.vpn,vpnColor)}
-          {exitStatus("cable.connector","线路",info?.line,info?"systemIndigo":"systemGray")}
-        </HStack>
-        <VStack spacing={7}>
-          <HStack spacing={6}>
-            <Image systemName="speedometer" font={13} foregroundStyle={riskColor}/>
-            <Text font={13} fontWeight="medium" foregroundStyle="label">风险</Text>
-            <Spacer/>
-            <Text font={16} fontWeight="semibold" monospacedDigit foregroundStyle={riskColor}>{score==null?"—":`${score}%`}</Text>
-          </HStack>
-          <UsageBar ratio={(score??0)/100} color={riskColor}/>
-        </VStack>
-      </VStack>
     </Section>
     {ipFinal.card}
     {serviceGrid("media",results,busy,check)}
