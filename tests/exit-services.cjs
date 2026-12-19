@@ -251,7 +251,9 @@ function mock(pages,extras={}){
   try{
    const draw=()=>render(pages.PhoneExitPage,{}),card=()=>nodes(draw(),'Section')[1],check=()=>button(card(),'检测 IPFinal').props.action(),pick=id=>nodes(card(),'Picker')[0].props.onChanged(id)
    const t=render(pages.PhoneExitPage,{},true);await flush();assert.equal(urls.length,0);await t.props.onAppear();assert.equal(disposed,1)
-   for(const v of ['70','置信度 高','纯净度评分','正常','日常使用','优于已查询 IP','#146,848','292,638','49.8%','#371','613','38.9%','61.1%','注册地与使用地一致','22.2842, 114.1759','8.8.x.x','机房 / IDC'])assert.ok(text(card()).includes(v),v)
+   assert.equal(ipFinal.parseFinalSnapshot(JSON.stringify(sample)).ranks,undefined)
+   for(const v of ['站内排名','AS64512 内排名','优于已查询 IP','#146,848','292,638','49.8%','#371','613'])assert.ok(!text(card()).includes(v),v)
+   for(const v of ['70','置信度 高','纯净度评分','正常','日常使用','38.9%','61.1%','注册地与使用地一致','22.2842, 114.1759','8.8.x.x','机房 / IDC'])assert.ok(text(card()).includes(v),v)
    assert.ok(!/复制报告|详细信息|收起报告|8.8.8.8|网络状态/.test(text(draw())))
    for(const kind of ['WebView','ScrollView','NavigationLink'])assert.equal(nodes(card(),kind).length,0)
    assert.equal(nodes(card(),'SVG').length,2);assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="150"'))
@@ -289,14 +291,14 @@ function mock(pages,extras={}){
    mode='fail';await button(card(),'刷新网络连通性').props.action();assert.ok(text(card()).includes('刷新失败')&&text(card()).includes('0 ms'));assert.equal(released,2)
    mode='hold';const held=button(card(),'刷新网络连通性').props.action();await flush();emitScene('background');assert.equal(released,3);mode='ok';emitScene('active');resume();await held;await flush();await flush();assert.equal(released,4)
    context.WebViewController=reportController
-   pick('sec-info');assert.ok(text(card()).includes('49.8%'));button(draw(),'显示完整 IP').props.action();assert.ok(text(card()).includes('8.8.8.8'));button(draw(),'隐藏 IP').props.action();assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.ok(!JSON.stringify([...store]).includes('8.8.8.8'))
-   snapshot={score:'0',done:true};await check();assert.ok(text(card()).includes('高风险'));assert.ok(!text(card()).includes('49.8%'))
+   pick('sec-info');assert.ok(text(card()).includes('38.9%'));assert.doesNotMatch(text(card()),/站内排名|优于已查询|49\.8%/);button(draw(),'显示完整 IP').props.action();assert.ok(text(card()).includes('8.8.8.8'));button(draw(),'隐藏 IP').props.action();assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.ok(!JSON.stringify([...store]).includes('8.8.8.8'))
+   snapshot={score:'0',done:true};await check();assert.ok(text(card()).includes('高风险'));assert.ok(!text(card()).includes('38.9%'))
    snapshot={score:'100',done:true};await check();assert.ok(text(card()).includes('极度纯净'));assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="294"'))
    snapshot={done:true,reportError:true,pings:sample.pings};await check();assert.ok(text(card()).includes('未返回 IP 报告'));pick('sec-net');assert.ok(text(card()).includes('89 ms'));pick('sec-info')
    ok=false;await check();assert.ok(text(card()).includes('读取失败'));ok=true;snapshot=sample
    await check();const complete=urls.length;pick('sec-risk');button(card(),'展开黑名单').props.action()
    emitScene('inactive');emitScene('background');draw().props.onDisappear();emitScene('active');draw().props.onAppear();await flush()
-   assert.equal(urls.length,complete);assert.ok(text(card()).includes('示例名单'));pick('sec-info');assert.ok(text(card()).includes('49.8%'))
+   assert.equal(urls.length,complete);assert.ok(text(card()).includes('示例名单'));pick('sec-info');assert.ok(text(card()).includes('38.9%'));assert.doesNotMatch(text(card()),/站内排名|优于已查询|49\.8%/)
    const checkProgress=()=>{
     const header=card().props.children[0],right=nodes(header,'Button')[0]
     assert.equal(text(right).trim(),'检测中…');assert.equal(right.props.disabled,true)
@@ -312,13 +314,13 @@ function mock(pages,extras={}){
     emitScene('inactive');emitScene('background');emitScene('active');emitScene('active')
     if(action==='disappear-first')draw().props.onAppear()
     await flush();release();await pending;await flush()
-    assert.equal(urls.length,count+(action==='cancel'?1:2));assert.equal(text(card()).includes('49.8%'),action!=='cancel');assert.ok(!text(card()).includes('11 '));assert.equal(disposed,urls.length)
+    assert.equal(urls.length,count+(action==='cancel'?1:2));assert.equal(text(card()).includes('38.9%'),action!=='cancel');assert.ok(!text(card()).includes('11 '));assert.equal(disposed,urls.length)
    }
    const all=()=>button(draw().props.toolbar.topBarTrailing,'全部检测').props.action()
    mock(demo);const beforeAll=urls.length;calls.length=0;await all()
-   assert.equal(urls.length,beforeAll+1);assert.equal(calls.length,17);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('可用 1 / 4')&&text(card()).includes('49.8%'))
+   assert.equal(urls.length,beforeAll+1);assert.equal(calls.length,17);assert.ok(text(draw()).includes('可用 6 / 6')&&text(draw()).includes('可用 1 / 4')&&text(card()).includes('38.9%'))
    let release;late=new Promise(resolve=>release=resolve);const manual=check();await flush();const both=all();await flush();await flush();assert.equal(urls.length,beforeAll+2);checkProgress();assert.ok(!text(nodes(draw(),'Section')[2]).includes('检测中'))
-   release();await Promise.all([manual,both]);assert.ok(text(card()).includes('49.8%'))
+   release();await Promise.all([manual,both]);assert.ok(text(card()).includes('38.9%'))
    assert.equal(text(button(card(),'检测 IPFinal')).trim(),'重新检测');assert.equal(button(card(),'检测 IPFinal').props.disabled,false)
    late=new Promise(resolve=>release=resolve);const cancelling=all();await flush();checkProgress();button(draw().props.toolbar.topBarTrailing,'取消').props.action();emitScene('background');emitScene('active');release();await cancelling;await flush()
    assert.equal(urls.length,beforeAll+3);assert.ok(!text(card()).includes('纯净度评分'));assert.equal(disposed,urls.length)

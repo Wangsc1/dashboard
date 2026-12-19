@@ -29,7 +29,7 @@ const done=networkReady&&(reportError||reportReady&&graphReady);
 const optionalGraph=networkReady&&reportReady&&!bgp;
 return JSON.stringify({done,optionalGraph,reportError,graphError,ip:text(info,".hero-ip"),score:text(info,".score-big"),confidence:text(info,".score-head .chip"),level:text(info,".lv-badge"),description:text(info,".lv-desc"),
  signals:all(info,".signals li").map(el=>[el.classList.contains("sg-good")?"good":el.classList.contains("sg-warn")?"warn":"bad",text(el)]),
- ranks:all(info,".rank-grid .rk").map(el=>[text(el,".rk-k"),text(el,".rk-v")]),rows,
+ rows,
  ratio:all(info,".ratio i[title]").map(el=>el.title),
  factors,lists,
  origin:text(graph,".t-origin .asn,.t-origin-tier1 .asn"),note:text(bgp,".bgp .note"),
@@ -77,7 +77,7 @@ export function parseFinalSnapshot(json:string){
   return {
     done:data.done===true,optionalGraph:data.optionalGraph===true,reportError:data.reportError===true||invalidIP,graphError:data.graphError===true,
     ip:address,score:!invalidIP&&/^\d{1,3}$/.test(score)&&Number(score)<=100?Number(score):null,confidence,level,description,
-    signals:records(data.signals,2),ranks:records(data.ranks,2),rows:records(data.rows,3).filter(([key])=>allowed.has(key)),
+    signals:records(data.signals,2),rows:records(data.rows,3).filter(([key])=>allowed.has(key)),
     human:human?Number(human[2]):machine&&Number(machine[2])===100?0:null,
     factors:records(data.factors,4),lists:strings(data.lists),origin:/^AS\d+$/.test(origin)?origin:"",note,paths,
     graph:topology(data.bounds,records(data.layout,3),records(data.edges,2),origin),

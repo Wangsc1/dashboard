@@ -1218,13 +1218,6 @@ function finalScore(report:FinalReport,privacy:boolean){
       <Image systemName={kind==="good"?"checkmark.circle":kind==="warn"?"exclamationmark.circle":"xmark.circle"} font={14} foregroundStyle={kind==="good"?"systemGreen":kind==="warn"?"systemOrange":"systemRed"}/>
       <Text font={13} fixedSize={{horizontal:false,vertical:true}}>{finalText(value,privacy)}</Text>
     </HStack>)}
-    {report.ranks.length?<HStack spacing={6} alignment="top" padding={9} background={<RoundedRectangle cornerRadius={12} fill="tertiarySystemFill"/>}>
-      {report.ranks.map(([title,value],i)=><VStack key={i} alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-        <Text font={11} foregroundStyle="secondaryLabel" lineLimit={2}>{finalText(title,privacy)}</Text>
-        <Text font={15} fontWeight="semibold" foregroundStyle={value.includes("%")?"systemGreen":"label"} lineLimit={1} minimumScaleFactor={0.75}>{finalText(value.split("/")[0].trim(),privacy)}</Text>
-        {value.includes("/")?<Text font={11} foregroundStyle="secondaryLabel">{`/ ${finalText(value.split("/")[1].trim(),privacy)}`}</Text>:null}
-      </VStack>)}
-    </HStack>:null}
   </VStack>
 }
 function finalRatio(human:number){
