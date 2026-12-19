@@ -253,7 +253,12 @@ function mock(pages,extras={}){
    const t=render(pages.PhoneExitPage,{},true);await flush();assert.equal(urls.length,0);await t.props.onAppear();assert.equal(disposed,1)
    assert.equal(ipFinal.parseFinalSnapshot(JSON.stringify(sample)).ranks,undefined)
    for(const v of ['站内排名','AS64512 内排名','优于已查询 IP','#146,848','292,638','49.8%','#371','613'])assert.ok(!text(card()).includes(v),v)
-   for(const v of ['70','置信度 高','纯净度评分','正常','日常使用','38.9%','61.1%','注册地与使用地一致','22.2842, 114.1759','8.8.x.x','机房 / IDC'])assert.ok(text(card()).includes(v),v)
+   for(const v of ['70','置信度 高','纯净度评分','正常','日常使用','38.9%','61.1%','注册地与使用地一致','22.2842, 114.1759','机房 / IDC'])assert.ok(text(card()).includes(v),v)
+   const noAddressRow=()=>{
+    assert.ok(!nodes(card(),'Text').some(t=>text(t).trim()==='检测 IP'))
+    assert.doesNotMatch(text(card()),/8\.8\.(?:8\.8|x\.x)/)
+   }
+   noAddressRow()
    assert.ok(!/复制报告|详细信息|收起报告|8.8.8.8|网络状态/.test(text(draw())))
    for(const kind of ['WebView','ScrollView','NavigationLink'])assert.equal(nodes(card(),kind).length,0)
    assert.equal(nodes(card(),'SVG').length,2);assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="150"'))
@@ -291,7 +296,7 @@ function mock(pages,extras={}){
    mode='fail';await button(card(),'刷新网络连通性').props.action();assert.ok(text(card()).includes('刷新失败')&&text(card()).includes('0 ms'));assert.equal(released,2)
    mode='hold';const held=button(card(),'刷新网络连通性').props.action();await flush();emitScene('background');assert.equal(released,3);mode='ok';emitScene('active');resume();await held;await flush();await flush();assert.equal(released,4)
    context.WebViewController=reportController
-   pick('sec-info');assert.ok(text(card()).includes('38.9%'));assert.doesNotMatch(text(card()),/站内排名|优于已查询|49\.8%/);button(draw(),'显示完整 IP').props.action();assert.ok(text(card()).includes('8.8.8.8'));button(draw(),'隐藏 IP').props.action();assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.ok(!JSON.stringify([...store]).includes('8.8.8.8'))
+   pick('sec-info');assert.ok(text(card()).includes('38.9%'));assert.doesNotMatch(text(card()),/站内排名|优于已查询|49\.8%/);button(draw(),'显示完整 IP').props.action();noAddressRow();button(draw(),'隐藏 IP').props.action();noAddressRow();assert.deepEqual(urls,[['https://ipfinal.com/']]);assert.ok(!JSON.stringify([...store]).includes('8.8.8.8'))
    snapshot={score:'0',done:true};await check();assert.ok(text(card()).includes('高风险'));assert.ok(!text(card()).includes('38.9%'))
    snapshot={score:'100',done:true};await check();assert.ok(text(card()).includes('极度纯净'));assert.ok(nodes(card(),'SVG')[0].props.code.includes('cx="294"'))
    snapshot={done:true,reportError:true,pings:sample.pings};await check();assert.ok(text(card()).includes('未返回 IP 报告'));pick('sec-net');assert.ok(text(card()).includes('89 ms'));pick('sec-info')

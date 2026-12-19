@@ -1119,14 +1119,6 @@ function exitMap(point: NonNullable<ExitInfo["point"]>, location:string, current
     </Button>
   </VStack>
 }
-function exitMetric(icon:string,title:string,value:string,color:string){
-  return <HStack spacing={10} frame={{minHeight:34}}>
-    <IconBadge icon={icon} color={color} size={26}/>
-    <Text font={13} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}}>{title}</Text>
-    <Text font={14} fontWeight="medium" foregroundStyle="label" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}
-      frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{value||"—"}</Text>
-  </HStack>
-}
 function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>){
   const services=EXIT_SERVICES.filter(s=>s.group===group)
   const title=group==="media"?"流媒体连通性":"AI 服务连通性"
@@ -1232,7 +1224,6 @@ function finalInfo(report:FinalReport,privacy:boolean){
   const icons:Record<string,string>={"位置":"location","ASN 号码":"network","ASN 归属":"square.stack.3d.up","企业归属":"building.2","实际用途":"point.3.connected.trianglepath.dotted","人机比例":"person.2","邮编":"envelope","经纬度":"scope"}
   return <>
     {finalScore(report,privacy)}
-    {report.ip?exitMetric("globe","检测 IP",displayExitIP(report.ip,privacy),"systemTeal"):null}
     {report.rows.map(([key,value,tag])=><HStack key={key} spacing={10} padding={{vertical:3}}>
       <HStack spacing={6} frame={{width:87,alignment:"leading"}}>
         <Image systemName={icons[key]} font={13} foregroundStyle="secondaryLabel" frame={{width:17}}/>
