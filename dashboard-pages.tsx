@@ -1127,7 +1127,7 @@ function exitMetric(icon:string,title:string,value:string,color:string){
       frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>{value||"—"}</Text>
   </HStack>
 }
-function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>,privacy:boolean){
+function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy:ExitAction|null,check:(action:ExitAction)=>Promise<void>){
   const services=EXIT_SERVICES.filter(s=>s.group===group)
   const title=group==="media"?"流媒体连通性":"AI 服务连通性"
   const done=services.filter(s=>results[s.id]&&!results[s.id].pending).length,available=services.filter(s=>results[s.id]?.state==="可用").length
@@ -1139,7 +1139,7 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
     const detailsPending=pending||active&&result?.pending==="details"
     const scorePending=detailsPending||active&&result?.pending==="score"
     const cancelled=!active&&!!result?.pending
-    const {ip,node,purity}=result??{}
+    const {ip,purity,verdict}=result??{}
     const band=purity==null?-1:finalStops.slice(1,6).filter(n=>purity>=n).length
     const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
     return <VStack key={item.id} alignment="leading" spacing={8}
@@ -1158,17 +1158,18 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
         {result?.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
         {group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
           <Divider/>
-          <Text font={11} foregroundStyle="secondaryLabel">出口 IP</Text>
-          <Text font={12} fontWeight="medium" monospacedDigit foregroundStyle={ip?"label":"secondaryLabel"}
-            fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{ip?displayExitIP(ip,privacy):detailsPending?"检测中…":"未提供"}</Text>
-          <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}}>节点</Text><Spacer minLength={0}/>
-            <Text font={12} fontWeight="medium" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>{node||(detailsPending?"检测中…":"未提供")}</Text>
-          </HStack>
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
             <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
               {band<0?(scorePending?"检测中…":cancelled?"已取消":ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
             </Text>
           </HStack>
+          <VStack alignment="leading" spacing={3}>
+            <Text font={11} foregroundStyle="secondaryLabel">综合判定</Text>
+            <Text font={12} fontWeight="medium" fixedSize={{horizontal:false,vertical:true}}
+              foregroundStyle={verdict?.tone==="good"?"systemGreen":verdict?.tone==="warn"?"systemOrange":verdict?.tone==="bad"?"systemRed":"secondaryLabel"}>
+              {verdict?.text||(scorePending?"检测中…":cancelled?"已取消":"数据不足")}
+            </Text>
+          </VStack>
         </VStack>:null}
       </VStack>:null}
     </VStack>
@@ -1506,8 +1507,8 @@ export function PhoneExitPage() {
       {info?.point?exitMap(info.point,finalText(info.location,privacy),()=>owner.active&&locationId===owner.locationId):null}
     </Section>
     {ipFinal.card}
-    {serviceGrid("media",results,busy,check,privacy)}
-    {serviceGrid("ai",results,busy,check,privacy)}
+    {serviceGrid("media",results,busy,check)}
+    {serviceGrid("ai",results,busy,check)}
   </Form>
 }
 export function DNSPage({c}:{c:Controller}) {

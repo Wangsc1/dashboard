@@ -134,7 +134,7 @@ function snapshotDOM({risk=true,graph=true,time='64 ms',busy=false}={}){
  await test('45 短暂 inactive → active 不打断、不重复全测，真正后台中断明确提示',async()=>{
   let block=deferred();const held=()=>Object.fromEntries(service.EXIT_SERVICES.map(s=>[s.id,{text:'OK',wait:block.wait}]))
   mock(held());const stats=browser(()=>JSON.stringify(snapshot));const t=render(pages.PhoneExitPage,{},true);await flush();const task=t.props.onAppear();await flush()
-  emitScene('inactive');emitScene('active');emitScene('active');block.release();await task;assert.equal(stats.opened,1);assert.equal(calls.length,15)
+  emitScene('inactive');emitScene('active');emitScene('active');block.release();await task;assert.equal(stats.opened,1);assert.equal(calls.length,17)
   assert.match(text(draw()),/可用 6 \/ 6/);assert.match(text(draw()),/可用 4 \/ 4/);assert.doesNotMatch(text(draw()),/已中断/)
   block=deferred();mock(held());const next=run('检测流媒体连通性');await flush();emitScene('inactive');emitScene('background');emitScene('active');block.release();await next
   assert.match(text(draw()),/检测已中断/);assert.equal(stats.opened,1);assert.equal(calls.length,6);unmount()

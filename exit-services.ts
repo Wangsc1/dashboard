@@ -20,6 +20,7 @@ export interface ServiceCheck {
   state:"可用"|"受限"|"失败"|"未知"; status:number|null; ms:number|null; reason:string
   region:string; source:string
   ip?:string; node?:string; purity?:number; pending?:"details"|"score"
+  verdict?:{text:string;tone:"good"|"warn"|"bad"|"neutral"}
 }
 const countries=new Set(("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ "+
   "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR "+
@@ -187,6 +188,33 @@ function withTrace(main:ServiceCheck,trace:Partial<ServiceCheck>):ServiceCheck {
   }
   return {...main,reason}
 }
+const aiRestricted=new Set(["CN","HK","MO","RU","BY","IR","KP","SY","CU"])
+async function officialStatus(id:string,signal:AbortController["signal"]):Promise<string|undefined>{
+  const host=id==="chatgpt"?"status.openai.com":id==="claude"?"status.claude.com":""
+  if(!host||signal.aborted)return
+  const url=`https://${host}/api/v2/status.json`
+  const response=await fetch(url,{headers:{"Cache-Control":"no-cache"},timeout:5,signal,handleRedirect:async()=>null})
+  const {text,read}=await sample(response,32768)
+  if(!read||!response.ok||response.url&&response.url!==url||!/^application\/json(?:;|$)/i.test(response.headers.get("content-type")||""))return
+  const indicator=JSON.parse(text)?.status?.indicator
+  return ["none","minor","major","critical","maintenance"].includes(indicator)?indicator:undefined
+}
+export function aiVerdict(id:string,result:ServiceCheck,indicator?:string):NonNullable<ServiceCheck["verdict"]>{
+  if(id==="gemini")return {text:"IPFinal 未收录",tone:"neutral"}
+  const {region,state,purity}=result
+  if(aiRestricted.has(region)||id!=="grok"&&["AF","VE"].includes(region))return {text:"不可用：地区受限",tone:"bad"}
+  if(result.status===null)return {text:"无法连接，可能被拦截",tone:"warn"}
+  if(indicator==="major"||indicator==="critical")return {text:"官方服务故障中",tone:"bad"}
+  if(state==="受限")return {text:"主站访问受限",tone:"warn"}
+  if(state==="失败")return {text:"主站请求失败",tone:"warn"}
+  if(!region||state!=="可用"||purity==null)return {text:"数据不足",tone:"neutral"}
+  if(purity<50)return {text:"可用，但出口风险较高，易触发验证或封号",tone:"warn"}
+  if(indicator==="minor")return {text:"可用，官方存在轻微故障",tone:"warn"}
+  if(indicator==="maintenance")return {text:"官方维护中",tone:"warn"}
+  if(purity<70)return {text:"可用，出口纯净度一般",tone:"neutral"}
+  if(id!=="grok"&&!indicator)return {text:"官方状态未知",tone:"neutral"}
+  return {text:"推荐使用",tone:"good"}
+}
 export async function inspectServices(group:ServiceGroup|"all",signal:AbortController["signal"],publish:(id:string,result:ServiceCheck)=>void,score?:(ip:string)=>Promise<number|undefined>) {
   const scores=new Map<string,Promise<number|undefined>>()
   const queue=EXIT_SERVICES.filter(s=>group==="all"||s.group===group)
@@ -204,14 +232,17 @@ export async function inspectServices(group:ServiceGroup|"all",signal:AbortContr
         if(service.extra==="trace")current=withTrace(result,extra)
         else if(extra.region)current={...result,region:extra.region,source:"匿名配置"}
       }
-      if(service.group==="ai"&&current.ip&&score&&!signal.aborted){
-        const address=current.ip
+      if(service.group==="ai"&&!signal.aborted){
         publish(service.id,{...current,pending:"score"})
-        const key=expanded(address)
-        if(!scores.has(key))scores.set(key,score(address).catch(()=>undefined))
-        const purity=await scores.get(key)
+        const status=officialStatus(service.id,signal).catch(()=>undefined)
+        if(current.ip&&score){
+          const address=current.ip,key=expanded(address)
+          if(!scores.has(key))scores.set(key,score(address).catch(()=>undefined))
+          current={...current,purity:await scores.get(key)}
+        }
+        const indicator=await status
         if(signal.aborted)return
-        current={...current,purity}
+        current={...current,verdict:aiVerdict(service.id,current,indicator)}
       }
       if(!signal.aborted)publish(service.id,current)
     }
