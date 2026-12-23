@@ -404,7 +404,7 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
       if(sameSource())await Dialog.alert({title:"切换请求未确认",message:"已尝试重新读取当前节点，未自动断开连接。"})
     }finally{guard.selecting=false}
   }
-  return <Card><HStack onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}><Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}><HStack spacing={12} frame={{maxWidth:"infinity",alignment:"leading"}} contentShape="rect">{prefs.customIcons ? <GroupIcon g={g}/> : null}<VStack alignment="leading" spacing={4}><Text font={16} fontWeight="semibold">{g.name}</Text><HStack spacing={10}><Text font={12} foregroundStyle="secondaryLabel">{unknown?"当前节点未确认，请重新读取":!checked()&&!guard.selecting?"快照待核验":now||"内核未提供当前节点"}</Text>{d!==undefined?<><Text font={12} foregroundStyle={delayColor(d) as any}>{d>0?`${d}ms`:"超时"}</Text></>:null}</HStack></VStack><Spacer/></HStack></Button><Button title="" systemImage="bolt.fill" tint="systemOrange" action={async()=>{if(busy||guard.testing||!sameSource())return;guard.testing=true;setBusy(true);try{await attempt(async()=>{const order=++delayOrder;await testGroup(c,g,(k,v)=>record(k,v,order),undefined,(k,message)=>probeError(k,message,order));if(sameSource())onChanged()})}finally{guard.testing=false;if(guard.alive)setBusy(false)}}}/><Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:44,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button></HStack>
+  return <Card><HStack onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}><Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}><HStack spacing={12} frame={{maxWidth:"infinity",alignment:"leading"}} contentShape="rect">{prefs.customIcons ? <GroupIcon g={g}/> : null}<VStack alignment="leading" spacing={4}><Text font={16} fontWeight="semibold">{g.name}</Text><HStack spacing={10}><Text font={12} foregroundStyle="secondaryLabel">{unknown?"当前节点未确认，请重新读取":now||"内核未提供当前节点"}</Text>{d!==undefined?<><Text font={12} foregroundStyle={delayColor(d) as any}>{d>0?`${d}ms`:"超时"}</Text></>:null}</HStack></VStack><Spacer/></HStack></Button><Button title="" systemImage="bolt.fill" tint="systemOrange" action={async()=>{if(busy||guard.testing||!sameSource())return;guard.testing=true;setBusy(true);try{await attempt(async()=>{const order=++delayOrder;await testGroup(c,g,(k,v)=>record(k,v,order),undefined,(k,message)=>probeError(k,message,order));if(sameSource())onChanged()})}finally{guard.testing=false;if(guard.alive)setBusy(false)}}}/><Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:44,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button></HStack>
     {unknown?<Button title="重新读取代理组" action={onChanged}/>:null}
     {prefs.collapseGesture?<Button title={open?"收起预览":"展开预览"} action={()=>setOpen(!open)}/>:null}
     {isOpen?<>{!sorted.length&&(query||hideTimeouts)?<Hint>暂无匹配节点</Hint>:null}{(()=>{const ns=sorted.slice(0,nodeLimit),rows:string[][]=[];for(let i=0;i<ns.length;i+=2)rows.push(ns.slice(i,i+2));return rows.map(r=><HStack key={r[0]} spacing={8}>{r.map(n=>{const on=!unknown&&now===n,issue=guard.issues.get(ids[n]),dn=issue?undefined:delays[n];return <VStack key={n} spacing={0} frame={{maxWidth:"infinity"}} contextMenu={nodeActions?{menuItems:<><Button title="详细信息" systemImage="info.circle" action={()=>nodeActions.show(n,g.testTargets?.[n])}/><Button title={nodeActions.busyID===ids[n]?"测速中…":"延迟测试"} systemImage="speedometer" disabled={!!nodeActions.busy} action={()=>nodeActions.test(n,g.testTargets?.[n])}/></>}:undefined}><Button key={n} buttonStyle="plain" disabled={readOnly} frame={{maxWidth:"infinity"}} action={()=>void select(n)}><VStack alignment="leading" spacing={9} frame={{maxWidth:"infinity",alignment:"leading"}} padding={{horizontal:11,vertical:12}} background={<RoundedRectangle cornerRadius={12} fill={on?tintSurface("#3485eb",0.11,0.22):"tertiarySystemGroupedBackground"} stroke={on?{shapeStyle:{light:"rgba(52,133,235,0.52)",dark:"rgba(100,168,255,0.62)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}><Text font={prefs.proxyStyle==="compact"?11.5:12.5} fontWeight="semibold" lineLimit={1} frame={{maxWidth:"infinity",alignment:"leading"}} foregroundStyle={on?{light:"#1d6fd6",dark:"#68aeff"}:"label"}>{n}</Text><HStack spacing={4} frame={{maxWidth:"infinity"}}><Text font={11} lineLimit={1} foregroundStyle={on?{light:"#3485eb",dark:"#8cc0ff"}:"secondaryLabel"}>{g.types?.[n]||"协议未知"}</Text><Spacer/><Text font={11} fontWeight="medium" foregroundStyle={dn!==undefined?delayColor(dn) as any:"secondaryLabel"}>{nodeActions?.busyID===ids[n]?"测速中…":issue?"测速失败":dn===undefined?(failed.has(ids[n])?"超时":"未测速"):dn>0?`${dn}ms`:"超时"}</Text></HStack>{nodeActions?.failureID===ids[n]||issue?<Text font={11} foregroundStyle="systemRed" fixedSize={{horizontal:false,vertical:true}}>{nodeActions?.failureID===ids[n]?nodeActions.notice:issue?.message}</Text>:null}</VStack></Button></VStack>})}{r.length<2?<Spacer frame={{maxWidth:"infinity"}}/>:null}</HStack>)})()}<Pages hideCount limit={nodeLimit} total={sorted.length} more={()=>setNodeLimit(nodeLimit+40)}/></>:null}
@@ -875,7 +875,8 @@ function DetailRow({title,value,color,stacked=false}:{title:string;value:string;
   const content=<Text font={13} foregroundStyle={(color??"secondaryLabel") as any} multilineTextAlignment={stacked?"leading":"trailing"} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:stacked?"leading":"trailing"}}>{value||"未提供"}</Text>
   return stacked?<VStack alignment="leading" spacing={4} padding={{vertical:2}}><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">{title}</Text>{content}</VStack>:<HStack spacing={10}><Text font={13} fixedSize={{horizontal:true,vertical:false}}>{title}</Text>{content}</HStack>
 }
-export function ConnectionDetailPage({x,onDisconnect,stale=false}:{x:Conn;onDisconnect:(x:Conn)=>void;stale?:boolean}) {
+export function ConnectionDetailPage({x,onDisconnect,stale=false,readFailed=false}:{x:Conn;onDisconnect:(x:Conn)=>void;stale?:boolean;readFailed?:boolean}) {
+  const status=x.closedAt?"已关闭":!stale?"活跃中":readFailed?"快照已过期":null
   const pageScheme = usePageColorScheme()
   const end=x.closedAt??Date.now(),[dstIP,dstPort]=splitHostPort(x.dst)
   return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" tint="systemRed" action={()=>onDisconnect(x)}/>}}>
@@ -887,7 +888,7 @@ export function ConnectionDetailPage({x,onDisconnect,stale=false}:{x:Conn;onDisc
           {x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}
           {dstPort?<MiniPill text={`:${dstPort}`}/>:null}
           <Spacer minLength={0}/>
-          <StatusPill text={x.closedAt?"已关闭":stale?"快照已过期":"活跃中"} color={x.closedAt||stale?"systemGray":"systemGreen"}/>
+          {status?<StatusPill text={status} color={x.closedAt||stale?"systemGray":"systemGreen"}/>:null}
         </HStack>
         <Text font={17} fontWeight="semibold" foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{x.host}</Text>
         <HStack spacing={10} frame={{maxWidth:"infinity"}}>
@@ -904,7 +905,7 @@ export function ConnectionDetailPage({x,onDisconnect,stale=false}:{x:Conn;onDisc
         </HStack>
       </VStack>
     </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>周期</Text>}><DetailRow title="请求时间" value={x.start?fmtClock(x.start):""}/><DetailRow title="状态" value={x.closedAt?"已关闭":stale?"快照已过期":"活跃中"} color={x.closedAt||stale?"secondaryLabel":"systemGreen"}/><DetailRow title="持续时间" value={x.start?fmtUptime(Math.max(0,(end-x.start)/1000)):""}/></Section>
+    <Section listRowBackground={panelRowBackground()} header={<Text>周期</Text>}><DetailRow title="请求时间" value={x.start?fmtClock(x.start):""}/>{status?<DetailRow title="状态" value={status} color={x.closedAt||stale?"secondaryLabel":"systemGreen"}/>:null}<DetailRow title="持续时间" value={x.start?fmtUptime(Math.max(0,(end-x.start)/1000)):""}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>目标地址</Text>}><DetailRow stacked title="地址" value={x.host}/><DetailRow title="端口" value={dstPort}/><DetailRow stacked title="目标IP" value={dstIP}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>源信息</Text>}><DetailRow stacked title="源地址" value={x.src}/><DetailRow title="网络" value={x.network}/><DetailRow title="类型" value={x.inboundType??""}/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>规则</Text>}><DetailRow stacked title="规则" value={x.rule}/><DetailRow stacked title="链路" value={(x.chains??[]).join(" → ")}/></Section>
@@ -958,11 +959,12 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   const detailShown=!!active&&detail?.key===key
   const visible=selected&&!detailShown
   scene.detail=detailShown
-  const [readFailed,setStale]=useState(false)
+  const [readFailed,setReadFailed]=useState(false)
   // Retained native tabs can reveal the previous frame before the effects run.
   // A list remains a snapshot until a successful sample in this visible session.
   if(!selected)owner.sampleEpoch=-1
   const age=Date.now()-owner.sampledAt
+  const showReadError=readFailed&&!!err&&dataKey===key
   const stale=readFailed||conns.length>0&&(owner.sampleEpoch!==scene.epoch||age<0||age>CONN_SNAPSHOT_MAX_AGE)
   const [diagnostic]=useState(()=>new ConnectionRefreshDiagnostic())
   diagnostic.observe(selected,visible,foreground,scene.active,scene.epoch)
@@ -970,7 +972,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   // repeated active). Every resume needs a new owner after epoch invalidation.
   useEffect(()=>{const changed=(phase:"active"|"inactive"|"background")=>{scene.active=phase==="active";scene.epoch++;diagnostic.add("scene",{scene:scene.active,epoch:scene.epoch});scene.stop?.();setForeground(scene.active);if(scene.active){setResume(n=>n+1);setErr("");setFresh({})}};AppEvents.scenePhase.addListener(changed);return()=>{scene.stop?.();AppEvents.scenePhase.removeListener(changed)}},[])
   scene.selected=selected
-  useEffect(()=>{diagnostic.add("source-change");setStale(false);setDetail(null);resetGroups();setDataKey(key);setLabelIP("");setLabel("");if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(hydrateConns(sourceKey(active))??[]);setClosed(historyFor(active).closed);setClient("")},[active&&sourceKey(active)])
+  useEffect(()=>{diagnostic.add("source-change");setReadFailed(false);setDetail(null);resetGroups();setDataKey(key);setLabelIP("");setLabel("");if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(hydrateConns(sourceKey(active))??[]);setClosed(historyFor(active).closed);setClient("")},[active&&sourceKey(active)])
   useEffect(()=>{if(active&&selected&&visible&&foreground)historyFor(active).resume()},[active&&sourceKey(active),selected,visible,foreground,resume])
   useEffect(()=>{
     // Delays belong to this poll owner, not to the retained page. A restart must
@@ -987,7 +989,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     setErr("");const h=historyFor(active)
     function expire(){
       if(!current()||!currentSource())return
-      h.resume();setStale(true);setErr("连接读取超时，等待下一次采样。")
+      h.resume();setReadFailed(true);setErr("连接读取超时，等待下一次采样。")
     }
     let flight:Promise<void>|undefined
     async function run(){
@@ -1005,7 +1007,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         const diagnosticTotals=diagnostic.received(xs,requestNumber,diagnosticOwner)
         if(publishable()){
           owner.sampledAt=Date.now();owner.sampleEpoch=scene.epoch
-          h.sample(xs,owner.sampledAt);const published=[...h.active];diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active);setClosed([...h.closed]);setStale(false);setErr("")
+          h.sample(xs,owner.sampledAt);const published=[...h.active];diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active);setClosed([...h.closed]);setReadFailed(false);setErr("")
           const ids=[...h.active.map(x=>"a:"+x.id),...h.closed.map(x=>"c:"+x.id)]
           if(seenBox.init){
             const nw=ids.filter(id=>!seenBox.seen.has(id))
@@ -1026,7 +1028,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         }else diagnostic.add("drop",{owner:diagnosticOwner,request:requestNumber,reason:dropReason()})
       }catch{
         diagnostic.add("request-end",{owner:diagnosticOwner,request:requestNumber,reason:"error"})
-        if(publishable()){setStale(true);setErr(safeError())}
+        if(publishable()){setReadFailed(true);setErr(safeError())}
         else diagnostic.add("drop",{owner:diagnosticOwner,request:requestNumber,reason:dropReason()})
       }finally{
         // A current request that timed out is not an obsolete response.
@@ -1079,7 +1081,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   // ScrollView can emit disappear while its selected native tab is still visible.
   // Only the tab/scene and explicit root navigation binding own polling visibility.
   function openDetail(x:Conn){if(!currentSource())return;scene.detail=true;scene.stop?.();setDetail({key,x})}
-  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;owner.sampleEpoch=-1;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage stale={(stale||!conns.includes(detail!.x))&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
+  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;owner.sampleEpoch=-1;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage readFailed={showReadError} stale={(stale||!conns.includes(detail!.x))&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
   const now=Date.now()
   function connectionCard(x:Conn){
       const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
@@ -1124,7 +1126,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       </HStack>:null}
       {search?listSearch("搜索连接...",query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
       {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
-    </>)}{stale?<Hint>{"连接快照已过期，速率暂不可用。"+err}</Hint>:err?<Hint>{err}</Hint>:null}{labelsOpen?<Card>
+    </>)}{showReadError?<Hint>{conns.length?"连接快照已过期，速率暂不可用。"+err:err}</Hint>:null}{labelsOpen?<Card>
       <HStack spacing={8}><IconBadge icon="tag" color="systemIndigo"/><Text font={15} fontWeight="semibold">客户端标签</Text></HStack>
       <Hint>标签仅保存在本地，按来源 IP 匹配，不修改路由器。</Hint>
       <VStack alignment="leading" spacing={8} padding={10} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>

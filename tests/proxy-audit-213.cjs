@@ -97,7 +97,8 @@ function mount(c){
   const c=device('read-only'),wait=gate();let actual='A',fail=false;calls.length=0;pref.savePreferences({disconnectOnSwitch:true})
   responder=(u,i)=>i.method!=='GET'?{status:204}:u.includes('/providers/')?{body:providers(0)}:u.endsWith('/connections')?{body:{connections:[]}}:{body:groups(actual),responseWait:fail?wait.promise:undefined,status:fail?500:200}
   const a=mount(c);await settle();a.close();actual='B';fail=true
-  const b=mount(c);await settle();const frozen=item(b.draw(),'B').props;assert.equal(frozen.disabled,true);frozen.action();wait.release();await settle();assert.equal(item(b.draw(),'B').props.disabled,true);b.close()
+  const b=mount(c);await settle();const preview=b.draw();assert.equal(nodes(preview,'Text').filter(n=>text(n)==='A').length,2);assert.doesNotMatch(text(preview),/快照待核验/)
+  const frozen=item(preview,'B').props;assert.equal(frozen.disabled,true);frozen.action();wait.release();await settle();assert.equal(item(b.draw(),'B').props.disabled,true);b.close()
   fail=false;await api.selectProxy(c,'G','B','A');await assert.rejects(api.selectProxy(c,'G','C','A'),/当前节点已变化/)
   assert.equal(method('PUT').length,0);assert.equal(method('DELETE').length,0)
  })
@@ -145,11 +146,20 @@ function mount(c){
    p.render(props(c));await settle();now+=1000;bytes=4096;await p.render().props.refreshable();assert.match(text(p.render()),/4.0 KB\/s/)
    if(mode==='tab')p.render({...props(c),selected:false});else emitScene('background')
    now+=3600000;if(mode==='background')emitScene('active')
-   responder=()=>({body:{connections:[]},responseWait:wait.promise});const first=p.render(props(c));assert.match(text(first),/快照已过期/);assert.doesNotMatch(text(first),/B\/s/)
+   responder=()=>({body:{connections:[]},responseWait:wait.promise});const first=p.render(props(c));assert.match(text(first),/old.invalid/);assert.doesNotMatch(text(first),/快照|暂不可用|B\/s/)
    button(first,'查看连接详情').props.action();const dest=p.render().props.navigationDestination;wait.release();await settle();const detail=owner(pages.ConnectionDetailPage)
-   const words=text(detail.render(dest.content.props));assert.match(words,/快照已过期/);assert.doesNotMatch(words,/活跃中|B\/s/);detail.close()
+   const words=text(detail.render(dest.content.props));assert.equal(dest.content.props.stale,true);assert.match(words,/old.invalid/);assert.doesNotMatch(words,/快照|暂不可用|活跃中|B\/s/);detail.close()
    dest.onChanged(false);p.render();await settle();assert.doesNotMatch(text(p.render()),/old.invalid|快照已过期/);p.close()
   }
+ })
+ await test('Silent connection hydration hides stale rates until success and still reports failed reads',async()=>{
+  const c=device('silent-snapshot'),p=owner(pages.ConnectionsPage),hold=gate()
+  store.set('dashboard_connections_snapshot_v1',{key:model.sourceKey(c),at:now,conns:[{id:'one',host:'cached.invalid',src:'',dst:'',start:now,up:2,down:4,upSpeed:90,downSpeed:30}]})
+  responder=()=>({status:503,responseWait:hold.promise})
+  const preview=text(p.render(props(c)));assert.match(preview,/cached.invalid/);assert.doesNotMatch(preview,/过期|暂不可用|请求未完成|B\/s/)
+  hold.release();await settle();const failed=text(p.render());assert.match(failed,/请求未完成/);assert.doesNotMatch(failed,/B\/s/)
+  responder=()=>({body:{connections:[{id:'one',metadata:{host:'new.invalid'},download:1024}]}});await p.render().props.refreshable();await settle()
+  const recovered=text(p.render());assert.match(recovered,/new.invalid/);assert.doesNotMatch(recovered,/过期|暂不可用|请求未完成/);p.close()
  })
  await test('B7: single refresh and pull share only the same pending write and can retry after success or failure',async()=>{
   for(const fail of [false,true]){
