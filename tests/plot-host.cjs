@@ -122,9 +122,9 @@ function native(tree){assert.equal(tree.type,'TimelineCanvas');assert.equal(tree
  })
  await test('Fiber: shared axis, independently sampled directions, trailing animation, window switch and resume',()=>{
   const a=Array.from({length:60},(_,i)=>2000+i),b=Array(60).fill(1000)
-  const o=instance({samples:a,secondary:b,secondaryTone:'#ffb075',surface:'#102544',tone:'#47e8ff',running:true,windowSize:60})
+  const o=instance({samples:a,secondary:b,secondaryTone:'#ffb075',surface:'transparent',tone:'#47e8ff',running:true,windowSize:60})
   let t=native(o.render()),ops=draw(t,300,110);drain()
-  assert.equal(ops.filter(x=>x[0]==='fillRect').length,1);assert.ok(ops.some(x=>x[0]==='fillStyle'&&x[1]==='#102544'))
+  assert.equal(ops.filter(x=>x[0]==='fillRect').length,0);assert.ok(ops.some(x=>x[0]==='strokeStyle'&&x[1]==='#47e8ff'));assert.ok(ops.some(x=>x[0]==='strokeStyle'&&x[1]==='#ffb075'))
   const ends=ops.filter(x=>x[0]==='arc'&&x[3]===2.3);assert.equal(ends.length,2);assert.equal(ends[0][2],5);assert.ok(Math.abs(ends[1][2]-(105-100*1000/2059))<1e-6)
   now+=1000;o.props.secondary=b.slice(1).concat(3000);t=o.render();draw(t);assert.equal(o.host().model.animating,false);assert.equal(o.host().second.animating,true);assert.equal(timers.size,0)
   now+=1050;draw(t);drain();assert.equal(o.render().props.paused,true)

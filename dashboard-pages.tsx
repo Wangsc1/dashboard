@@ -8,7 +8,7 @@ import { rootToolbar } from "./root-toolbar"
 import { Map as ExitMap, MapCircle, MapCompass, MapScaleView, Marker, AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
 import { ProxyNodeConnections, loadProxyNodeConnections, TimedGroup, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, ProxySwitchedDisconnectError, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, isValidDnsQuery, overviewSource, controllerAuthTag, onControllerRemoved } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, TestTimeoutField, TestURLField } from "./settings-ui"
-import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
+import { pageBars, HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { NODE_SORT_OPTIONS, getPreferences, cachedIcon, readCachedIcon } from "./preferences"
 import { selectable, sortedNodes, historyFor, SceneVisibility, ConnectionRefreshDiagnostic, filterConnections, clientLabels, saveClientLabel, sourceKey, confirmed } from "./dashboard-model"
 
@@ -27,7 +27,9 @@ const CONN_SORT_FNS: Record<string, (a: Conn, b: Conn) => number> = {
 export const safeError = () => "请求未完成：请检查连接、认证与当前内核/Nikki版本支持（404/权限不足可能不支持该操作）。详情不会写入日志。"
 async function attempt(fn: () => Promise<any>) { try { await fn() } catch { await Dialog.alert({ title: "操作未完成", message: safeError() }) } }
 function Card({children,compact=false,contextMenu,...rest}: {children?:any;animation?:any;transition?:any;compact?:boolean;opacity?:number;contextMenu?:any}) { const content=<VStack {...rest} alignment="leading" spacing={compact?6:10} font={compact?12:14} foregroundStyle="label" modifiers={modifiers().frame({maxWidth:"infinity",alignment:"leading"}).padding({horizontal:compact?13:15,vertical:compact?11:14}).background(<RoundedRectangle cornerRadius={compact?16:CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>)}>{children}</VStack>;return contextMenu?<VStack spacing={0} frame={{maxWidth:"infinity"}} contextMenu={contextMenu}>{content}</VStack>:content }
-function Shell({children,title,toolbar,onAppear,onDisappear,animation,background=HOME_BG,overlay,refresh,navigationDestination}:any) { return <ScrollView navigationDestination={navigationDestination} {...(refresh?{refreshable:refresh}:{})} overlay={overlay} background={background} navigationTitle={title} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={onAppear} onDisappear={onDisappear}><LazyVStack animation={animation} spacing={12} padding={{horizontal:16,vertical:10}}>{children}</LazyVStack></ScrollView> }
+function Shell({children,title,toolbar,onAppear,onDisappear,animation,background=HOME_BG,overlay,refresh,navigationDestination}:any) {
+  const scheme=usePageColorScheme()
+  return <ScrollView {...pageBars(scheme,background)} navigationDestination={navigationDestination} {...(refresh?{refreshable:refresh}:{})} overlay={overlay} background={background} navigationTitle={title} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={onAppear} onDisappear={onDisappear}><LazyVStack animation={animation} spacing={12} padding={{horizontal:16,vertical:10}}>{children}</LazyVStack></ScrollView> }
 function SectionTitle({children}:{children:string}) { return <HStack padding={{leading:6,top:6,bottom:0}}><Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel">{children}</Text><Spacer/></HStack> }
 function Hint({children}:any) { return <Text font={12} foregroundStyle="secondaryLabel">{children}</Text> }
 function Chip({title,color="systemBlue",small=false}:{title:string;color?:string;small?:boolean}) { return <Text font={small?10:11} fontWeight="medium" foregroundStyle={color as any} padding={{horizontal:6.5,vertical:3}} background={<RoundedRectangle cornerRadius={6} fill={tintSurface(color,0.11,0.20)}/>}>{title}</Text> }
@@ -174,7 +176,7 @@ export function ProxyNodeDetailPage({c,name,target}:{c:Controller;name:string;ta
   const capability=(v:boolean|undefined)=>v===undefined?"内核未提供":v?"支持":"不支持"
   const aliveColor=data?.alive===undefined?"systemGray":data.alive?"systemGreen":"systemRed"
   const aliveLabel=data?.alive===undefined?"内核未提供":data.alive?"存活":"未存活"
-  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={name} navigationBarTitleDisplayMode="inline" onAppear={appear} onDisappear={disappear}>
+  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={name} navigationBarTitleDisplayMode="inline" onAppear={appear} onDisappear={disappear}>
     <VStack spacing={14} padding={{horizontal:16,vertical:12}}>
       <VStack alignment="leading" spacing={12} padding={16} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>
         <HStack spacing={12}>
@@ -792,7 +794,7 @@ function DetailRow({title,value,color,stacked=false}:{title:string;value:string;
 export function ConnectionDetailPage({x,onDisconnect,stale=false}:{x:Conn;onDisconnect:(x:Conn)=>void;stale?:boolean}) {
   const pageScheme = usePageColorScheme()
   const end=x.closedAt??Date.now(),[dstIP,dstPort]=splitHostPort(x.dst)
-  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" tint="systemRed" action={()=>onDisconnect(x)}/>}}>
+  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" tint="systemRed" action={()=>onDisconnect(x)}/>}}>
     <Section listRowBackground={panelRowBackground()}>
       <VStack alignment="leading" spacing={12} padding={{vertical:4}}>
         <HStack spacing={8}>
@@ -1469,7 +1471,7 @@ export function PhoneExitPage() {
   const toolbar={topBarTrailing:busy?cancelButton:ipFinal.cancelCurrent?<HStack spacing={12}>
     {cancelButton}{allButton}
   </HStack>:allButton}
-  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={()=>{owner.active=false;interrupt()}}>
+  return <Form {...pageBars(scheme)} preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={()=>{owner.active=false;interrupt()}}>
     <Section listRowBackground={panelRowBackground()}>
       {exitHeading("当前出口","globe","systemTeal",exitAction)}
       <HStack spacing={8} listRowSeparator="hidden" padding={{leading:12,trailing:5,vertical:7}}
@@ -1523,7 +1525,7 @@ export function DNSPage({c}:{c:Controller}) {
     }catch{if(current())await Dialog.alert({title:"操作未完成",message:safeError()})}
     finally{if(current()){guard.pending=false;paint(n=>n+1)}}
   }
-  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="域名查询" navigationBarTitleDisplayMode="inline" onAppear={appear} onDisappear={disappear}>
+  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="域名查询" navigationBarTitleDisplayMode="inline" onAppear={appear} onDisappear={disappear}>
     <Section listRowBackground={panelRowBackground()} header={<Text>查询参数</Text>}>
       <HStack spacing={10}><IconBadge icon="globe" color="systemTeal" size={26}/><TextField title="域名" value={name} onChanged={setName} prompt="输入要查询的域名" autocorrectionDisabled textInputAutocapitalization="never"/></HStack>
       <HStack spacing={10}><IconBadge icon="tag" color="systemBlue" size={26}/><Picker title="类型" pickerStyle="menu" value={type} onChanged={setType}>{["A","AAAA","CNAME","TXT","MX","HTTPS"].map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker></HStack>
@@ -1996,7 +1998,7 @@ export function NikkiManagementPage({c,kind}:{c:Controller;kind:"profile"|"subsc
     if(work.current())work.setNotice("配置选择已提交；系统可能已自动重载。请核实运行效果，未生效时可在服务管理单独重载")
   }))}
   const toolbar=!supported||work.changed?undefined:kind==="rule"?{topBarTrailing:<Menu accessibilityLabel="操作" label={<Image systemName="ellipsis"/>}><Button title="排序列表" disabled={!data||!fresh||work.busy||data.rules.length<2} action={()=>openEdit({kind:"sort"})}/><Button title={data?.appendRules?"禁用规则":"启用规则"} disabled={!data||!fresh||work.busy} action={()=>writable()?work.run(()=>work.commitConfirm(`将${data!.appendRules?"禁用":"启用"} Nikki 附加规则总开关。`,async()=>{await setNikkiRulesEnabled(work.owner,data!,!data!.appendRules);refreshAfterWrite();if(work.current())work.setNotice("规则总开关已提交；系统可能已自动重载")})):undefined}/><Button title="添加规则" disabled={!data||!fresh||work.busy} action={()=>openEdit({kind:"rule",value:null})}/></Menu>}:kind==="subscription"?{topBarTrailing:<Button title="添加订阅" systemImage="plus" labelStyle="iconOnly" disabled={!data||!fresh||work.busy} action={()=>openEdit({kind:"subscription",value:null})}/>}:{topBarTrailing:<Button accessibilityLabel="刷新" disabled={work.busy} action={refresh}><Image systemName="arrow.triangle.2.circlepath"/></Button>}
-  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={title} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{work.onAppear();setVisible(true)}} onDisappear={()=>{work.guard.sceneVis.disappear(Date.now());work.onDisappear();setVisible(false)}} navigationDestination={{isPresented:edit!==null&&!work.changed,onChanged:(v:boolean)=>{if(!v)done()},content}}>
+  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={title} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{work.onAppear();setVisible(true)}} onDisappear={()=>{work.guard.sceneVis.disappear(Date.now());work.onDisappear();setVisible(false)}} navigationDestination={{isPresented:edit!==null&&!work.changed,onChanged:(v:boolean)=>{if(!v)done()},content}}>
     <VStack spacing={16} padding={16} frame={{maxWidth:"infinity"}}>
       {!supported?<Note>不可用：当前来源不是 OpenWrt 上的 Nikki，不会向其他插件发送管理请求。</Note>:work.changed?<Note error>来源已改变，请返回后重新进入；不会沿用上一来源的草稿。</Note>:<>
         {error?<><Note error>{error}</Note><Button title="重试" action={refresh}/></>:null}<Status work={work}/>
@@ -2182,7 +2184,7 @@ export function NikkiSubscriptionEditor({c,base,value,done,entryKey="direct"}:{c
     session.restored=undefined;session.draft=initial;session.edited=false;paint(n=>n+1)
   }
   const pageScheme = usePageColorScheme()
-  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="订阅设置" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}>
+  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="订阅设置" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}>
     {restored?<Section listRowBackground={panelRowBackground()}>
       <Note error={!!restored.error}>{restored.pending?"上次返回正在保存，请稍候…":restored.saved?"上次修改已提交，请返回刷新后再编辑":conflict?"已恢复草稿，但设备订阅已改变，不会覆盖。请核对后放弃草稿。":`已恢复未保存草稿；请先核对设备状态。修改后返回才会再次提交。${restored.error}`}</Note>
       {!restored.pending&&!restored.saved?<Button title="放弃草稿" action={discard}/>:null}
@@ -2210,7 +2212,7 @@ export function NikkiRuleEditor({c,base,value,done,entryKey="direct"}:{c:Control
     const finish=session.done
     return work.leave(()=>work.run(()=>work.commitConfirm("保存此附加规则？",async()=>{if(!work.current())return;await saveNikkiRule(work.owner,snapshot,initial?.id??null,next);if(work.current())finish(true)})))
   }
-  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={value?"编辑规则":"添加规则"} navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}>
+  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={value?"编辑规则":"添加规则"} navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}>
     <Section listRowBackground={panelRowBackground()}><Toggle title="启用" value={enabled} onChanged={change("enabled")}/><Picker title="规则类型" pickerStyle="menu" value={type} onChanged={change("type")}>{Array.from(new Set([...NIKKI_RULE_TYPES,type])).map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker><TextField title="类型（支持自定义）" value={type} onChanged={change("type")} autocorrectionDisabled textInputAutocapitalization="never"/>{type!=="MATCH"?<TextField title="匹配内容" value={matcher} onChanged={change("matcher")} autocorrectionDisabled textInputAutocapitalization="never"/>:null}<TextField title="策略/节点" value={node} onChanged={change("node")} autocorrectionDisabled textInputAutocapitalization="never"/>{nikkiRuleSupportsNoResolve(type)?<Toggle title="不解析域名（no-resolve）" value={noResolve} onChanged={change("noResolve")}/>:null}</Section>
     <Section listRowBackground={panelRowBackground()}><Note>提交 Nikki 附加规则可能自动触发服务重载。MATCH 不需要匹配内容；复杂类型的最终合法性由 Mihomo 校验。</Note><Status work={work}/>{work.changed?<Note error>来源已改变，请返回后重新进入</Note>:null}</Section>
   </Form>
@@ -2235,7 +2237,7 @@ export function NikkiRuleSort({c,base,done,entryKey="direct"}:{c:Controller;base
     const finish=session.done
     return work.leave(()=>work.run(()=>work.commitConfirm("提交此规则顺序？",async()=>{if(!work.current())return;await reorderNikkiRules(work.owner,snapshot,next);if(work.current())finish(true)})))
   }
-  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}><VStack spacing={12} padding={16}><Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id);if(!r)return null;return <Panel key={id}><HStack spacing={10}><Text font={12} fontWeight="bold" foregroundStyle="systemBlue" frame={{width:26,height:26}} background={<Circle fill={tintSurface("systemBlue",0.12,0.22)}/>}>{String(i+1)}</Text><Chip title={r.type} color={ruleColor(r.type)}/><Text font={14} fontWeight="medium" lineLimit={1}>{r.matcher||r.node}</Text><Spacer/></HStack><HStack spacing={10}><Button accessibilityLabel="上移" buttonStyle="plain" disabled={work.busy||i===0} action={()=>move(i,-1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.up" font={12} foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}>上移</Text></HStack></Button><Spacer/><Button accessibilityLabel="下移" buttonStyle="plain" disabled={work.busy||i===ids.length-1} action={()=>move(i,1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.down" font={12} foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}>下移</Text></HStack></Button></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
+  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}><VStack spacing={12} padding={16}><Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id);if(!r)return null;return <Panel key={id}><HStack spacing={10}><Text font={12} fontWeight="bold" foregroundStyle="systemBlue" frame={{width:26,height:26}} background={<Circle fill={tintSurface("systemBlue",0.12,0.22)}/>}>{String(i+1)}</Text><Chip title={r.type} color={ruleColor(r.type)}/><Text font={14} fontWeight="medium" lineLimit={1}>{r.matcher||r.node}</Text><Spacer/></HStack><HStack spacing={10}><Button accessibilityLabel="上移" buttonStyle="plain" disabled={work.busy||i===0} action={()=>move(i,-1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.up" font={12} foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}>上移</Text></HStack></Button><Spacer/><Button accessibilityLabel="下移" buttonStyle="plain" disabled={work.busy||i===ids.length-1} action={()=>move(i,1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.down" font={12} foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}>下移</Text></HStack></Button></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
 }
 // File editing uses the existing native push stack; hiding the tab bar here
 // preserves the full editor area without a downward modal dismissal.
@@ -2452,7 +2454,7 @@ export function NikkiFileEditor({c,base:_base,file,done,entryKey="direct",onExit
   const pageScheme=usePageColorScheme()
   // Keep save available before the debounced dirty callback; unchanged saves are no-ops.
   const toolbar={topBarTrailing:<Button accessibilityLabel="保存" buttonStyle="plain" disabled={!enabled||work.busy||localBusy||editPending} action={save}><Image systemName="checkmark.circle"/></Button>}
-  return <VStack preferredColorScheme={pageScheme} alignment="leading" spacing={0} tabBarVisibility="hidden" background="systemBackground" frame={{maxWidth:"infinity",maxHeight:"infinity"}} navigationTitle={file.filename} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={leave}>
+  return <VStack {...pageBars(pageScheme, "systemBackground", true)} preferredColorScheme={pageScheme} alignment="leading" spacing={0} tabBarVisibility="hidden" background="systemBackground" frame={{maxWidth:"infinity",maxHeight:"infinity"}} navigationTitle={file.filename} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={leave}>
     {/* Keep all changing controls/status inside one intrinsic-height header.
         The remaining-space body is a permanent sibling, so opening Find cannot
         shift the native Editor host even when null children are filtered. */}

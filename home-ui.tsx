@@ -24,6 +24,22 @@ export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(sh
   return theme === "system" ? resume.scheme : theme
 }
 export const HOME_BG = "systemGroupedBackground"
+type BarSurface = typeof HOME_BG | "systemBackground" | `#${string}`
+export function pageBars(scheme: "light" | "dark", style: BarSurface = HOME_BG, editor = false) {
+  const bars: ("navigationBar" | "tabBar")[] = editor ? ["navigationBar"] : ["navigationBar", "tabBar"]
+  const edge = (edges: "top" | "bottom") => ({
+    spacing: 0,
+    content: <VStack frame={{minHeight:0.5,maxHeight:0.5,maxWidth:"infinity"}} background={
+      <RoundedRectangle cornerRadius={0} fill={style} ignoresSafeArea={{regions:"container",edges}}/>
+    }/>,
+  })
+  return {
+    toolbarBackground: { style, bars },
+    toolbarBackgroundVisibility: { visibility: "visible" as const, bars },
+    toolbarColorScheme: { colorScheme: scheme, bars },
+    ...(!editor ? {safeAreaInset:{top:edge("top"),bottom:edge("bottom")}} : {}),
+  }
+}
 export const CARD_BG = "secondarySystemGroupedBackground"
 export const CARD_RADIUS = 18
 export const CARD_STROKE = {shapeStyle:{light:"rgba(60,60,67,0.08)",dark:"rgba(255,255,255,0.09)"},strokeStyle:{lineWidth:0.5}}
@@ -71,7 +87,6 @@ export function UsageBar({ratio,color="systemBlue"}:{ratio:number;color?:string}
 }
 
 export const OVERVIEW_BG = {light:"#f2f5fa",dark:HOME_BG} as const
-const PANEL = {light:"#ffffff",dark:"#151f30"} as const
 const OVERVIEW_RADIUS = 21
 const OVERVIEW_STROKE = {shapeStyle:{light:"rgba(20,41,89,0.10)",dark:"rgba(160,196,255,0.12)"},strokeStyle:{lineWidth:0.5}}
 const INK="label"
@@ -102,7 +117,7 @@ export function HomeBadge({icon,color}:{icon:string;color:string}) {
   return <Image systemName={icon} font={11.5} fontWeight="semibold" foregroundStyle={color as any} frame={{width:22,height:22}} background={<RoundedRectangle cornerRadius={7} fill={{light:hexTint(color,0.12),dark:hexTint(color,0.20)}}/>}/>
 }
 export function HomeCard({children,onOpen,fixedHeight}:{children?:any;onOpen?:()=>void;fixedHeight?:number}) {
-  const shell=cardFrame(fixedHeight).background(<RoundedRectangle cornerRadius={OVERVIEW_RADIUS} fill={PANEL} stroke={OVERVIEW_STROKE}/>)
+  const shell=cardFrame(fixedHeight).background(<RoundedRectangle cornerRadius={OVERVIEW_RADIUS} fill={CARD_BG} stroke={OVERVIEW_STROKE}/>)
   // Native hit plane ABOVE the native chart, sized after card padding/background.
   // A clear fill plus explicit contentShape includes chart, numbers and empty space.
   // Only tappable cards get this plane; a tap recognizer does not add a drag handler.
@@ -166,7 +181,7 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
       <VStack alignment="leading" spacing={0} frame={CPU_FACE_FRAME}
         opacity={flipped?0:1} scaleEffect={flipped?0.97:1}
         {...(anim?{animation:anim}:{})}>
-        <VStack alignment="leading" spacing={4}><HStack spacing={8}><HomeBadge icon="cpu" color="#3485eb"/><Text font={14} fontWeight="semibold" lineLimit={1}>CPU</Text><Spacer minLength={0}/><HStack spacing={6}><HStack spacing={3} padding={{horizontal:8,vertical:3.5}} background={<RoundedRectangle cornerRadius={10} fill={temp.bg}/>}><Image systemName="thermometer.medium" font={10} foregroundStyle={temp.fg}/><Text font={11} fontWeight="bold" monospacedDigit foregroundStyle={temp.fg}>{w?.temperature===undefined?"-- °C":`${w.temperature.toFixed(1)} °C`}</Text></HStack><Image systemName="arrowshape.turn.up.left" font={11.5} fontWeight="semibold" foregroundStyle="tertiaryLabel"/></HStack></HStack><Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.82}>{cpuModel||(w?"CPU 型号未提供":"--")}</Text></VStack><Spacer minLength={0}/><GridPlot samples={history} tone="#3485eb" plotHeight={78} area percent running={running} plotWidth={PLOT_FULL_W}/><Spacer minLength={0}/><CpuBreakdown cpu={w?.cpus?.find(c=>c.id==='cpu')} running={running}/>
+        <VStack alignment="leading" spacing={4}><HStack spacing={8}><HomeBadge icon="cpu" color="#3485eb"/><Text font={14} fontWeight="semibold" lineLimit={1}>CPU</Text><Spacer minLength={0}/><HStack spacing={6}><HStack spacing={3} padding={{horizontal:8,vertical:3.5}} background={<RoundedRectangle cornerRadius={10} fill={temp.bg}/>}><Image systemName="thermometer.medium" font={10} foregroundStyle={temp.fg}/><Text font={11} fontWeight="bold" monospacedDigit foregroundStyle={temp.fg}>{w?.temperature===undefined?"-- °C":`${w.temperature.toFixed(1)} °C`}</Text></HStack><Image systemName="arrowshape.turn.up.left" font={11.5} fontWeight="semibold" foregroundStyle="tertiaryLabel"/></HStack></HStack><Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.82}>{cpuModel||(w?"CPU 型号未提供":"--")}</Text></VStack><Spacer minLength={0}/><GridPlot samples={history} surface="transparent" tone="#3485eb" plotHeight={78} area percent running={running} plotWidth={PLOT_FULL_W}/><Spacer minLength={0}/><CpuBreakdown cpu={w?.cpus?.find(c=>c.id==='cpu')} running={running}/>
       </VStack>
       <VStack alignment="leading" spacing={0} frame={CPU_FACE_FRAME}
         opacity={flipped?1:0} scaleEffect={flipped?1:0.97}
@@ -178,8 +193,8 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
 }
 const trafficLines={down:"#47e8ff",up:"#ffb075"}
 const trafficColors={
-  light:{surface:"#ffffff",value:"#122039",label:"#53647b",down:"#006e86",up:"#ad4b09"},
-  dark:{surface:"#102544",value:"#ffffff",label:"#b4c6e1",...trafficLines},
+  light:{value:"#122039",label:"#53647b",down:"#006e86",up:"#ad4b09"},
+  dark:{value:"#ffffff",label:"#b4c6e1",...trafficLines},
 }
 type Scheme=keyof typeof trafficColors
 type Direction="up"|"down"
@@ -200,10 +215,10 @@ export function TrafficPanel({directions,overview,histories,running,children,sch
   const colors=trafficColors[scheme]
   const first=directions.includes("down")?"down":"up",both=directions.length===2
   const a=histories[first],b=both?histories.up:undefined
-  return <VStack spacing={5} alignment="leading" modifiers={cardFrame(CHART_CARD_HEIGHT).background(<RoundedRectangle cornerRadius={24} fill={colors.surface} stroke={OVERVIEW_STROKE}/>)}>
+  return <VStack spacing={5} alignment="leading" modifiers={cardFrame(CHART_CARD_HEIGHT).background(<RoundedRectangle cornerRadius={24} fill={CARD_BG} stroke={OVERVIEW_STROKE}/>)}>
     <Text font={15} fontWeight="semibold" foregroundStyle={colors.value}>速度</Text>
     <HStack spacing={12}>{children}</HStack>
-    <GridPlot samples={a} tone={trafficLines[first]} secondary={b} secondaryTone={both?trafficLines.up:undefined} surface={colors.surface} windowSize={60} plotHeight={74} area running={running}/>
+    <GridPlot samples={a} tone={trafficLines[first]} secondary={b} secondaryTone={both?trafficLines.up:undefined} surface="transparent" windowSize={60} plotHeight={74} area running={running}/>
     <HStack spacing={12}>{directions.map(id=>{
       const total=id==="down"?overview?.downTotal:overview?.upTotal
       return <HStack key={id} spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
@@ -334,7 +349,7 @@ export function HomeDashboard({ overview, histories, running, scheme="light", cp
     }
     if(device(row)&&device(rows[i-1]?.row))return null
     const visible=device(row)&&device(rows[i+1]?.row)?[...ids,...rows[i+1].ids]:ids
-    const backing=<HStack spacing={12}>{visible.map(id=><RoundedRectangle key={id} cornerRadius={OVERVIEW_RADIUS} fill={PANEL} stroke={OVERVIEW_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>)}</HStack>
+    const backing=<HStack spacing={12}>{visible.map(id=><RoundedRectangle key={id} cornerRadius={OVERVIEW_RADIUS} fill={CARD_BG} stroke={OVERVIEW_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>)}</HStack>
     return <HStack key={row} spacing={12} alignment="top" background={backing}>{visible.map(card)}</HStack>
   })
   return <VStack spacing={12}>{content}</VStack>

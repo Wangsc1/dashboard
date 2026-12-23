@@ -99,8 +99,8 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
      const d=nodes(tree,home.HomeDashboard)[0].props;assert.equal(d.scheme,mode)
      const traffic=nodes(home.HomeDashboard({...d,overview:{traffic:{up:2048,down:4096}}}),home.TrafficPanel)[0]
      const card=panel.render(traffic.props),grid=nodes(card,home.GridPlot)[0].props
-     const bg=card.props.modifiers.steps.find(x=>x[0]==='background')[1].props.fill
-     assert.equal(bg,mode==='dark'?'#102544':'#ffffff');assert.equal(grid.surface,bg);assert.equal(grid.windowSize,60)
+     const bg=mode==='dark'?'#1c1c1e':'#ffffff'
+     assert.equal(card.props.modifiers.steps.find(x=>x[0]==='background')[1].props.fill,home.CARD_BG);assert.equal(grid.surface,'transparent');assert.equal(grid.windowSize,60)
      assert.equal(grid.samples,d.histories.down);assert.equal(grid.secondary,d.histories.up)
      const lines={up:'#ffb075',down:'#47e8ff'}
      assert.equal(grid.tone,lines.down);assert.equal(grid.secondaryTone,lines.up)
@@ -274,7 +274,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const row=home.HomeDashboard({overview:null,histories:newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[2]
    assert.equal(row.props.fixedSize,undefined);assert.equal(row.props.spacing,12)
    const backgrounds=row.props.background.props.children;assert.equal(backgrounds.length,2);assert.equal(row.props.background.props.spacing,12)
-   for(const bg of backgrounds){assert.equal(bg.type,'RoundedRectangle');deep(bg.props.fill,{light:'#ffffff',dark:'#151f30'});assert.equal(bg.props.cornerRadius,21);assert.ok(bg.props.stroke?.strokeStyle?.lineWidth===0.5);deep(bg.props.frame,{minWidth:0,maxWidth:'infinity'})}
+   for(const bg of backgrounds){assert.equal(bg.type,'RoundedRectangle');deep(bg.props.fill,home.CARD_BG);assert.equal(bg.props.cornerRadius,21);assert.ok(bg.props.stroke?.strokeStyle?.lineWidth===0.5);deep(bg.props.frame,{minWidth:0,maxWidth:'infinity'})}
    const ram=home.RamCard({w:{memTotal:16*1024**3,memFree:15*1024**3}}),load=home.LoadCard({w:{load:[0.09,0.06,0.02]}})
    for(const card of [ram,load]){
      assert.equal(card.type,home.CompactMetricCard)
@@ -327,7 +327,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    assert.ok(!home.HomeCard({children:[]}).props.modifiers.steps.some(s=>s[0]==='overlay'))
  })
  await test('主页使用精致iOS原生分组底色与统一21圆角细描边卡片，含活动连接卡片与徽章，已移除CPU详情页',()=>{
-   deep(home.OVERVIEW_BG,{light:'#f2f5fa',dark:'systemGroupedBackground'});assert.equal(home.CARD_BG,'secondarySystemGroupedBackground');const card=home.HomeCard({children:[]}),bg=card.props.modifiers.steps.find(s=>s[0]==='background')[1];deep(bg.props.fill,{light:'#ffffff',dark:'#151f30'});assert.equal(bg.props.cornerRadius,21);assert.equal(bg.props.stroke.strokeStyle.lineWidth,0.5);assert.equal(card.props.foregroundStyle,'label');assert.equal(card.props.shadow,undefined)
+   deep(home.OVERVIEW_BG,{light:'#f2f5fa',dark:'systemGroupedBackground'});assert.equal(home.CARD_BG,'secondarySystemGroupedBackground');const card=home.HomeCard({children:[]}),bg=card.props.modifiers.steps.find(s=>s[0]==='background')[1];deep(bg.props.fill,home.CARD_BG);assert.equal(bg.props.cornerRadius,21);assert.equal(bg.props.stroke.strokeStyle.lineWidth,0.5);assert.equal(card.props.foregroundStyle,'label');assert.equal(card.props.shadow,undefined)
    const conn=home.HomeConnectionsCard({count:42,onOpen(){}});assert.equal(conn.type,'Button');assert.ok(typeof conn.props.action==='function');assert.ok(text(conn).includes('活动连接'));assert.equal(nodes(conn,home.MetricNumber)[0].props.value,42);assert.equal(nodes(conn,home.HomeBadge)[0].props.color,'#1263ea');assert.ok(nodes(conn,'Image').some(i=>i.props.systemName==='chevron.right'))
    assert.equal(home.usageTone(0.5,'#9b6be3'),'#9b6be3');assert.equal(home.usageTone(0.85,'#9b6be3'),'#f59e0b');assert.equal(home.usageTone(0.95,'#9b6be3'),'#ef4444')
    const num=render(home.MetricNumber,{value:12.3,unit:'%',digits:1,running:false},true);assert.equal(num.props.monospacedDigit,true);unmount()

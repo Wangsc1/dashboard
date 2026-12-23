@@ -50,7 +50,7 @@ function slot(n,height){
    const w={release:'ImmortalWrt 25.12.1',uptime:120,arch:'x86_64',kernel:'6.12.94',model:'Board',cpuModel:'Intel(R) Xeon(R) E-2286M CPU @ 2.40GHz',cpus:[{id:'cpu',usage:1},...Array.from({length:16},(_,i)=>({id:'cpu'+i,usage:i}))]}
    const front=home.CpuCard({w,history:[1,2],running:true,flipped:false})
    assert.equal(front.props.fixedHeight,home.CHART_CARD_HEIGHT)
-   assert.equal(nodes(front,home.GridPlot).length,1);assert.equal(nodes(front,home.CpuBreakdown).length,1);assert.ok(text(front).includes('Intel(R) Xeon(R) E-2286M'))
+   assert.equal(nodes(front,home.GridPlot)[0].props.surface,'transparent');assert.equal(nodes(front,home.GridPlot).length,1);assert.equal(nodes(front,home.CpuBreakdown).length,1);assert.ok(text(front).includes('Intel(R) Xeon(R) E-2286M'))
    assert.ok(nodes(front,'Image').some(i=>i.props.systemName==='arrowshape.turn.up.left'))
    const back=home.CpuCard({w,history:[1,2],running:false,flipped:true})
    assert.equal(back.props.fixedHeight,home.CHART_CARD_HEIGHT)
@@ -94,7 +94,7 @@ function slot(n,height){
      const row=home.HomeDashboard({overview:w?{wrt:w,traffic:{}}:null,histories:metrics.newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[2]
      assert.equal(row.props.fixedSize,undefined);assert.equal(row.props.frame,undefined);assert.equal(row.props.alignment,'top')
      const bg=row.props.background;assert.equal(bg.type,'HStack');assert.equal(bg.props.children.length,2);assert.equal(bg.props.spacing,row.props.spacing)
-     for(const shape of bg.props.children){assert.equal(shape.type,'RoundedRectangle');deep(shape.props.frame,{minWidth:0,maxWidth:'infinity'});deep(shape.props.fill,{light:'#ffffff',dark:'#151f30'});assert.equal(shape.props.cornerRadius,21)}
+     for(const shape of bg.props.children){assert.equal(shape.type,'RoundedRectangle');deep(shape.props.frame,{minWidth:0,maxWidth:'infinity'});deep(shape.props.fill,home.CARD_BG);assert.equal(shape.props.cornerRadius,21)}
      for(const cardNode of row.props.children){
        const card=cardNode.type(cardNode.props),content=card.type(card.props)
        assert.equal(content.type,'VStack');assert.equal(content.props.spacing,8);assert.equal(content.props.fixedSize,undefined)

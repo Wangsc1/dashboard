@@ -64,7 +64,8 @@ export function drawNativeGrid(ctx:any,size:{width:number;height:number}){
 export function drawNativePlot(ctx:any,size:{width:number;height:number},s:NativePlotModel,background:string,other?:NativePlotModel){
   const w=size.width,h=size.height;if(w<=0||h<=0)return
   // Canvas supplies a fresh context in point coordinates. No Web DPR transform or opaque clearRect.
-  ctx.fillStyle=background;ctx.fillRect(0,0,w,h);drawNativeGrid(ctx,size)
+  if(background!=="transparent"){ctx.fillStyle=background;ctx.fillRect(0,0,w,h)}
+  drawNativeGrid(ctx,size)
   const scale=other?Math.max(s.scale,other.scale):s.scale
   drawSeries(ctx,w,h,s,scale)
   if(other)drawSeries(ctx,w,h,other,scale)

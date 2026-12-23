@@ -10,7 +10,7 @@ export function effectiveTheme(system:string|undefined):"light"|"dark" {
   const pref=getPreferences().theme
   return pref==="light"||pref==="dark"?pref:(system==="dark"?"dark":"light")
 }
-export function plotBackground(theme:string|undefined,elevated=false){return theme==='dark'?(elevated?'#2c2c2e':'#151f30'):'#ffffff'}
+export function plotBackground(theme:string|undefined,elevated=false){return theme==='dark'?(elevated?'#2c2c2e':'#1c1c1e'):'#ffffff'}
 // One process-local completion queue, NOT a frame driver. Native TimelineView owns frames.
 // Final draw queues a deferred boundary update; never call React setters inside draw.
 const completions=new Map<object,()=>void>()
