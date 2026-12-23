@@ -19,6 +19,7 @@ for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark']
     root.props.selection.setValue(tab.props.value)
     const view=render(app.Root,{}),base=tab.props.value==='home'?home.OVERVIEW_BG:home.HOME_BG
     same(view.props.background.props.fill,base);same(tab.props.children[0].props.background,base)
+    same(tab.props.children[0].props.toolbarBackgroundVisibility,{visibility:'hidden',bars:['tabBar']});assert.equal(tab.props.children[0].props.tabBarVisibility,undefined)
     same(view.props.background.props.ignoresSafeArea,{regions:'container',edges:'vertical'})
   }
   for(const page of [...roots,...children]){
@@ -26,12 +27,21 @@ for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark']
     const kind=page===logs.NikkiLogPage?'core':'profile'
     const t=render(page,{...props,kind},true),p=t.props,style=editor?'systemBackground':isHome?home.OVERVIEW_BG[mode]:'systemGroupedBackground'
     const bars=editor?['navigationBar']:['navigationBar','tabBar']
-    assert.ok(p.navigationTitle,page.name);same(p.toolbarBackground,{style,bars});same(p.toolbarColorScheme,{colorScheme:mode,bars});same(p.toolbarBackgroundVisibility,{visibility:'visible',bars})
+    assert.ok(p.navigationTitle,page.name);same(p.toolbarBackground,{style,bars:['navigationBar']});same(p.toolbarColorScheme,{colorScheme:mode,bars});same(p.toolbarBackgroundVisibility,{visibility:'visible',bars:['navigationBar']})
+    same(p.ignoresSafeArea,{regions:'container',edges:'bottom'});assert.equal(p.safeAreaInset?.bottom,undefined)
     if(!isHome)assert.equal(p.background,style,page.name)
     if(editor){assert.equal(p.tabBarVisibility,'hidden');assert.equal(p.safeAreaInset,undefined);continue}
-    for(const edge of ['top','bottom']){
-      const inset=p.safeAreaInset[edge],surface=inset.content.props.background.props
-      assert.equal(inset.spacing,0);assert.equal(surface.fill,style);same(surface.ignoresSafeArea,{regions:'container',edges:edge})
+    const inset=p.safeAreaInset.top,surface=inset.content.props.background.props
+    assert.equal(inset.spacing,0);assert.equal(surface.fill,style);same(surface.ignoresSafeArea,{regions:'container',edges:'top'})
+    assert.equal(p.tabBarVisibility,undefined)
+    if(t.type==='ScrollView'||isHome){
+      const scroll=isHome?nodes(t,'ScrollView')[0]:t
+      const pad=scroll.props.children[0].props.padding
+      assert.equal(typeof pad,'object',page.name);assert.equal(pad.bottom??pad.vertical??0,0,page.name);assert.ok(pad.top>0)
+    }
+    if(isHome){
+      const empty=render(page,{...props,active:null},true)
+      same(empty.props.ignoresSafeArea,{regions:'container',edges:'bottom'});assert.equal(empty.props.children[0].props.padding.bottom,undefined)
     }
   }
   unmount();assert.equal(calls.length,0)

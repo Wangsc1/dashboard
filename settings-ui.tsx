@@ -423,7 +423,7 @@ export function KernelConfigPage({ c }: { c: Controller }) {
     ["tproxy-port", "TProxy 端口", "bolt.shield", "systemPurple"],
   ]
   return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} onAppear={silentRefresh} navigationTitle="代理配置" navigationBarTitleDisplayMode="inline" background={HOME_BG}>
-    <VStack alignment="leading" spacing={10} padding={{ horizontal: 16, vertical: 14 }} frame={{maxWidth:"infinity",alignment:"leading"}}>
+    <VStack alignment="leading" spacing={10} padding={{ horizontal: 16, top: 14 }} frame={{maxWidth:"infinity",alignment:"leading"}}>
       <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE} />}>
         <HStack spacing={8}>
           <IconBadge icon="slider.horizontal.3" color="systemOrange" size={26} />

@@ -88,7 +88,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const lum=hex=>hex.slice(1).match(/../g).reduce((sum,h,i)=>{const v=parseInt(h,16)/255;return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4)},0)
    const readable=(a,b)=>{const x=lum(a),y=lum(b);assert.ok((Math.max(x,y)+.05)/(Math.min(x,y)+.05)>=4.5,a+' on '+b)}
    function checkBar(tree,mode){
-     deep(tree.props.toolbarBackground,{style:home.OVERVIEW_BG[mode],bars});deep(tree.props.toolbarBackgroundVisibility,{visibility:'visible',bars})
+     deep(tree.props.toolbarBackground,{style:home.OVERVIEW_BG[mode],bars:['navigationBar']});deep(tree.props.toolbarBackgroundVisibility,{visibility:'visible',bars:['navigationBar']})
      deep(tree.props.toolbarColorScheme,{colorScheme:mode,bars});deep(tree.props.background.props.ignoresSafeArea,{regions:'container',edges:'vertical'})
      assert.equal(tree.props.background.props.fill[mode],tree.props.toolbarBackground.style)
      if(mode==='dark')assert.equal(tree.props.toolbarBackground.style,home.HOME_BG)
@@ -325,6 +325,22 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    }finally{context.Animation=origAnim}
    assert.equal(flips,2)
    assert.ok(!home.HomeCard({children:[]}).props.modifiers.steps.some(s=>s[0]==='overlay'))
+ })
+ await test('活动连接沿用白底浅色柱条，深色背景不改变渐变，保留柱高与空值',()=>{
+   const before=pref.getPreferences(),history=Array.from({length:16},(_,i)=>i+1)
+   for(const theme of ['light','dark','system']){
+     pref.savePreferences({theme})
+     const bars=nodes(home.HomeConnectionsCard({count:16,history,onOpen(){}}),'RoundedRectangle')
+     assert.equal(bars.length,16)
+     bars.forEach((bar,i)=>{
+       const rgb=[18,99,234].map(v=>Math.round(v*(0.3+i/30)+255*(1-(0.3+i/30))))
+       assert.equal(bar.props.fill,'#'+rgb.map(x=>x.toString(16).padStart(2,'0')).join(''))
+       assert.equal(bar.props.frame.minHeight,(i+1)*2);assert.equal(bar.props.frame.maxHeight,(i+1)*2)
+     })
+     const empty=nodes(home.HomeConnectionsCard({history:[0],onOpen(){}}),'RoundedRectangle')
+     assert.ok(empty.every(b=>b.props.fill==='#efeff0'&&b.props.frame.minHeight===2))
+   }
+   pref.savePreferences(before)
  })
  await test('主页使用精致iOS原生分组底色与统一21圆角细描边卡片，含活动连接卡片与徽章，已移除CPU详情页',()=>{
    deep(home.OVERVIEW_BG,{light:'#f2f5fa',dark:'systemGroupedBackground'});assert.equal(home.CARD_BG,'secondarySystemGroupedBackground');const card=home.HomeCard({children:[]}),bg=card.props.modifiers.steps.find(s=>s[0]==='background')[1];deep(bg.props.fill,home.CARD_BG);assert.equal(bg.props.cornerRadius,21);assert.equal(bg.props.stroke.strokeStyle.lineWidth,0.5);assert.equal(card.props.foregroundStyle,'label');assert.equal(card.props.shadow,undefined)

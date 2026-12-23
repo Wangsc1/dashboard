@@ -228,10 +228,10 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, o
     principal: <Text font={17} fontWeight="semibold" overlay={{alignment:"bottom",content:
       <HStack spacing={4} offset={{x:0,y:14}}><Circle fill={statusColor} frame={{ width: 5, height: 5 }} /><Text font={11} foregroundStyle={statusColor}>{statusText}</Text></HStack>
     }}>{active?.name||"OpenWrt 状态"}</Text> }), [active, onSwitch, onClose, statusText, statusColor, isHomeSelected, onOpenMore])
-  if (!active) return <ScrollView {...appearance} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} padding={{ horizontal: 16, top: 20, bottom: 24 }}><NoController onDone={onSwitch} isHomeSelected={isHomeSelected} /></VStack></ScrollView>
+  if (!active) return <ScrollView {...appearance} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} padding={{ horizontal: 16, top: 20 }}><NoController onDone={onSwitch} isHomeSelected={isHomeSelected} /></VStack></ScrollView>
   return <VStack {...appearance} spacing={0} navigationTitle={active.name} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}>
     <ScrollView background={OVERVIEW_BG}>
-      <VStack spacing={14} padding={{horizontal:16,top:12,bottom:24}}>
+      <VStack spacing={14} padding={{horizontal:16,top:12}}>
         {all.length>1?<HomeCard><HStack spacing={8}><HomeBadge icon="server.rack" color="#3485eb"/><Picker title="当前路由器" pickerStyle="menu" value={active.id} onChanged={(v:string)=>{
           try { setActive(v) } catch { void Dialog.alert({message:"切换控制器失败，请检查本地存储后重试"}); return }
           onSwitch()
@@ -1139,7 +1139,7 @@ function HomeLayoutPage() {
   }
   return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline"
     scrollDisabled={drag !== null} onAppear={() => { touch.scene.appear(); touch.visible = true }} onDisappear={() => { if (touch.visible) touch.scene.disappear(Date.now()); touch.visible = false; cancel() }}>
-    <VStack alignment="leading" spacing={9} padding={{horizontal:16,top:18,bottom:24}}>
+    <VStack alignment="leading" spacing={9} padding={{horizontal:16,top:18}}>
       <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{horizontal:14}}>排列顺序</Text>
       <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
         {rows.map(({ id, cards }, index) => {
@@ -1392,6 +1392,7 @@ type RootTab = "home" | "proxies" | "rules" | "connections" | "more"
 function MorePage({ active, version = 0, onChanged, onClose, selected = true }: { active: Controller | null; version?: number; onChanged: () => void; onClose?: () => void; selected?: boolean }) {
   return <DashboardMorePage selected={selected} active={active} version={version} onChanged={onChanged} onClose={onClose} />
 }
+const tabBackground = { visibility: "hidden" as const, bars: ["tabBar" as const] }
 function Root() {
   useEffect(observeDetailsPhase,[])
   const dismiss = Navigation.useDismiss()
@@ -1429,22 +1430,22 @@ function Root() {
   const background = tab === "home" ? OVERVIEW_BG : HOME_BG
   return <TabView background={<RoundedRectangle cornerRadius={0} fill={background} ignoresSafeArea={{regions:"container",edges:"vertical"}}/>} selection={selection} symbolVariant="none" font={14} foregroundStyle={MAIN_FG}>
     <Tab key="home" title="主页" systemImage="apple.homekit" value="home">
-      <NavigationStack key="home-stack" background={OVERVIEW_BG}>
+      <NavigationStack toolbarBackgroundVisibility={tabBackground} key="home-stack" background={OVERVIEW_BG}>
         <OverviewPage selected={tab === "home"} isHomeSelected={isHomeSelected} onOpenMore={openMore} key="home:root" active={active} version={version} onSwitch={bump} onClose={dismiss} onOpenConnections={() => selection.setValue("connections")} />
       </NavigationStack>
     </Tab>
     <Tab key="proxies" title="代理" systemImage="network" value="proxies">
-      <NavigationStack key="proxies-stack" background={HOME_BG}>
+      <NavigationStack toolbarBackgroundVisibility={tabBackground} key="proxies-stack" background={HOME_BG}>
         {tab === "proxies" ? <ProxiesPage selected onClose={dismiss} key={`proxies:${tabKey}`} active={active} version={version} /> : null}
       </NavigationStack>
     </Tab>
     <Tab key="rules" title="规则" systemImage="shuffle" value="rules">
-      <NavigationStack key="rules-stack" background={HOME_BG}>
+      <NavigationStack toolbarBackgroundVisibility={tabBackground} key="rules-stack" background={HOME_BG}>
         {tab === "rules" ? <RulesPage selected onClose={dismiss} key={`rules:${tabKey}`} active={active} version={version} /> : null}
       </NavigationStack>
     </Tab>
     <Tab key="connections" title="连接" systemImage="arrowshape.zigzag.forward" value="connections">
-      <NavigationStack key="connections-stack" background={HOME_BG}>
+      <NavigationStack toolbarBackgroundVisibility={tabBackground} key="connections-stack" background={HOME_BG}>
         {/* Native selection can reveal this stack before Root's JS update.
             Keep its shell/content present; selected/visibility own polling, not mounting.
             Full source identity prevents a retained first frame from showing another endpoint. */}
@@ -1452,7 +1453,7 @@ function Root() {
       </NavigationStack>
     </Tab>
     <Tab key="more" title="更多" systemImage="square.split.2x2" value="more">
-      <NavigationStack key="more-stack" background="systemGroupedBackground" scrollContentBackground="hidden">
+      <NavigationStack toolbarBackgroundVisibility={tabBackground} key="more-stack" background="systemGroupedBackground" scrollContentBackground="hidden">
         <MorePage selected={tab === "more"} onClose={dismiss} key={`more:${tabKey}`} active={active} version={version} onChanged={bump} />
       </NavigationStack>
     </Tab>

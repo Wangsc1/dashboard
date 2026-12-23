@@ -26,18 +26,18 @@ export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(sh
 export const HOME_BG = "systemGroupedBackground"
 type BarSurface = typeof HOME_BG | "systemBackground" | `#${string}`
 export function pageBars(scheme: "light" | "dark", style: BarSurface = HOME_BG, editor = false) {
-  const bars: ("navigationBar" | "tabBar")[] = editor ? ["navigationBar"] : ["navigationBar", "tabBar"]
-  const edge = (edges: "top" | "bottom") => ({
-    spacing: 0,
-    content: <VStack frame={{minHeight:0.5,maxHeight:0.5,maxWidth:"infinity"}} background={
-      <RoundedRectangle cornerRadius={0} fill={style} ignoresSafeArea={{regions:"container",edges}}/>
-    }/>,
-  })
+  const bars: "navigationBar"[] = ["navigationBar"]
+  const colorBars: ("navigationBar" | "tabBar")[] = editor ? bars : ["navigationBar", "tabBar"]
   return {
     toolbarBackground: { style, bars },
     toolbarBackgroundVisibility: { visibility: "visible" as const, bars },
-    toolbarColorScheme: { colorScheme: scheme, bars },
-    ...(!editor ? {safeAreaInset:{top:edge("top"),bottom:edge("bottom")}} : {}),
+    toolbarColorScheme: { colorScheme: scheme, bars: colorBars },
+    ignoresSafeArea: { regions: "container" as const, edges: "bottom" as const },
+    ...(!editor ? {safeAreaInset:{top:{spacing:0,content:
+      <VStack frame={{minHeight:0.5,maxHeight:0.5,maxWidth:"infinity"}} background={
+        <RoundedRectangle cornerRadius={0} fill={style} ignoresSafeArea={{regions:"container",edges:"top"}}/>
+      }/>
+    }}} : {}),
   }
 }
 export const CARD_BG = "secondarySystemGroupedBackground"
@@ -310,6 +310,11 @@ export function DiskCard({w}:{w?:WrtInfo}) {
     </>:<Text font={12} foregroundStyle="secondaryLabel">LuCI未提供挂载点容量，或当前账号无只读权限。</Text>}
   </VStack>
 }
+// Composite the original blue ramp on white once so a dark card cannot change its color.
+const connectionBarColors=Array.from({length:16},(_,i)=>{
+  const alpha=0.3+i/30
+  return "#"+[18,99,234].map(v=>Math.round(255+(v-255)*alpha).toString(16).padStart(2,"0")).join("")
+})
 export function HomeConnectionsCard({count,history=[],onOpen}:{count?:number;history?:number[];onOpen?:()=>void}) {
   const peak=Math.max(1,...history)
   return <Button buttonStyle="plain" disabled={!onOpen} action={()=>onOpen?.()} accessibilityLabel="查看活动连接">
@@ -318,7 +323,7 @@ export function HomeConnectionsCard({count,history=[],onOpen}:{count?:number;his
       <MetricNumber value={count} pointSize={25}/>
       <HStack spacing={3} alignment="bottom" frame={{height:32}}>{Array.from({length:16},(_,i)=>{
         const n=history[history.length-16+i],height=n?Math.max(2,32*n/peak):2
-        return <RoundedRectangle key={i} cornerRadius={2.5} fill={n===undefined||!n?"tertiarySystemFill":tintSurface("#1263ea",0.3+i/30,0.5+i/32)} frame={{minWidth:0,maxWidth:"infinity",minHeight:height,maxHeight:height}}/>
+        return <RoundedRectangle key={i} cornerRadius={2.5} fill={n?connectionBarColors[i]:"#efeff0"} frame={{minWidth:0,maxWidth:"infinity",minHeight:height,maxHeight:height}}/>
       })}</HStack>
     </VStack>
   </Button>
