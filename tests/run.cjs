@@ -287,8 +287,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     unmount(); pref.savePreferences({ testURL: before })
   })
   await test('请求头 Keychain 保存与认证/传输覆盖、CRLF拒绝', () => {
-    pref.saveHeaders('{"X-Client":"private-header-value"}')
-    assert.equal(pref.customHeaders()['X-Client'], 'private-header-value')
+    const c={id:'header',kind:'clash',url:'https://mock.invalid'}
+    pref.saveHeaders(c,'kernel','{"X-Client":"private-header-value"}')
+    assert.equal(pref.customHeaders(c,'kernel')['X-Client'], 'private-header-value')
     assert.ok(!JSON.stringify([...store]).includes('private-header-value'))
     for (const h of [{ Authorization: 'x' }, { cookie: 'x' }, { 'Host': 'evil' }, { 'X-A': 'x\r\nBad: yes' }, { 'Bad Header': 'x' }]) assert.throws(() => pref.parseHeaders(JSON.stringify(h)))
   })
@@ -312,6 +313,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   })
   const c = { id: 'fake', name: 'mock', kind: 'clash', url: 'http://mock.invalid:9090' }
   secrets.set('neko_secret_fake', 'API-secret-value')
+  assert.equal(pref.customHeaders(c,'kernel')['X-Client'],undefined)
+  pref.saveHeaders(c,'kernel','{"X-Client":"private-header-value"}')
   await test('loadConfig只读、PATCH白名单/局部字段、请求头与网络超时', async () => {
     calls.length = 0; responder = () => ({ body: { mode: 'rule', 'mixed-port': 7890, 'allow-lan': false } })
     const cfg = await api.loadConfig(c); assert.equal(cfg.port, undefined); assert.equal(calls.length, 1); assert.equal(calls[0].init.method, 'GET')
@@ -334,9 +337,21 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   await test('切换后断开只在成功PUT后发生；断开失败提示部分成功', async () => {
     calls.length = 0; responder = () => ({}); pref.savePreferences({ disconnectOnSwitch: false })
     await api.selectProxy(c, 'group', 'node'); assert.deepEqual(calls.map(x => x.init.method), ['PUT'])
-    calls.length = 0; pref.savePreferences({ disconnectOnSwitch: true }); await api.selectProxy(c, 'group', 'node'); assert.deepEqual(calls.map(x => x.init.method), ['PUT', 'DELETE'])
-    calls.length = 0; responder = () => ({ status: 500 }); await assert.rejects(() => api.selectProxy(c, 'g', 'n')); assert.equal(calls.length, 1)
-    responder = (u, i) => ({ status: i.method === 'DELETE' ? 500 : 200 }); await assert.rejects(() => api.selectProxy(c, 'g', 'n'), /代理已切换/)
+    pref.savePreferences({ disconnectOnSwitch: true })
+    const setup = failure => {
+      let actual = 'old'; calls.length = 0
+      responder = (u, i) => {
+        if (i.method === failure) return { status: 500 }
+        if (i.method === 'PUT') actual = 'node'
+        if (i.method !== 'GET') return { status: 204 }
+        return { body: u.endsWith('/proxies') ? { proxies: { group: { all: ['old','node'], now: actual } } } : { connections: [{id:'matched',chains:['old','group']},{id:'other',chains:['old','other']}] } }
+      }
+    }
+    setup(); await api.selectProxy(c,'group','node')
+    assert.deepEqual(calls.map(x => x.init.method), ['GET','GET','PUT','GET','GET','DELETE']); assert.ok(calls.at(-1).url.endsWith('/connections/matched'))
+    setup('PUT'); await assert.rejects(() => api.selectProxy(c,'group','node')); assert.deepEqual(calls.map(x=>x.init.method),['GET','GET','PUT'])
+    setup('DELETE'); await assert.rejects(() => api.selectProxy(c,'group','node'), /代理已切换/); assert.ok(calls.at(-1).url.endsWith('/connections/matched'))
+    pref.savePreferences({disconnectOnSwitch:false})
   })
   await test('统一全局测速URL、节点超时最多2秒，逐个回报且失败不再整组重测', async () => {
     pref.savePreferences({ testURL: 'https://test.invalid/probe', testTimeout: 3200 }); calls.length = 0
@@ -830,7 +845,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.213'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.214'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -931,7 +946,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   })
   await test('代理页数据落盘：重启后首帧直接显示上次的策略组，来源不符不使用', async () => {
     const router = api.listControllers().find(x => x.kind === 'openwrt'); assert.ok(router)
-    const key = [router.id, router.url, router.plugin, router.auto, router.cport].join('|')
+    const key = model.sourceKey(router)
     const names = tree => nodes(tree, pages.GroupSection).map(n => n.props.g.name)
     store.set('dashboard_proxy_snapshot_v1', { key, groups: [{ name: 'SNAP', type: 'Selector', now: 'a', all: ['a'], delays: {} }], providers: [] })
     responder = () => ({ status: 500, body: {} })
@@ -945,7 +960,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   })
   await test('规则页数据落盘：首帧直接显示上次的规则，来源不符不使用，预取写入快照', async () => {
     const router = api.listControllers().find(x => x.kind === 'openwrt'); assert.ok(router)
-    const key = [router.id, router.url, router.plugin, router.auto, router.cport].join('|')
+    const key = model.sourceKey(router)
     responder = () => ({ status: 500, body: {} })
     store.set('dashboard_rules_snapshot_v1', { key, at: now, rules: [{ type: 'DOMAIN', payload: 'snap-rule.example', proxy: 'SNAPPROXY' }], providers: [] })
     let tree = render(pages.RulesPage, { active: router, version: 0 }, true)
@@ -958,7 +973,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   })
   await test('连接页数据落盘：近期快照首帧显示，过期或来源不符不使用，预取发请求', async () => {
     const router = api.listControllers().find(x => x.kind === 'openwrt'); assert.ok(router)
-    const key = [router.id, router.url, router.plugin, router.auto, router.cport].join('|')
+    const key = model.sourceKey(router)
     const conn = { id: 'c1', host: 'snap-host.example', src: '1.1.1.1:1', dst: '2.2.2.2:443', network: 'tcp', rule: 'MATCH', chain: 'DIRECT', up: 1, down: 1, start: now, chains: ['DIRECT'] }
     responder = () => ({ status: 500, body: {} })
     store.set('dashboard_connections_snapshot_v1', { key, at: now - 1000, conns: [conn] })
@@ -966,7 +981,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.ok(text(tree).includes('snap-host.example'), 'first frame uses the recent saved connections')
     unmount()
     store.set('dashboard_connections_snapshot_v1', { key, at: now - 3600000, conns: [conn] })
-    const stale = { ...router, url: router.url + '/stale' }, staleKey = [stale.id, stale.url, stale.plugin, stale.auto, stale.cport].join('|')
+    const stale = { ...router, url: router.url + '/stale' }, staleKey = model.sourceKey(stale)
     store.set('dashboard_connections_snapshot_v1', { key: staleKey, at: now - 3600000, conns: [conn] })
     tree = render(pages.ConnectionsPage, { active: stale, version: 0 }, true)
     assert.ok(!text(tree).includes('snap-host.example'), 'an old snapshot is not shown')
@@ -1189,8 +1204,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const f = api.filterPkgs(a, 'proxy', 1); assert.equal(f.total, 2); assert.equal(f.items.length, 1)
     assert.ok(reqs[0].url.endsWith('/cgi-bin/cgi-exec')); assert.ok(reqs[0].body.includes('sessionid=sid')); assert.ok(reqs[0].body.includes('stderr=1'))
     const r = await api.pkgInstall(router, ['htop']); assert.equal(r.code, 0); assert.ok(reqs.some(x => decodeURIComponent(x.body).includes('package-manager-call install htop')))
-    await api.pkgRemove(router, ['htop']); await api.pkgUpgrade(router, up, false, () => up); assert.ok(reqs.some(x=>decodeURIComponent(x.body).includes('package-manager-call upgrade nikki'))); await api.pkgUpdateLists(router)
-    for (const bad of [['a b'], ['../x'], ['x;rm'], ['-f'], []]) { await assert.rejects(() => api.pkgInstall(router, bad)); await assert.rejects(() => api.pkgRemove(router, bad)) }
+    await api.pkgRemove(router, [i[0]], () => i); assert.ok(reqs.some(x=>decodeURIComponent(x.body).includes('package-manager-call remove htop'))); await api.pkgUpgrade(router, up, false, () => up); assert.ok(reqs.some(x=>decodeURIComponent(x.body).includes('package-manager-call upgrade nikki'))); await api.pkgUpdateLists(router)
+    for (const bad of [['a b'], ['../x'], ['x;rm'], ['-f'], []]) { await assert.rejects(() => api.pkgInstall(router, bad)); await assert.rejects(() => api.pkgRemove(router, bad.map(name=>({...i[0],name})), () => i), /名称/) }
     const d = await api.loadDiskUsage(router); assert.equal(d.size, 20957446144); assert.equal(d.avail, 19443449856); assert.equal(d.used, 20957446144 - 19443449856)
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('title="软件管理"')); assert.ok(src.includes('function SoftwarePage')); assert.ok(!src.includes('<LogsPage')); assert.ok(!src.includes('setPage("logs")')); assert.ok(src.includes('<Button title="安装" tint="systemBlue"')); assert.ok(src.includes('<Button title="卸载" tint="systemRed"')); assert.ok(src.includes('<Button title="升级" tint="systemBlue"')); assert.ok(!src.includes('Dialog.actionSheet')); assert.ok(!src.includes('title="安装" systemImage')); assert.ok(!/(停止|启动|删除|卸载|升级|安装)" systemImage/.test(src)); assert.ok(!/title="重启" systemImage="arrow.clockwise" tint=/.test(src)) // 左滑按钮纯文字
   })
@@ -1340,7 +1355,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     tree.props.onAppear();nodes(tree,'TextField')[0].props.onChanged('Second pass');await tree.props.onDisappear();assert.equal(api.listControllers().find(c=>c.id===initial.id).name,'Second pass')
     // IPv6 bare and bracketed addresses preserve full address without truncation or double brackets
     const v6a=api.saveController({name:'v6a',host:'fd00::1',port:8080,https:false,username:'root',plugin:'nikki',auto:false,cport:9090},'',''),v6b=api.saveController({name:'v6b',host:'[2001:db8::1]:8443',port:443,https:true,username:'root',plugin:'nikki',auto:false,cport:9090},'','')
-    assert.equal(v6a.url,'http://[fd00::1]:8080');assert.equal(v6b.url,'https://[2001:db8::1]')
+    assert.equal(v6a.url,'http://[fd00::1]:8080');assert.equal(v6b.url,'https://[2001:db8::1]:8443')
     api.removeController(v6a.id);api.removeController(v6b.id);api.removeController(initial.id)
   })
   await test('添加OpenWrt同样返回自动保存，无右上保存按钮', () => {
@@ -1584,13 +1599,13 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     }
   })
   await test('自定义请求头开关保留Keychain，关闭不发送，重开恢复', () => {
-    const before = pref.getHeaderText()
-    pref.saveHeaders('{"X-Is-Me":"YES"}')
-    pref.savePreferences({ headersEnabled: false }); assert.equal(JSON.stringify(pref.customHeaders()), '{}'); assert.ok(pref.getHeaderText().includes('YES'))
-    pref.savePreferences({ headersEnabled: true }); assert.equal(pref.customHeaders()['X-Is-Me'], 'YES')
-    pref.saveHeaders(before)
+    const before = pref.headerProfile(c,'kernel')
+    pref.saveHeaders(c,'kernel','{"X-Is-Me":"YES"}')
+    pref.saveHeaders(c,'kernel','{"X-Is-Me":"YES"}',false); assert.equal(JSON.stringify(pref.customHeaders(c,'kernel')), '{}'); assert.equal(pref.headerProfile(c,'kernel').headers['X-Is-Me'],'YES')
+    pref.saveHeaders(c,'kernel',JSON.stringify(pref.headerProfile(c,'kernel').headers),true); assert.equal(pref.customHeaders(c,'kernel')['X-Is-Me'], 'YES')
+    pref.saveHeaders(c,'kernel',JSON.stringify(before.headers),before.enabled)
     const src = fs.readFileSync(path.join(root, 'settings-ui.tsx'), 'utf8')
-    assert.ok(!src.includes('HeadersPage')); assert.ok(src.includes('<HeaderFields icon=')); assert.ok(src.includes('title="例如 X-Is-Me"')); assert.ok(src.includes('title="例如 YES"')); assert.ok(src.includes('<Toggle title="自定义请求头"')); assert.ok(src.includes('rows.flatMap')); assert.ok(!src.includes('<Label title="自定义请求头"'))
+    assert.ok(!src.includes('HeadersPage')); assert.ok(src.includes('<HeaderFields icon=')); assert.ok(src.includes('title="例如 X-Is-Me"')); assert.ok(src.includes('title="例如 YES"')); assert.ok(src.includes('channel==="kernel"?"自定义请求头"')); assert.ok(src.includes('rows.flatMap')); assert.ok(!src.includes('<Label title="自定义请求头"'))
   })
   await test('设置订阅隔离：请求头开关不刷新上层导航，主题修改仍通知', async () => {
     pref.savePreferences({ headersEnabled: true, theme: 'system' })

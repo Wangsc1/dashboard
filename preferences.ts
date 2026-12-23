@@ -1,3 +1,4 @@
+import type { Controller } from "./api"
 const HOME_ROWS = {
   traffic: ["up", "down"], cpu: ["cpu"], resources: ["ram", "load"], disk: ["disk"], connections: ["connections"],
 } as const
@@ -72,9 +73,7 @@ export function normalizePreferences(raw: Partial<Preferences>): Preferences {
 export function savePreferences(patch: Partial<Preferences>) {
   const p = normalizePreferences({ ...getPreferences(), ...patch })
   if (!Storage.set(KEY, p)) throw new Error("本地设置保存失败")
-  const headerSwitch = preferenceSnapshot?.headersEnabled !== p.headersEnabled
   preferenceSnapshot = p
-  if (headerSwitch) headersChanged()
   // The write has succeeded. Maintenance or one failed UI listener must not
   // block the other pages or turn an accepted write into a save-failed alert.
   try { trimLogs(p.logLimit) } catch {}
@@ -136,7 +135,9 @@ function headersChanged() {
   for (const fn of [...headerListeners]) { try { fn() } catch {} }
 }
 const HEADERS_KEY = "dashboard_headers_v140"
-export function getHeaderText(): string { return Keychain.get(HEADERS_KEY) ?? "{}" }
+export function legacyHeaders() {
+  try { return parseHeaders(Keychain.get(HEADERS_KEY) ?? "{}") } catch { return {} }
+}
 export function parseHeaders(text: string): Record<string, string> {
   let obj: any
   try { obj = JSON.parse(text) } catch { throw new Error("请输入 JSON 对象，例如 {\"X-Client\":\"dashboard\"}") }
@@ -152,19 +153,53 @@ export function parseHeaders(text: string): Record<string, string> {
   }
   return out
 }
-let parsedHeadersCache: Record<string, string> | undefined
-export function customHeaders() {
-  if (!getPreferences().headersEnabled) return {}
-  if (!parsedHeadersCache) {
-    try { parsedHeadersCache = parseHeaders(getHeaderText()) } catch { parsedHeadersCache = {} }
-  }
-  return { ...parsedHeadersCache }
+export type HeaderChannel = "luci" | "kernel"
+type HeaderRecord = { target:string; headers:Record<string,string>; enabled:boolean; version:string }
+const profiles = new Map<string,HeaderRecord | null>()
+const headerKey = (id:string,channel:HeaderChannel) => `dashboard_headers_v2_${channel}_${id}`
+function headerTarget(c:Controller,channel:HeaderChannel) {
+  return JSON.stringify([c.kind,c.url,c.username,...(channel==="kernel"?[c.plugin,c.auto,c.cport,!!c.chttps]:[])])
 }
-export function saveHeaders(text: string) {
-  const h = parseHeaders(text)
-  if (Keychain.set(HEADERS_KEY, JSON.stringify(h)) === false) throw new Error("请求头保存失败")
-  parsedHeadersCache = { ...h }
-  if (getPreferences().headersEnabled) headersChanged()
+export function headerProfile(c:Controller,channel:HeaderChannel):HeaderRecord {
+  const key=headerKey(c.id,channel), target=headerTarget(c,channel)
+  let profile=profiles.get(key)
+  if(profile===undefined){
+    const raw=Keychain.get(key)
+    if(raw){
+      try {
+        const stored=JSON.parse(raw)
+        if(typeof stored.target==="string"&&typeof stored.version==="string")profile={target:stored.target,headers:parseHeaders(JSON.stringify(stored.headers)),enabled:stored.enabled===true,version:stored.version}
+      } catch { /* Invalid records cannot supply request headers. */ }
+    }
+    profiles.set(key,profile??null)
+  }
+  return profile?.target===target?profile:{target,headers:{},enabled:false,version:""}
+}
+export function customHeaders(c:Controller,channel:HeaderChannel) {
+  const profile=headerProfile(c,channel)
+  return profile.enabled?{...profile.headers}:{}
+}
+export function identityVersion() {
+  return Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)
+}
+export function saveHeaders(c:Controller,channel:HeaderChannel,text:string,enabled=true) {
+  const headers=parseHeaders(text), previous=headerProfile(c,channel)
+  if(previous.enabled===enabled&&JSON.stringify(previous.headers)===JSON.stringify(headers))return
+  const changed=JSON.stringify(previous.enabled?previous.headers:{})!==JSON.stringify(enabled?headers:{})
+  const next={target:previous.target,headers,enabled,version:changed?identityVersion():previous.version}
+  const key=headerKey(c.id,channel)
+  if(!Keychain.set(key,JSON.stringify(next)))throw new Error("请求头保存失败")
+  profiles.set(key,next)
+  if(changed)headersChanged()
+}
+export function clearControllerHeaders(id:string) {
+  let ok=true
+  for(const channel of ["kernel","luci"] as const){
+    const key=headerKey(id,channel)
+    profiles.delete(key)
+    try{if(!Keychain.remove(key)&&Keychain.get(key)!=null)ok=false}catch{ok=false}
+  }
+  return ok
 }
 
 export const controllerHealth: Record<string, boolean | undefined> = {}

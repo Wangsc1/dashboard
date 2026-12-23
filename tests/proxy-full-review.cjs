@@ -31,10 +31,16 @@ const props=active=>({active,version:0,selected:true})
   for(const [initial,later] of [[false,true],[true,false],[true,true]]){
    const c=device('permissions-'+initial+later),put=gate();calls.length=0
    pref.savePreferences({disconnectOnSwitch:initial})
-   responder=(_,i)=>({responseWait:i.method==='PUT'?put.promise:undefined,status:204})
+   let actual='A'
+   responder=(u,i)=>{
+    if(i.method==='PUT'){actual='B';return {responseWait:put.promise,status:204}}
+    if(i.method==='DELETE')return {status:204}
+    return {body:u.endsWith('/connections')?{connections:[{id:'one',chains:['A','G']}]}:{proxies:{G:{...group(),now:actual}}}}
+   }
    const pending=api.selectProxy(c,'G','B');await settle();assert.equal(method('PUT').length,1)
    pref.savePreferences({disconnectOnSwitch:later});put.release();await pending
    assert.equal(method('DELETE').length,Number(initial&&later))
+   if(initial&&later)assert.ok(method('DELETE')[0].url.endsWith('/connections/one'))
    for(const waitForList of [false,true]){
     const page=owner(pages.RulesPage),patch=gate(),list=gate();let disabled=false;calls.length=0
     pref.savePreferences({interruptOnRuleDisable:initial})
@@ -70,7 +76,7 @@ const props=active=>({active,version:0,selected:true})
    }else{wait.release();await settle()}
    show();await settle();show();await settle()
    const t=show(),cached=snapshot('proxy').groups[0]
-   assert.equal(method('PUT').length,1);assert.equal(method('DELETE').length,0);assert.equal(calls.filter(x=>x.url.endsWith('/proxies')&&!x.url.includes('/providers/')).length,2)
+   assert.equal(method('PUT').length,1);assert.equal(method('DELETE').length,0);assert.equal(calls.filter(x=>x.url.endsWith('/proxies')&&!x.url.includes('/providers/')).length,3,'initial, preflight, independent read-back')
    assert.equal(cached.now,fail?'':'B');assert.equal(item(t,'A').props.disabled,!!fail)
    if(fail){assert.ok(text(t).includes('未确认'));assert.ok(cached.selectionUnknown);tap();item(t,'A').props.action();await settle();assert.equal(method('PUT').length,1)}
    else assert.equal(nodes(item(t,'B'),'VStack')[0].props.background.props.fill.light,'rgba(52,133,235,0.11)')

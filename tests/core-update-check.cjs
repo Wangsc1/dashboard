@@ -39,11 +39,11 @@ function respond(url){
   for(const result of [{status:404},{status:403},{throw:'timeout'},{text:'not-json'}]){responder=url=>url===alphaURL?{text:'alpha-abcdef0'}:result;assert.equal(await api.checkCoreUpdate('alpha-94b13ae'),null)}
  })
  await test('public requests never inherit private controller credentials, custom headers or addresses',async()=>{
-  secrets.set('neko_secret_'+c.id,'private-secret');pref.saveHeaders('{"X-Private":"private-header"}');pref.savePreferences({headersEnabled:true})
+  secrets.set('neko_secret_'+c.id,'private-secret');pref.saveHeaders(c,'kernel','{"X-Private":"private-header"}');pref.savePreferences({headersEnabled:true})
   responder=url=>url===alphaURL?{text:'alpha-abcdef0'}:{body:{status:'ahead',ahead_by:1,behind_by:0}};calls.length=0
   assert.equal(await api.checkCoreUpdate('alpha-94b13ae'),true);assert.equal(calls.length,2)
   for(const call of calls){assert.equal(call.init.headers.Authorization,undefined);assert.equal(call.init.headers['X-Private'],undefined);assert.equal(call.init.body,undefined);assert.ok(!JSON.stringify(call).includes('private-'));assert.equal(call.init.method,undefined)}
-  pref.saveHeaders('{}')
+  pref.saveHeaders(c,'kernel','{}')
  })
  await test('same-version concurrent checks share only in-flight work; completed checks re-fetch on next entry',async()=>{
   const gate=deferred();calls.length=0;responder=()=>({text:'v1.20.0',wait:gate.promise})

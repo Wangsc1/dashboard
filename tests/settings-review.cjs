@@ -20,10 +20,10 @@ const gate=()=>{let release;const wait=new Promise(r=>release=r);return {wait,re
  })
  await test('连续编辑请求头不丢值；拒绝重复键和无效字符',async()=>{
   let field;function visit(x){if(x?.type?.name==='HeaderFields')field=x;else x?.props?.children?.forEach(visit)}visit(draw());unmount()
-  const headers=render(field.type,field.props,true);await flush();const inputs=nodes(headers,'TextField')
-  inputs[0].props.onChanged('X-Sample');inputs[1].props.onChanged('demo');assert.equal(pref.customHeaders()['X-Sample'],'demo')
-  assert.throws(()=>pref.saveHeaders('{"x-sample":"demo","X-Sample":"new"}'));assert.throws(()=>pref.parseHeaders(JSON.stringify({'X-Field':'bad\x00'})))
-  assert.equal(pref.customHeaders()['X-Sample'],'demo');unmount()
+  const drawHeader=()=>render(field.type,field.props);nodes(drawHeader(),'Toggle')[0].props.onChanged(true);await flush();const inputs=nodes(drawHeader(),'TextField')
+  inputs[0].props.onChanged('X-Sample');inputs[1].props.onChanged('demo');assert.equal(pref.customHeaders(c,'kernel')['X-Sample'],undefined);button(drawHeader(),'应用请求头').props.action();assert.equal(pref.customHeaders(c,'kernel')['X-Sample'],'demo')
+  assert.throws(()=>pref.saveHeaders(c,'kernel','{"x-sample":"demo","X-Sample":"new"}'));assert.throws(()=>pref.parseHeaders(JSON.stringify({'X-Field':'bad\x00'})))
+  assert.equal(pref.customHeaders(c,'kernel')['X-Sample'],'demo');unmount()
  })
  await test('日志异常不能改变业务请求结果，读取抛错不把原有记录覆盖为空',async()=>{
   const key='dashboard_logs_v140';store.set(key,[null,{at:1e28}]);assert.doesNotThrow(()=>pref.recordEvent('config',true));assert.ok(pref.exportLogs().includes('内核配置更新成功'))

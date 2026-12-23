@@ -36,8 +36,9 @@ const differences=xs=>xs.slice(1).map((x,i)=>x-xs[i])
  })
  await test('alternating response times affect completion intervals; no three-second JS timer is required',async()=>{
   const c=device();active(c);starts=[];finishes=[];transport=[];const times=[200,2000,100,2000,200];latency=()=>times.shift()??0
-  const root=owner(app.Root);root.render();await advance(7400)
+  const root=owner(app.Root),page=owner(app.OverviewPage);root.render();await advance(7400)
   const gaps=differences(finishes);assert.equal(JSON.stringify(gaps),JSON.stringify([3000,600,2900,700]))
+  const h=frame(page.render(props(c))).histories;equal(h.down,[1000,1000,1000,1000]);equal(h.up,[2000,2000,2000,2000]);page.close()
   console.log(JSON.stringify({varyingLatencyMs:[200,2000,100,2000,200],publishGaps:gaps}));root.close();await settle();assert.equal(clock.size,0);clean()
  })
  for(const detailedAPI of [false,true])await test('ubus log persistence path with detailedAPI='+detailedAPI,async()=>{

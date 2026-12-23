@@ -103,7 +103,7 @@ export async function loadLuCIMenu(c:Controller,alive:()=>boolean){
     if(!alive()||!saved||overviewSource(saved)!==source||overviewSource(c)!==source)throw new Error("路由器已改变")
   }
   const options={allowInsecureRequest:true,timeout:getPreferences().requestTimeout,handleRedirect:async()=>null}
-  const headers={...customHeaders(),"Accept-Language":"zh-CN,zh;q=0.9","Cache-Control":"no-cache"}
+  const headers={...customHeaders(c,"luci"),"Accept-Language":"zh-CN,zh;q=0.9","Cache-Control":"no-cache"}
   const login=async()=>{
     check()
     const body=`luci_username=${encodeURIComponent(c.username||"root")}&luci_password=${encodeURIComponent(getSecret(c.id))}`

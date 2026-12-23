@@ -7,7 +7,19 @@ const root=document.querySelector("#app main");
 if(!root)return null;
 const one=(el,sel)=>el?.querySelector(sel),all=(el,sel)=>Array.from(el?.querySelectorAll(sel)||[]).slice(0,128);
 const clean=value=>(value||"").replace(/\s+/g," ").trim().slice(0,240);
-const text=(el,sel)=>clean((sel?one(el,sel):el)?.textContent);
+const text=(el,sel)=>{
+ const node=sel?one(el,sel):el;
+ if(!node?.childNodes?.length||node.childNodes.length===1)return clean(node?.textContent);
+ // Do not concatenate a numeric label (IPv4, AS123) with the following address.
+ let value="";
+ for(const child of node.childNodes){
+  if(child.nodeType===8||child.nodeType===7)continue; // Match element.textContent: no comments or processing instructions.
+  const part=child.textContent||"";
+  if(/\d$/.test(value)&&/^\d+(?:\.\d+){3}/.test(part))value+=" ";
+  value+=part;
+ }
+ return clean(value);
+};
 const info=one(root,"#sec-info"),risk=one(root,"#sec-risk"),bgp=one(root,"#sec-bgp"),net=one(root,"#sec-net");
 const rows=all(info,".info-list .info").map(row=>{
  const v=one(row,".v"),copy=v?.cloneNode(true);
@@ -16,24 +28,28 @@ const rows=all(info,".info-list .info").map(row=>{
 });
 const graph=one(bgp,"svg[role=img]"),pings=all(net,".ping-grid .ping");
 const reportError=!!one(root,".error-card"),graphMessage=text(bgp,".box-body.muted");
-const graphError=!!graphMessage&&!/加载|检测中|查询中|计算中|loading|…|\.\.\./i.test(graphMessage);
+const pending=value=>/(?:加载|检测|查询|计算)(?:中|…|\.\.\.)|正在(?:加载|检测|查询|计算)|\bloading\b|^(?:加载|…+|\.{3,})$/i.test(value);
+const graphError=!!graphMessage&&!pending(graphMessage)&&!/加载|…|\.\.\./.test(graphMessage);
 const timings=pings.map(el=>[text(el,".name"),text(el,".ms")]);
 const networkReady=timings.length>0&&timings.every(([name,time])=>name&&/^(?:\d+(?:\.\d+)?\s*(?:ms|毫秒)|超时|失败|不可达|timeout|failed)$/i.test(time))&&!one(pings[0].closest(".box"),"button:disabled");
 const factors=all(risk,".factor").map(el=>[text(el.closest(".fg"),".fg-title"),text(el,".f-name"),text(el,".f-state"),el.className]);
 const lists=all(risk,".chip").map(el=>text(el));
-const settled=value=>!!value&&!/检测中|加载|…|\.\.\.|^[-—]+$|loading/i.test(value);
-const riskReady=factors.length?factors.every(([,name,state])=>name&&settled(state)):lists.some(settled);
-const reportReady=rows.some(([key,val])=>key&&settled(val))&&/^(?:\d{1,2}|100)$/.test(text(info,".score-big"))&&riskReady;
+const ip=text(info,".hero-ip"),score=text(info,".score-big"),confidence=text(info,".score-head .chip"),level=text(info,".lv-badge"),description=text(info,".lv-desc");
+const signals=all(info,".signals li").map(el=>[el.classList.contains("sg-good")?"good":el.classList.contains("sg-warn")?"warn":"bad",text(el)]);
+const ratio=all(info,".ratio i[title]").map(el=>el.title);
+const origin=text(graph,".t-origin .asn,.t-origin-tier1 .asn"),note=text(bgp,".bgp .note");
+const paths=all(bgp,".paths li").map(el=>all(el,".hop").map(h=>[text(h,"b"),text(h,"small")]));
+// Empty optional cells (e.g. postal code) are valid, but explicit progress is not.
+const waiting=[ip,confidence,level,description,origin,note,graphMessage,...signals.flat(),...rows.flat(),...ratio,
+ ...factors.flatMap(f=>f.slice(0,3)),...lists,...paths.flat(2),...timings.flat()].some(pending);
+const present=value=>!!value&&!/^[-—]+$/.test(value);
+const riskReady=factors.length?factors.every(([,name,state])=>name&&present(state)):lists.some(present);
+const reportReady=!waiting&&rows.some(([key,val])=>key&&present(val))&&/^(?:\d{1,2}|100)$/.test(score)&&riskReady;
 const graphReady=!!(graphError||one(graph,".node")||one(bgp,".paths li .hop"));
 const done=networkReady&&(reportError||reportReady&&graphReady);
 const optionalGraph=networkReady&&reportReady&&!bgp;
-return JSON.stringify({done,optionalGraph,reportError,graphError,ip:text(info,".hero-ip"),score:text(info,".score-big"),confidence:text(info,".score-head .chip"),level:text(info,".lv-badge"),description:text(info,".lv-desc"),
- signals:all(info,".signals li").map(el=>[el.classList.contains("sg-good")?"good":el.classList.contains("sg-warn")?"warn":"bad",text(el)]),
- rows,
- ratio:all(info,".ratio i[title]").map(el=>el.title),
- factors,lists,
- origin:text(graph,".t-origin .asn,.t-origin-tier1 .asn"),note:text(bgp,".bgp .note"),
- paths:all(bgp,".paths li").map(el=>all(el,".hop").map(h=>[text(h,"b"),text(h,"small")])),
+return JSON.stringify({done,optionalGraph,reportError,graphError,ip,score,confidence,level,description,
+ signals,rows,ratio,factors,lists,origin,note,paths,
  bounds:graph?.getAttribute("viewBox"),
  layout:all(graph,".node").map(el=>[text(el,".asn"),el.getAttribute("transform"),el.classList.contains("t-tier1")?"tier1":""]),
  edges:all(graph,".edges path").map(el=>[el.getAttribute("d"),el.classList.contains("peer")?"peer":"transit"]),
@@ -89,7 +105,7 @@ export function finalText(value:string,privacy:boolean){
   if(!privacy)return value
   // Match a whole colon run first: a hex-like label (IPv6:, AS64512:) or trailing
   // punctuation can make the complete run invalid even when it contains an address.
-  return value.replace(/(?:[\da-f]*:){2,}(?:(?:\d{1,3}\.){3}\d{1,3}|[\da-f]*)|(?:\d{1,3}\.){3}\d{1,3}/gi,(token,offset:number)=>{
+  return value.replace(/(?:[\da-f]*:){2,}(?:\d+(?:\.\d+){3,}|[\da-f]*)|\d+(?:\.\d+){3,}/gi,(token,offset:number)=>{
     const cut=token.indexOf(":")+1
     const labelled=cut===1&&!token.startsWith("::")||cut>1&&offset>0&&/[a-z_]/i.test(value[offset-1])
     const starts=labelled?[cut,0]:cut===2&&offset>0&&/[一-龥]/.test(value[offset-1])?[0,cut]:[0]
@@ -102,6 +118,8 @@ export function finalText(value:string,privacy:boolean){
     }
     // Ambiguous long runs, mapped IPv4 and unbracketed IPv6:port must fail closed.
     if(token.includes("::")||token.split(":").length>=8||token.includes(".")&&cut)return "IPv6 已隐藏"
+    // Flattened labels can make the first octet too long or greater than 255.
+    if(token.includes("."))return "IPv4 已隐藏"
     return token
   })
 }

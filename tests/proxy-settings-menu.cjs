@@ -71,9 +71,19 @@ const same=(a,b)=>assert.equal(JSON.stringify(a),JSON.stringify(b))
   toggle(tree,'自动断开旧连接').props.onChanged(false);assert.equal(calls.length,0)
   responder=()=>({});await api.selectProxy(c,'Group','Node');same(calls.map(c=>c.init.method),['PUT'])
   calls.length=0;toggle(tree,'自动断开旧连接').props.onChanged(true);assert.equal(calls.length,0)
-  responder=()=>({status:503});await assert.rejects(()=>api.selectProxy(c,'Group','Node'));same(calls.map(c=>c.init.method),['PUT'])
-  calls.length=0;responder=()=>({});await api.selectProxy(c,'Group','Node');same(calls.map(c=>c.init.method),['PUT','DELETE']);assert.ok(calls[1].url.endsWith('/connections'))
-  calls.length=0;responder=(_u,init)=>init.method==='DELETE'?{status:503}:{};await assert.rejects(()=>api.selectProxy(c,'Group','Node'),/代理已切换/);same(calls.map(c=>c.init.method),['PUT','DELETE']);unmount()
+  const setup=fail=>{
+   calls.length=0;let actual='Old'
+   responder=(u,i)=>{
+    if(i.method===fail)return {status:503}
+    if(i.method==='PUT')actual='Node'
+    if(i.method!=='GET')return {status:204}
+    return {body:u.endsWith('/connections')?{connections:[{id:'one',chains:['Old','Group']}]}:{proxies:{Group:{now:actual,all:['Old','Node']}}}}
+   }
+  }
+  const writes=()=>calls.filter(c=>c.init.method!=='GET').map(c=>c.init.method)
+  setup('PUT');await assert.rejects(()=>api.selectProxy(c,'Group','Node'));same(writes(),['PUT'])
+  setup();await api.selectProxy(c,'Group','Node');same(writes(),['PUT','DELETE']);assert.ok(calls.at(-1).url.endsWith('/connections/one'))
+  setup('DELETE');await assert.rejects(()=>api.selectProxy(c,'Group','Node'),/代理已切换/);same(writes(),['PUT','DELETE']);assert.ok(calls.at(-1).url.endsWith('/connections/one'));unmount()
  })
  console.log('All '+count+' proxy-menu setting migration groups passed (mock UI/storage/network; not native device).')
 })().catch(e=>{console.error(e);process.exitCode=1})

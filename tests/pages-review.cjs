@@ -162,7 +162,7 @@ const management={rules:[],files:[],subscriptions:[{id:'one',name:'First',url:'h
  await caseOf('rule reorder uses the latest draft for consecutive moves before rendering',{},async()=>{
   const base={rules:['one','two','three'].map(id=>({id,matcher:id,type:'DOMAIN',node:'DIRECT'}))};let order
   await mock({reorderNikkiRules:async(_c,_base,ids)=>{order=ids}},async()=>{
-   const t=render(pages.NikkiRuleSort,{c:router('sort'),base,done(){}});await flush();const move=button(t,'下移').props.action;move();move();await t.props.onDisappear();assert.equal(order.join(','),'two,three,one')
+   const t=render(pages.NikkiRuleSort,{c:router('sort'),base,returned:()=>true,done(){}});await flush();const move=button(t,'下移').props.action;move();move();await t.props.onDisappear();assert.equal(order.join(','),'two,three,one')
   })
  })
  await caseOf('file editor ignores stale replacement actions and never reads a disposed controller on lock return',{

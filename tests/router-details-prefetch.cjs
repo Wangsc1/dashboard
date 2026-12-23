@@ -118,7 +118,8 @@ const valueIn=(tree,value)=>text(tree).includes(value)||nodes(tree,app.Row).some
   const c=device();tag='write';const page=owner(app.SettingsPage);page.render(settings(c));await settle();page.close()
   // Image deletion is an actual UI path, transport remains mocked.
   const img=details.peekDetail(c,'images')[0],o=owner(app.ImagePage);let t=o.render({active:c,x:img,onDone(){}})
-  context.confirmResult=false;const before=calls.length;await button(t,'删除').props.action();await settle();assert.equal(calls.length,before);assert.notEqual(details.peekDetail(c,'images'),undefined)
+  context.confirmResult=false;const before=calls.length;await button(t,'删除').props.action();await settle()
+  assert.equal(calls.length,before+1);assert.deepEqual(JSON.parse(calls[before].init.body).map(q=>q.params.slice(1,3)),[['docker.image','list'],['docker.container','list']]);assert.notEqual(details.peekDetail(c,'images'),undefined)
   context.confirmResult=true;await button(t,'删除').props.action();await settle();assert.equal(details.peekDetail(c,'images'),undefined);assert.equal(details.peekDetail(c,'containers'),undefined);assert.equal(details.peekDetail(c,'container:'+cid),undefined);assert.notEqual(details.peekDetail(c,'frp'),undefined);o.close()
   // Exercise the confirmed FRP service action; API is mocked, not a real service.
   const frp=owner(app.FrpPage);t=frp.render({active:c});await settle();t=frp.render({active:c});await button(t,'重启').props.action();await settle();frp.close()

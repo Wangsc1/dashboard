@@ -33,7 +33,7 @@ function mock(pages,extras={}){
 }
 ;(async()=>{
  await test('10 个服务和同域辅助，禁止请求带出控制器头，受限不被辅助响应覆盖',async()=>{
-  pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true})
+  pref.saveHeaders({id:'audit',url:'https://mock.invalid',kind:'clash'},'kernel','{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true})
   mock(demo);const r=await probe()
   assert.equal(calls.length,16);assert.equal(Object.keys(r).length,10)
   assert.deepEqual(Array.from(list.filter(s=>s.group==='ai'),s=>s.name),['ChatGPT','Claude','Gemini','Grok'])

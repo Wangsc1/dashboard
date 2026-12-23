@@ -22,7 +22,7 @@ function fixture(url,init){
  if(object==='network.device')return ok({eth0:{statistics:{rx_bytes:uptime*1000,tx_bytes:uptime*2000}}})
  if(object==='file'&&args?.path==='/proc/stat'){
   if(mode==='missing')return {body:{id:request.id,result:[6]}}
-  return ok({data:'cpu '+user+' 0 0 '+idle+' 0 0 0 0\n'+'cpu0 '+user+' 0 0 '+idle+' 0 0 0 0\n'+(mode==='hotplug'?'cpu1 1 0 0 9 0 0 0 0\n':'')})
+  return ok({data:'cpu '+user+' 0 0 '+idle+' 0 0 0 0\n'+'cpu0 '+user+' 0 0 '+idle+' 0 0 0 0\n'+(mode==='hotplug'?'cpu1 1 0 0 9 0 0 0 0\n':'')+'intr 100 0 0\n'})
  }
  return ok({})
 }

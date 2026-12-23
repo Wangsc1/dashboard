@@ -80,6 +80,9 @@ function snapshotDOM({risk=true,graph=true,time='64 ms',busy=false}={}){
   assert.deepEqual(fields(results.chatgpt),['8.8.8.8','US','LAX',80]);assert.match(results.chatgpt.reason,/出口不同/)
   assert.deepEqual(fields(results.claude),['1.1.1.1','JP','NRT',40]);assert.match(results.claude.reason,/请求限流.*出口不同/);assert.equal(results.claude.state,'受限')
   assert.deepEqual(fields(results.grok),['8.8.8.8','',undefined,80]);assert.deepEqual(seen.sort(),['1.1.1.1','8.8.8.8'])
+  for(const id of ['chatgpt','claude','grok'])assert.match(results[id].verdict.text,/无法综合判定/)
+  assert.deepEqual(clone(results.claude.routeConflict),{mainRegion:'US',traceRegion:'JP',usingTrace:true})
+  assert.equal(results.chatgpt.routeConflict.usingTrace,false)
  })
  await test('36 挑战脚本、翻译与页面文案分离，真实限制和证据不足区分',async()=>{
   mock({chatgpt:{text:'<title>ChatGPT</title><article>ok</article><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>'},

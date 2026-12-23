@@ -25,7 +25,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
  if(object==='file'&&method==='list')return ok({entries:[{name:'thermal_zone0',type:'link'},{name:'thermal_zone1',type:'link'},{name:'not_a_zone',type:'file'}]})
  if(object==='file'&&method==='read'){
    if(denied)return {body:{id:req.id,result:[6]}}
-   const texts={'/proc/stat':stat,'/proc/cpuinfo':cpuinfo,'/proc/sys/net/netfilter/nf_conntrack_count':'123\n','/etc/openwrt_release':"DISTRIB_ARCH='x86_64'\n",'/sys/class/thermal/thermal_zone0/type':'x86_pkg_temp\n','/sys/class/thermal/thermal_zone0/temp':'55000\n','/sys/class/thermal/thermal_zone1/type':'gpu\n','/sys/class/thermal/thermal_zone1/temp':'99000\n'}
+   const texts={'/proc/stat':stat+'intr 100 0 0\n','/proc/cpuinfo':cpuinfo,'/proc/sys/net/netfilter/nf_conntrack_count':'123\n','/etc/openwrt_release':"DISTRIB_ARCH='x86_64'\n",'/sys/class/thermal/thermal_zone0/type':'x86_pkg_temp\n','/sys/class/thermal/thermal_zone0/temp':'55000\n','/sys/class/thermal/thermal_zone1/type':'gpu\n','/sys/class/thermal/thermal_zone1/temp':'99000\n'}
    return texts[args.path]!==undefined?ok({data:texts[args.path]}):{body:{id:req.id,result:[4]}}
  }
  return ok({})
@@ -53,7 +53,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
  await test('真实格式ubus batch: 1次主采样得到CPU/温度/RAM/挂载点；纯只读且来源隔离',async()=>{
    responder=fixture;calls.length=0;let a=await api.loadOverview(device);assert.equal(a.wrt.cpu,undefined);assert.equal(a.wrt.cpus.length,4);assert.equal(a.wrt.arch,'x86_64');assert.equal(a.wrt.disk.mount,'/');assert.equal(a.wrt.disk.device,'/dev/root');assert.equal(a.wrt.disk.used,5368709120)
    await flush();stat=stat1;uptime++;now+=1000;bytes+=1000;a=await api.loadOverview(device);assert.equal(a.wrt.cpu,50);assert.equal(a.wrt.temperature,55);assert.equal(a.wrt.memFree,4294967296);deep(a.wrt.load,[1,2,0.5]);assert.equal(a.wrt.cpuMeta.cpu0.cacheKB,4096)
-   const b={...device,url:'http://changed-home.invalid'};assert.notEqual(api.overviewSource(b),api.overviewSource(device));const other=await api.loadOverview(b);assert.equal(other.wrt.cpu,undefined);assert.equal(other.traffic.down,0)
+   const b={...device,url:'http://changed-home.invalid'};assert.notEqual(api.overviewSource(b),api.overviewSource(device));const other=await api.loadOverview(b);assert.equal(other.wrt.cpu,undefined);assert.equal(other.traffic.down,undefined);assert.equal(other.downTotal,bytes)
    const old=api.overviewSource(device);secrets.set('neko_secret_'+device.id,'home-secret-never-log');assert.notEqual(api.overviewSource(device),old);const changed=await api.loadOverview(device);assert.equal(changed.wrt.cpu,undefined)
    for(const call of calls){if(call.url.endsWith('/cgi-bin/cgi-download')){assert.ok(call.init.body.includes('path=%2Fproc%2Fcpuinfo'));continue}const req=JSON.parse(call.init.body);for(const x of Array.isArray(req)?req:[req])assert.ok(['read','list','info','board','status','dump','getMountPoints','login'].includes(x.params[2]))}
    assert.ok(!pref.exportLogs().includes('home-secret-never-log'));assert.ok(!JSON.stringify([...store]).includes('home-secret-never-log'))

@@ -63,7 +63,10 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
    field.props.onChanged('tokYo');assert.equal(searchRow().props.background.props.fill.light,'#ffffff')
    button(draw(),'隐藏超时节点').props.action();const shown=nodes(draw(),pages.GroupSection);assert.equal(shown.length,1);assert.equal(shown[0].props.g.now,'Osaka');assert.equal(shown[0].props.g.all.length,4)
    const group=shown[0].props;button(draw(),'清除节点搜索').props.action();assert.equal(nodes(draw(),pages.GroupSection).length,2);assert.equal(calls.length,before)
-   const card=render(pages.GroupSection,group,true);assert.ok(text(card).includes('Tokyo3'));assert.ok(!text(card).includes('Tokyo2'));assert.ok(text(card).includes('Osaka'));unmount()
+   const parent={hooks,cleanups,effects,hookIndex}
+   hooks=[];cleanups=new Map();effects=[];let card
+   try{card=render(pages.GroupSection,group)}finally{unmount();({hooks,cleanups,effects,hookIndex}=parent)}
+   assert.ok(text(card).includes('Tokyo3'));assert.ok(!text(card).includes('Tokyo2'));assert.ok(text(card).includes('Osaka'));unmount()
   }finally{api.loadGroups=original;unmount()}
  })
  await test('延迟曲线：零值是超时而非零毫秒，断点两侧不连线',async()=>{
@@ -74,7 +77,7 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
  await test('更多页工具入口：首次打开全测和单独重测出口，不携带控制器请求头，不保存结果，离开后丢弃晚到响应',async()=>{
   const more=render(pages.MorePage,{active:device,selected:false,onChanged(){}},true),dest=nodes(more,'NavigationLink').map(n=>n.props.destination.type)
   assert.ok(dest.includes(pages.PhoneExitPage)&&dest.includes(load('nikki-logs').LogCenterPage));unmount()
-  pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true});calls.length=0
+  pref.saveHeaders(device,'kernel','{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true});calls.length=0
   let t=render(pages.PhoneExitPage,{},true);await flush();assert.equal(calls.length,0)
   const exit=load('exit-network'),draw=()=>render(pages.PhoneExitPage,{})
   const address=tree=>nodes(tree,'Section')[0].props.children[1]

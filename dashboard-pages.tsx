@@ -3,10 +3,10 @@ import { ConnectionAxis, ConnectionBucket, TransferMetric, groupConnections, ran
 import { EXIT_SERVICES, regionFlag, ServiceCheck, ServiceGroup, inspectServices } from "./exit-services"
 import { FinalReport, aiPurityReader, refreshConnectivity, finalSnapshot, parseFinalSnapshot, finalText } from "./ip-final"
 import { displayExitIP, exitPrivacy, saveExitPrivacy } from "./exit-network"
-import { checkPhoneExit, ExitInfo, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
+import { checkPhoneExit, ExitInfo, Quota, nikkiQuota, NikkiManagement, NikkiSubscription, NikkiRule, NikkiFile, NikkiManagementError, NikkiCommitUnknown, NIKKI_RULE_TYPES, nikkiRuleSupportsNoResolve, loadNikkiManagement, saveNikkiSubscription, deleteNikkiSubscription, updateNikkiSubscription, saveNikkiRule, deleteNikkiRule, setNikkiRulesEnabled, reorderNikkiRules, selectNikkiProfile, readNikkiFile, saveNikkiFile } from "./api"
 import { rootToolbar } from "./root-toolbar"
 import { Map as ExitMap, MapCircle, MapCompass, MapScaleView, Marker, AppEvents, SVG, Button, Divider, HStack, VStack, Text, Image, Circle, RoundedRectangle, Spacer, ScrollView, LazyVStack, NavigationLink, Menu, Picker, TextField, Toggle, Form, Section, ProgressView, Editor, modifiers, useState, useEffect, useMemo } from "scripting"
-import { ProxyNodeConnections, loadProxyNodeConnections, TimedGroup, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, ProxySwitchedDisconnectError, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, isValidDnsQuery, overviewSource, controllerAuthTag, onControllerRemoved } from "./api"
+import { pinDashboardKernel, providerUpdatesInFlight, ProxyNodeConnections, loadProxyNodeConnections, TimedGroup, ProxyTestTarget, ProxyNodeDetail, loadProxyNode, testProxyNode, proxyNodeError, Controller, Group, Conn, Rule, Provider, setRuleDisabled, closeRuleConnections, ruleToggleSupported, loadGroups, testGroup, selectProxy, ProxySwitchedDisconnectError, loadProviders, providerLoadError, providerUpdateError, updateProvider, loadRules, loadConnections, closeConnection, closeAllConnections, fmtBytes, fmtSpeed, fmtUptime, delayColor, loadRuntimeVersions, checkCoreUpdate, loadNikkiRuntime, NikkiRuntime, verifyCoreRestart, upgradeCoreAndVerify, loadConfig, setMode as setControllerMode, nikkiService, coreActionMayHaveExecuted, nikkiServiceErrorText, nikkiServiceNeedsVerification, verifyNikkiService, coreAction, CoreAction, queryDNS, isValidDnsQuery, overviewSource, controllerAuthTag, onControllerRemoved } from "./api"
 import { usePreferences, usePageColorScheme, panelRowBackground, KernelConfigPage, updatePreference, Choice, ThresholdRange, TestTimeoutField, TestURLField } from "./settings-ui"
 import { pageBars, scrollSurface, HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { NODE_SORT_OPTIONS, getPreferences, cachedIcon, readCachedIcon } from "./preferences"
@@ -43,19 +43,32 @@ export function GroupIcon({g}:{g:Group}) {
   if (!p.customIcons) return null
   return image ? <Image image={image} resizable scaleToFit frame={{width:28,height:28}}/> : <Image systemName={symbol || "point.3.connected.trianglepath.dotted"} font={14} fontWeight="semibold" foregroundStyle="systemBlue" frame={{width:28,height:28}} background={<RoundedRectangle cornerRadius={8} fill={tintSurface("systemBlue")}/>}/>
 }
-async function updateAllProviders(c:Controller,kind:"proxies"|"rules",ps:Provider[],done:()=>void){
+type DashboardKernel = Awaited<ReturnType<typeof pinDashboardKernel>>
+async function updateAllProviders(pin:DashboardKernel,kind:"proxies"|"rules",ps:Provider[],live:()=>boolean){
   const list=ps.filter(x=>["http","file"].includes(x.vehicleType.toLowerCase()))
   if(!list.length)return
   const failed:Array<{name:string;reason:string}>=[]
-  let cursor=0
+  const pending=providerUpdatesInFlight(pin.controller,kind)
+  const jobs=list.map(({name})=>({name,joined:pending.get(name)?.catch(e=>{failed.push({name,reason:providerUpdateError(e,kind)})})}))
+  jobs.sort((a,b)=>Number(!!b.joined)-Number(!!a.joined))
+  let cursor=0,stopped=false
+  const current=()=>!stopped&&live()&&pin.current()
   const workers=Array.from({length:Math.min(3,list.length)},async()=>{
-    while(cursor<list.length){
-      const item=list[cursor++]
-      try{await updateProvider(c,kind,item.name)}catch(e){failed.push({name:item.name,reason:providerUpdateError(e,kind)})}
+    while(cursor<list.length&&live()&&!stopped){
+      if(!pin.current()&&!await pin.verify())stopped=true
+      if(!current()||cursor>=list.length)return
+      const item=jobs[cursor++]
+      if(item.joined){await item.joined;continue}
+      try{await updateProvider(pin.controller,kind,item.name,current)}catch(e){failed.push({name:item.name,reason:providerUpdateError(e,kind)})}
     }
   })
   await Promise.all(workers)
-  done()
+  if(live()&&!stopped&&!pin.current())await pin.verify()
+  if(!live())return
+  if(!current()){
+    await Dialog.alert({title:"更新未确认",message:"内核来源已改变或无法核验，已停止后续更新，请重新确认。"})
+    return
+  }
   if(failed.length){
     const names=failed.slice(0,4).map(f=>f.name).join("、")+(failed.length>4?` 等 ${failed.length} 项`:"")
     const reasons=Array.from(new Set(failed.map(f=>f.reason))).join("；")
@@ -75,19 +88,26 @@ function quotaPanel(q?:Quota) {
     <Hint>{`到期 ${q.expire??"未提供"}`}</Hint>
   </VStack>
 }
-export function ProviderCard({c,p,kind,onChanged}:{c:Controller;p:Provider;kind:"proxies"|"rules";onChanged:()=>void}) {
+export function ProviderCard({c,p,kind,onChanged,pin,available}:{c:Controller;p:Provider;kind:"proxies"|"rules";onChanged:()=>void;pin?:DashboardKernel|null;available?:()=>boolean}) {
   const [busy,setBusy]=useState(false),[guard]=useState({alive:true,busy:false});useEffect(()=>()=>{guard.alive=false},[])
   const key=sourceKey(c),refreshable=["http","file"].includes(p.vehicleType.toLowerCase()), label=p.vehicleType.toLowerCase()==="http"?"远程订阅":p.vehicleType
   const refresh=async()=>{
-    const current=()=>guard.alive&&sourceKey(c)===key
-    if(guard.busy||!current()||!refreshable)return
+    const current=()=>guard.alive&&sourceKey(c)===key&&(available?.()??true)
+    if(guard.busy||!current()||!refreshable||pin===null)return
     guard.busy=true;setBusy(true)
-    try{await updateProvider(c,kind,p.name);if(current())onChanged()}
+    try{
+      if(pin&&!await pin.verify()){
+        if(current()){onChanged();await Dialog.alert({title:"未更新",message:"内核来源已改变或无法核验，请重新确认。"})}
+        return
+      }
+      await updateProvider(pin?.controller??c,kind,p.name,()=>current()&&(!pin||pin.current()))
+      if(current())onChanged()
+    }
     catch(e){if(current())await Dialog.alert({title:"更新未完成",message:providerUpdateError(e,kind)})}
     finally{guard.busy=false;if(guard.alive)setBusy(false)}
   }
   if(kind==="rules")return <Card>
-    <HStack spacing={10}><IconBadge icon="square.stack.3d.up" color="systemIndigo"/><Text font={16} fontWeight="semibold" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{p.name}</Text><Button accessibilityLabel="更新规则提供者" disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button></HStack>
+    <HStack spacing={10}><IconBadge icon="square.stack.3d.up" color="systemIndigo"/><Text font={16} fontWeight="semibold" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{p.name}</Text><Button accessibilityLabel="更新规则提供者" disabled={busy || !refreshable || pin===null} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button></HStack>
     <HStack spacing={6}><MiniPill text={label}/>{p.behavior?<MiniPill text={p.behavior} color="systemIndigo"/>:null}<Spacer/><MiniPill text={p.count===null?"数量未提供":`${p.count} 条规则`} color={p.count===null?undefined:"systemBlue"}/></HStack>
     <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
     {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
@@ -265,18 +285,26 @@ export function GroupChevron({expanded}:{expanded:boolean}) {
   return <Image systemName={expanded?"chevron.down":"chevron.right"} contentTransition="symbolEffect" font={12} foregroundStyle="tertiaryLabel" frame={{width:28,height:28}}/>
 }
 type DisplayGroup=TimedGroup & {selectionUnknown?:boolean}
-type SelectionOwner={alive:boolean;pending:Set<string>;read:number;unverified:Set<string>;uncertain:(name:string)=>void}
+// Native tab changes dispose the page, not an accepted switch. A new owner must
+// wait for the original group write and read its own authoritative snapshot.
+const selectionWrites=new Map<string,Map<string,Promise<void>>>()
+type SelectionOwner={alive:boolean;ready:Map<string,DisplayGroup>;read:number;unverified:Set<string>;uncertain:(name:string)=>void}
 export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hideTimeouts=false,nodeActions,autoTest=true,autoCurrent,autoEpoch=0}:{c:Controller;g:DisplayGroup;onChanged:()=>void;selection?:SelectionOwner;expanded?:boolean;query?:string;hideTimeouts?:boolean;nodeActions?:ProxyNodeActions;autoTest?:boolean;autoCurrent?:()=>boolean;autoEpoch?:number}) {
   const prefs=usePreferences(["nodeSort","collapseGesture","customIcons","proxyStyle","delayGreen","delayRed"]),[busy,setBusy]=useState(false),key=sourceKey(c),prefix=delayPrefix(key),storeKey=prefix+g.name
   const ids=useMemo(()=>Object.fromEntries(g.all.map(n=>[n,delayID(n,g.testTargets?.[n])])),[g.all,g.testTargets])
   const targets=useMemo(()=>new Set(Object.values(ids)),[ids]),signature=useMemo(()=>JSON.stringify(ids),[ids])
-  const [revision,redraw]=useState(0),[open,setOpen]=useState(false),[nodeLimit,setNodeLimit]=useState(40),[now,setNow]=useState(g.now),[failed,setFailed]=useState<Set<string>>(new Set()),[guard]=useState({alive:true,selecting:false,testing:false,ids,storeKey})
+  const [revision,redraw]=useState(0),[open,setOpen]=useState(false),[nodeLimit,setNodeLimit]=useState(40),[now,setNow]=useState(g.now),[failed,setFailed]=useState<Set<string>>(new Set()),[guard]=useState({alive:true,selecting:false,testing:false,ids,storeKey,issues:new Map<string,{order:number;message:string}>()})
   guard.ids=ids;guard.storeKey=storeKey
   useEffect(()=>()=>{guard.alive=false},[])
   const sameSource=()=>guard.alive&&guard.storeKey===storeKey&&sourceKey(c)===key
   function record(n:string,v:number,order:number){
     const id=ids[n];if(!id||guard.ids[n]!==id||!sameSource())return
     publishNodeDelay(key,id,v,order)
+  }
+  function probeError(n:string,message:string,order:number){
+    const id=ids[n]
+    if(!id||guard.ids[n]!==id||!sameSource()||(testedNodes.get(prefix+id)?.order??0)>=order||(guard.issues.get(id)?.order??0)>=order)return
+    guard.issues.set(id,{order,message});redraw(v=>v+1)
   }
   const ageBucket=Math.floor(Date.now()/DELAY_TTL)
   const delays=useMemo(()=>{
@@ -292,6 +320,7 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
     return values
   },[ids,g.delays,g.delayTimes,storeKey,revision,ageBucket])
   useEffect(()=>{
+    for(const id of guard.issues.keys())if(!targets.has(id))guard.issues.delete(id)
     const cached=testedDelays.get(storeKey)
     if(!cached)return
     for(const id of Object.keys(cached))if(!targets.has(id))delete cached[id]
@@ -305,7 +334,7 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
     if(recovered)redraw(n=>n+1)
   },[g.delays,g.delayTimes,storeKey,signature])
   const [unverified,setUnverified]=useState(false),unknown=unverified||!!g.selectionUnknown
-  useEffect(()=>{if(!guard.selecting){setNow(g.now);setUnverified(false)}},[g]);const d=unknown?undefined:delays[now]
+  useEffect(()=>{if(!guard.selecting){setNow(g.now);setUnverified(false)}},[g]);const d=unknown||guard.issues.has(ids[now])?undefined:delays[now]
   const isOpen=expanded||open||!!query
   // Store progress once; finishing a slow sibling must not replay old samples.
   useEffect(()=>{
@@ -313,6 +342,7 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
       if(!guard.alive||!targets.has(id))return
       const cached=testedDelays.get(storeKey)??{}
       if(cached[id]?.order>=sample.order)return
+      if((guard.issues.get(id)?.order??Infinity)<=sample.order)guard.issues.delete(id)
       cached[id]=sample;setBounded(testedDelays,storeKey,cached,64);redraw(n=>n+1)
     }
     let listeners=nodeDelayListeners.get(key);if(!listeners){listeners=new Set();nodeDelayListeners.set(key,listeners)}listeners.add(notify)
@@ -326,24 +356,42 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
     const order=++delayOrder
     void testGroup(c,{...g,all:missing},(k,v)=>{
       if(!current())return
-      if(v>0)record(k,v,order);else setFailed(f=>new Set([...f,ids[k]]))
-    },current).catch(()=>{})
+      if(v>0)record(k,v,order)
+      else if(v===0){
+        if((guard.issues.get(ids[k])?.order??Infinity)<=order)guard.issues.delete(ids[k])
+        setFailed(f=>new Set([...f,ids[k]]))
+      }
+    },current,(k,message)=>{if(current())probeError(k,message,order)}).catch(e=>{
+      if(current())for(const k of missing)probeError(k,proxyNodeError(e),order)
+    })
     return()=>{alive=false}
   },[autoTest,autoEpoch,storeKey,signature])
   const sorted=useMemo(()=>{
     if(!isOpen)return []
     const groupMatch=g.name.toLowerCase().includes(query)
-    return sortedNodes(g,delays).filter(n=>(groupMatch||n.toLowerCase().includes(query))&&(!hideTimeouts||!(delays[n]===0||delays[n]===undefined&&failed.has(ids[n]))))
+    return sortedNodes(g,delays).filter(n=>(groupMatch||n.toLowerCase().includes(query))&&(!hideTimeouts||guard.issues.has(ids[n])||!(delays[n]===0||delays[n]===undefined&&failed.has(ids[n]))))
   },[isOpen,g.all,g.name,delays,prefs.nodeSort,query,hideTimeouts,failed])
   const toggleOpen=()=>{setOpen(v=>!v)}
+  const checked=()=>!selection||(selection.alive&&selection.ready.get(g.name)===g&&!selection.unverified.has(g.name)&&autoTest&&(autoCurrent?.()??true))
+  const readOnly=unknown||!checked()||!selectable(g)||selectionWrites.get(key)?.has(g.name)===true
   async function select(n:string){
-    if(unknown||selection?.unverified.has(g.name)||n===now||guard.selecting||selection?.alive===false||selection?.pending.has(g.name)||!sameSource()||!selectable(g))return
+    if(readOnly||!checked()||n===now||guard.selecting||selectionWrites.get(key)?.has(g.name)||!sameSource()||!g.all.includes(n))return
     // Filtering can dispose this card mid-PUT. Only the owning page may reload.
     const refresh=()=>{if((selection?.alive??guard.alive)&&sourceKey(c)===key)onChanged()}
-    guard.selecting=true;selection?.pending.add(g.name);setNow(n)
-    try{await selectProxy(c,g.name,n);refresh()}
+    guard.selecting=true
+    if(selection){selection.ready.delete(g.name);selection.read++}
+    const writes=selectionWrites.get(key)??new Map<string,Promise<void>>()
+    selectionWrites.set(key,writes)
+    const work=selectProxy(c,g.name,n,selection?g.now:undefined)
+    const settled=work.catch(()=>{}).finally(()=>{
+      writes.delete(g.name)
+      if(!writes.size)selectionWrites.delete(key)
+    })
+    writes.set(g.name,settled)
+    setNow(n)
+    try{await work;refresh()}
     catch(e){
-      if(e instanceof ProxySwitchedDisconnectError){refresh();if(sameSource())await Dialog.alert({title:"提示",message:e.message});return}
+      if(e instanceof ProxySwitchedDisconnectError){guard.selecting=false;refresh();if(sameSource())await Dialog.alert({title:"提示",message:e.message});return}
       // Failure to receive the PUT response is not proof of rollback. The page
       // owns the independent read even if filtering has disposed this card.
       if(sourceKey(c)!==key)return
@@ -354,12 +402,12 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
         if(actual&&sameSource()){setNow(actual);setUnverified(false)}
       }
       if(sameSource())await Dialog.alert({title:"切换请求未确认",message:"已尝试重新读取当前节点，未自动断开连接。"})
-    }finally{guard.selecting=false;selection?.pending.delete(g.name)}
+    }finally{guard.selecting=false}
   }
-  return <Card><HStack onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}><Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}><HStack spacing={12} frame={{maxWidth:"infinity",alignment:"leading"}} contentShape="rect">{prefs.customIcons ? <GroupIcon g={g}/> : null}<VStack alignment="leading" spacing={4}><Text font={16} fontWeight="semibold">{g.name}</Text><HStack spacing={10}><Text font={12} foregroundStyle="secondaryLabel">{unknown?"当前节点未确认，请重新读取":now||"内核未提供当前节点"}</Text>{d!==undefined?<><Text font={12} foregroundStyle={delayColor(d) as any}>{d>0?`${d}ms`:"超时"}</Text></>:null}</HStack></VStack><Spacer/></HStack></Button><Button title="" systemImage="bolt.fill" tint="systemOrange" action={async()=>{if(busy||guard.testing||!sameSource())return;guard.testing=true;setBusy(true);try{await attempt(async()=>{const order=++delayOrder;await testGroup(c,g,(k,v)=>record(k,v,order));if(sameSource())onChanged()})}finally{guard.testing=false;if(guard.alive)setBusy(false)}}}/><Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:44,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button></HStack>
+  return <Card><HStack onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}><Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}><HStack spacing={12} frame={{maxWidth:"infinity",alignment:"leading"}} contentShape="rect">{prefs.customIcons ? <GroupIcon g={g}/> : null}<VStack alignment="leading" spacing={4}><Text font={16} fontWeight="semibold">{g.name}</Text><HStack spacing={10}><Text font={12} foregroundStyle="secondaryLabel">{unknown?"当前节点未确认，请重新读取":!checked()&&!guard.selecting?"快照待核验":now||"内核未提供当前节点"}</Text>{d!==undefined?<><Text font={12} foregroundStyle={delayColor(d) as any}>{d>0?`${d}ms`:"超时"}</Text></>:null}</HStack></VStack><Spacer/></HStack></Button><Button title="" systemImage="bolt.fill" tint="systemOrange" action={async()=>{if(busy||guard.testing||!sameSource())return;guard.testing=true;setBusy(true);try{await attempt(async()=>{const order=++delayOrder;await testGroup(c,g,(k,v)=>record(k,v,order),undefined,(k,message)=>probeError(k,message,order));if(sameSource())onChanged()})}finally{guard.testing=false;if(guard.alive)setBusy(false)}}}/><Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:44,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button></HStack>
     {unknown?<Button title="重新读取代理组" action={onChanged}/>:null}
     {prefs.collapseGesture?<Button title={open?"收起预览":"展开预览"} action={()=>setOpen(!open)}/>:null}
-    {isOpen?<>{!sorted.length&&(query||hideTimeouts)?<Hint>暂无匹配节点</Hint>:null}{(()=>{const ns=sorted.slice(0,nodeLimit),rows:string[][]=[];for(let i=0;i<ns.length;i+=2)rows.push(ns.slice(i,i+2));return rows.map(r=><HStack key={r[0]} spacing={8}>{r.map(n=>{const on=!unknown&&now===n,dn=delays[n];return <VStack key={n} spacing={0} frame={{maxWidth:"infinity"}} contextMenu={nodeActions?{menuItems:<><Button title="详细信息" systemImage="info.circle" action={()=>nodeActions.show(n,g.testTargets?.[n])}/><Button title={nodeActions.busyID===ids[n]?"测速中…":"延迟测试"} systemImage="speedometer" disabled={!!nodeActions.busy} action={()=>nodeActions.test(n,g.testTargets?.[n])}/></>}:undefined}><Button key={n} buttonStyle="plain" disabled={unknown||!selectable(g)} frame={{maxWidth:"infinity"}} action={()=>void select(n)}><VStack alignment="leading" spacing={9} frame={{maxWidth:"infinity",alignment:"leading"}} padding={{horizontal:11,vertical:12}} background={<RoundedRectangle cornerRadius={12} fill={on?tintSurface("#3485eb",0.11,0.22):"tertiarySystemGroupedBackground"} stroke={on?{shapeStyle:{light:"rgba(52,133,235,0.52)",dark:"rgba(100,168,255,0.62)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}><Text font={prefs.proxyStyle==="compact"?11.5:12.5} fontWeight="semibold" lineLimit={1} frame={{maxWidth:"infinity",alignment:"leading"}} foregroundStyle={on?{light:"#1d6fd6",dark:"#68aeff"}:"label"}>{n}</Text><HStack spacing={4} frame={{maxWidth:"infinity"}}><Text font={11} lineLimit={1} foregroundStyle={on?{light:"#3485eb",dark:"#8cc0ff"}:"secondaryLabel"}>{g.types?.[n]||"协议未知"}</Text><Spacer/><Text font={11} fontWeight="medium" foregroundStyle={dn!==undefined?delayColor(dn) as any:"secondaryLabel"}>{nodeActions?.busyID===ids[n]?"测速中…":dn===undefined?(failed.has(ids[n])?"超时":"未测速"):dn>0?`${dn}ms`:"超时"}</Text></HStack>{nodeActions?.failureID===ids[n]?<Text font={11} foregroundStyle="systemRed" fixedSize={{horizontal:false,vertical:true}}>{nodeActions.notice}</Text>:null}</VStack></Button></VStack>})}{r.length<2?<Spacer frame={{maxWidth:"infinity"}}/>:null}</HStack>)})()}<Pages hideCount limit={nodeLimit} total={sorted.length} more={()=>setNodeLimit(nodeLimit+40)}/></>:null}
+    {isOpen?<>{!sorted.length&&(query||hideTimeouts)?<Hint>暂无匹配节点</Hint>:null}{(()=>{const ns=sorted.slice(0,nodeLimit),rows:string[][]=[];for(let i=0;i<ns.length;i+=2)rows.push(ns.slice(i,i+2));return rows.map(r=><HStack key={r[0]} spacing={8}>{r.map(n=>{const on=!unknown&&now===n,issue=guard.issues.get(ids[n]),dn=issue?undefined:delays[n];return <VStack key={n} spacing={0} frame={{maxWidth:"infinity"}} contextMenu={nodeActions?{menuItems:<><Button title="详细信息" systemImage="info.circle" action={()=>nodeActions.show(n,g.testTargets?.[n])}/><Button title={nodeActions.busyID===ids[n]?"测速中…":"延迟测试"} systemImage="speedometer" disabled={!!nodeActions.busy} action={()=>nodeActions.test(n,g.testTargets?.[n])}/></>}:undefined}><Button key={n} buttonStyle="plain" disabled={readOnly} frame={{maxWidth:"infinity"}} action={()=>void select(n)}><VStack alignment="leading" spacing={9} frame={{maxWidth:"infinity",alignment:"leading"}} padding={{horizontal:11,vertical:12}} background={<RoundedRectangle cornerRadius={12} fill={on?tintSurface("#3485eb",0.11,0.22):"tertiarySystemGroupedBackground"} stroke={on?{shapeStyle:{light:"rgba(52,133,235,0.52)",dark:"rgba(100,168,255,0.62)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}><Text font={prefs.proxyStyle==="compact"?11.5:12.5} fontWeight="semibold" lineLimit={1} frame={{maxWidth:"infinity",alignment:"leading"}} foregroundStyle={on?{light:"#1d6fd6",dark:"#68aeff"}:"label"}>{n}</Text><HStack spacing={4} frame={{maxWidth:"infinity"}}><Text font={11} lineLimit={1} foregroundStyle={on?{light:"#3485eb",dark:"#8cc0ff"}:"secondaryLabel"}>{g.types?.[n]||"协议未知"}</Text><Spacer/><Text font={11} fontWeight="medium" foregroundStyle={dn!==undefined?delayColor(dn) as any:"secondaryLabel"}>{nodeActions?.busyID===ids[n]?"测速中…":issue?"测速失败":dn===undefined?(failed.has(ids[n])?"超时":"未测速"):dn>0?`${dn}ms`:"超时"}</Text></HStack>{nodeActions?.failureID===ids[n]||issue?<Text font={11} foregroundStyle="systemRed" fixedSize={{horizontal:false,vertical:true}}>{nodeActions?.failureID===ids[n]?nodeActions.notice:issue?.message}</Text>:null}</VStack></Button></VStack>})}{r.length<2?<Spacer frame={{maxWidth:"infinity"}}/>:null}</HStack>)})()}<Pages hideCount limit={nodeLimit} total={sorted.length} more={()=>setNodeLimit(nodeLimit+40)}/></>:null}
   </Card>
 }
 const PROXY_MODE_OPTIONS = [["rule","规则模式"],["direct","直连模式"],["global","全局模式"]] as const
@@ -482,7 +530,14 @@ function validGroup(g:any){
   return typeof g?.name==="string"&&typeof g.now==="string"&&Array.isArray(g.all)&&g.all.every((n:unknown)=>typeof n==="string")&&g.delays&&typeof g.delays==="object"
 }
 const proxySnap=snapshotStore("dashboard_proxy_snapshot_v1"),proxyCache=new Map<string,{groups:DisplayGroup[];providers:Provider[]}>()
-function setProxyCache(key:string,value:{groups:DisplayGroup[];providers:Provider[]}){setBounded(proxyCache,key,value,16);proxySnap.save(key,value)}
+function setProxyCache(key:string,value:{groups:DisplayGroup[];providers:Provider[]}){
+  setBounded(proxyCache,key,value,16)
+  const groups=value.groups.map(({name,type,now,all,delays,delayTimes,types,testTargets,hidden,selectionUnknown,icon})=>({
+    name,type,now,all,delays,delayTimes,types,testTargets,hidden,selectionUnknown,
+    icon:icon&&/^https:\/\//i.test(icon)&&!/[?#]/.test(icon)&&!/^https:\/\/[^/]*@/i.test(icon)?icon:undefined,
+  }))
+  proxySnap.save(key,{groups,providers:value.providers})
+}
 function hydrateProxyCache(key:string){
   const known=proxyCache.get(key);if(known||!key)return known
   const raw=proxySnap.load(key);if(raw&&Array.isArray(raw.groups)&&raw.groups.every(validGroup)){const value={groups:raw.groups as DisplayGroup[],providers:cachedProviders(raw.providers)};proxyCache.set(key,value);return value}
@@ -510,7 +565,7 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   const [findOpen,setFindOpen]=useState(false),[searchNodes,setSearchNodes]=useState(""),[hideTimeouts,setHideTimeouts]=useState(false)
   const needle=searchNodes.trim().toLowerCase()
   const nodeActions=useProxyNodeActions(active,selected&&scene.active)
-  const selection=useMemo<SelectionOwner>(()=>({alive:true,pending:new Set<string>(),read:0,unverified:new Set((cached?.groups??[]).filter(g=>g.selectionUnknown).map(g=>g.name)),uncertain(name){
+  const selection=useMemo<SelectionOwner>(()=>({alive:true,ready:new Map(),read:0,unverified:new Set((cached?.groups??[]).filter(g=>g.selectionUnknown).map(g=>g.name)),uncertain(name){
     selection.read++;selection.unverified.add(name)
     const invalidate=(xs:DisplayGroup[])=>xs.map(g=>g.name===name?{...g,now:"",selectionUnknown:true}:g)
     setGroups(invalidate)
@@ -524,19 +579,25 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   useEffect(()=>{
     if(!active||!selected||!visible||!scene.active)return
     let alive=true
-    const epoch=scene.epoch,read=++selection.read,current=()=>alive&&scene.active&&scene.epoch===epoch&&read===selection.read
+    const epoch=scene.epoch,read=++selection.read,current=()=>alive&&scene.active&&scene.epoch===epoch&&read===selection.read&&sourceKey(active)===cacheKey
     setErr("")
-    void loadGroups(active,{includeGlobal:globalMode}).then(xs=>{
+    const reload=async()=>{
+      const writes=selectionWrites.get(cacheKey)
+      if(writes)await Promise.all(writes.values())
+      if(!current())return
+      const xs=await loadGroups(active,{includeGlobal:globalMode})
       if(!current())return
       const groups=selection.unverified.size?xs.map(g=>{
         if(!selection.unverified.has(g.name))return g
         if(!g.now)return {...g,selectionUnknown:true}
         selection.unverified.delete(g.name);return g
       }):xs
+      selection.ready=new Map(groups.map(g=>[g.name,g]))
       setGroups(groups);setLoaded(true);setErr("")
       setProxyCache(cacheKey,{groups,providers:proxyCache.get(cacheKey)?.providers??[]})
-    }).catch(()=>{if(current())setErr(safeError())})
-    return()=>{alive=false}
+    }
+    void reload().catch(()=>{if(current())setErr(safeError())})
+    return()=>{alive=false;selection.ready.clear()}
   },[selection,version,tick,p.showHidden,p.showGlobal,globalMode,p.nestedDelay,selected,visible,revision])
   useEffect(()=>{if(!active||!showProviders||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch,current=()=>alive&&scene.active&&scene.epoch===epoch;setProviderErr("");loadProviders(active,"proxies").then(x=>{if(current()){setProviders(x);setProvidersLoaded(true);setProviderErr("");setProxyCache(cacheKey,{groups:proxyCache.get(cacheKey)?.groups??[],providers:x})}}).catch(e=>{if(current())setProviderErr(providerLoadError(e))});return()=>{alive=false}},[active&&sourceKey(active),version,tick,showProviders,selected,visible,revision])
   const remote=groupSource===cacheKey?providers.filter(x=>x.vehicleType.toLowerCase()==="http"):[]
@@ -548,7 +609,7 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   </HStack>
   {findOpen?listSearch("搜索节点或策略组...",searchNodes,v=>{setSearchNodes(v);setLimit(40)},"清除节点搜索","standalone"):null}
   {hideTimeouts?<Hint>已隐藏超时节点，未测速节点仍显示</Hint>:null}
-  {err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} selection={selection} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={`${cacheKey}|${p.name}`} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
+  {err?<><Hint>{err}</Hint><Button title="重新读取代理组" action={()=>setTick(t=>t+1)}/></>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} selection={selection} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={`${cacheKey}|${p.name}`} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
 }
 function ruleColor(type:string) { return /AND|OR|NOT|MATCH/.test(type)?"systemRed":/PROCESS/i.test(type)?"systemPurple":/IP|GEOIP/i.test(type)?"systemGreen":"systemBlue" }
 const rulesSnap=snapshotStore("dashboard_rules_snapshot_v1"),rulesCache=new Map<string,{rules:Rule[];providers:Provider[]}>()
@@ -647,9 +708,13 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
   scene.restore=()=>{if(selected)setVisible(true)}
   useEffect(()=>setVisible(selected),[selected])
   useEffect(()=>{const c=hydrateRules(rulesKey);setDataKey(rulesKey);setRules(c?.rules??[]);setProviders(c?.providers??[]);setErr("");setProviderErr("")},[rulesKey])
-  const session=useMemo(()=>({alive:true,ready:false,read:0,pull:undefined as Promise<void>|undefined,busy:new Set<number>()}),[rulesKey,version])
+  const session=useMemo(()=>({alive:true,visible:false,visit:0,ready:false,read:0,pull:undefined as Promise<void>|undefined,busy:new Set<number>(),
+    rulePin:undefined as DashboardKernel|undefined}),[rulesKey,version])
+  const providerRead=useMemo(()=>({pin:undefined as DashboardKernel|undefined,items:undefined as Provider[]|undefined}),[rulesKey])
+  if(session.visible&&(!selected||!visible))session.visit++
+  session.visible=selected&&visible
   const [ready,setReady]=useState(false)
-  const live=()=>session.alive&&scene.active&&!!active&&sourceKey(active)===rulesKey
+  const live=()=>session.alive&&session.visible&&scene.active&&!!active&&sourceKey(active)===rulesKey
   const lock=()=>{session.ready=false;setReady(false)}
   const publish=(xs:Rule[])=>{
     setRulesCache(rulesKey,{rules:xs,providers:rulesCache.get(rulesKey)?.providers??[]})
@@ -666,11 +731,14 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     const pending=ruleWrites.get(rulesKey)
     if(pending)await pending
     if(!valid())return
-    const a=loadRules(active).then(xs=>{
+    let pin:DashboardKernel
+    try{pin=await pinDashboardKernel(active)}catch{if(valid())setErr(safeError());return}
+    if(!valid())return
+    const a=loadRules(pin.controller).then(xs=>{
       if(!valid())return
-      publish(xs);setErr("");session.ready=true;setReady(true)
+      session.rulePin=pin;publish(xs);setErr("");session.ready=true;setReady(true)
     }).catch(()=>{if(valid())setErr(safeError())})
-    const b=loadProviders(active,"rules").then(xs=>{if(valid()){setProviders(xs);setProviderErr("");setRulesCache(rulesKey,{rules:rulesCache.get(rulesKey)?.rules??[],providers:xs})}}).catch(()=>{if(valid())setProviderErr("规则提供者数量未提供：内核未支持或权限不足；分段显示的是已加载数量。规则列表独立读取。")})
+    const b=loadProviders(pin.controller,"rules").then(xs=>{if(valid()){providerRead.pin=pin;providerRead.items=xs;setProviders(xs);setProviderErr("");setRulesCache(rulesKey,{rules:rulesCache.get(rulesKey)?.rules??[],providers:xs})}}).catch(()=>{if(valid())setProviderErr("规则提供者数量未提供：内核未支持或权限不足；分段显示的是已加载数量。规则列表独立读取。")})
     await Promise.all([a,b])
   }
   useEffect(()=>{
@@ -683,22 +751,34 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     if(!active||!live()||!selected||!visible||dataKey!==rulesKey)return Promise.resolve()
     if(session.pull)return session.pull
     lock();session.read++
-    const epoch=scene.epoch
-    const p=updateAllProviders(active,"rules",providers,()=>{}).then(()=>reloadRules(()=>live()&&scene.epoch===epoch)).finally(()=>{if(session.pull===p)session.pull=undefined})
+    const epoch=scene.epoch,visit=session.visit,current=()=>live()&&scene.epoch===epoch&&session.visit===visit
+    // No target for a hydrated-only list: first read, never write from a cached provider name.
+    const update=providerRead.pin&&providerRead.items===providers?updateAllProviders(providerRead.pin,"rules",providers,current):Promise.resolve()
+    const p=update.then(()=>reloadRules(current)).finally(()=>{if(session.pull===p)session.pull=undefined})
     session.pull=p;return p
   }
   const toggleRule=(r:Rule,disabled:boolean)=>{
     if(!active||!live()||!ready||!session.ready||session.pull||!ruleToggleSupported(r)||r.disabled===disabled)return
-    const idx=r.index as number,epoch=scene.epoch,src=active
+    const pin=session.rulePin
+    if(!pin)return
+    const idx=r.index as number,epoch=scene.epoch,src=pin.controller
     const allowInterrupt=disabled&&getPreferences().interruptOnRuleDisable
     if(session.busy.has(idx))return
     session.busy.add(idx);setErr("")
     setPendingRules(prev=>new Map(prev).set(idx,{...r,disabled}))
     const current=()=>live()&&scene.epoch===epoch
+    const verified=async()=>{
+      if(!current()||!session.ready||session.rulePin!==pin)return false
+      const ok=await pin.verify()
+      if(!current()||!session.ready||session.rulePin!==pin)return false
+      if(ok&&pin.current())return true
+      lock();setErr("内核来源已改变或无法核验，操作已停止，请刷新后重新确认")
+      return false
+    }
     const change=async()=>{
-      if(!current()||!session.ready)return
+      if(!await verified())return
       const before=await loadRules(src)
-      if(!current()||!session.ready)return
+      if(!await verified()||!pin.current()||!current())return
       const target=before.find(x=>x.index===idx)
       if(!sameRule(target,r)||target.disabled!==r.disabled){
         publish(before);setErr("规则已变化，已刷新列表，请重新确认");return
@@ -707,7 +787,11 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
       try{await setRuleDisabled(src,idx,disabled)}catch{acknowledged=false}
       if(!current())return
       let after:Rule[]
-      try{after=await loadRules(src)}catch{
+      try{
+        if(!await pin.verify()||!current())throw new Error()
+        after=await loadRules(src)
+        if(!await pin.verify())throw new Error()
+      }catch{
         if(current()){
           lock();setErr("已发送开关请求，但回读失败，规则状态未确认，请刷新；未自动打断连接")
           // Do not hydrate an unverified switch as confirmed on re-entry.
@@ -732,7 +816,7 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
           setErr("已禁用规则，但存在相同类型和匹配内容的规则，无法区分命中来源，未自动打断连接")
           return
         }
-        const res=await closeRuleConnections(src,r.type,r.payload,()=>current()&&getPreferences().interruptOnRuleDisable)
+        const res=await closeRuleConnections(src,r.type,r.payload,()=>current()&&pin.current()&&getPreferences().interruptOnRuleDisable)
         if(current()){
           if(res.readFailed)setErr("已禁用规则，但读取连接失败，未能打断相关连接")
           else if(res.failed>0||res.skipped>0)setErr(`已禁用规则，匹配 ${res.matched} 条连接，尝试 ${res.attempted} 条，失败 ${res.failed} 条，跳过 ${res.skipped} 条；共 ${res.failed+res.skipped} 条连接未能关闭`)
@@ -759,7 +843,7 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     return matches
   },[rules,qRules,filters])
   const shownProviders=useMemo(()=>{const needle=qProv.toLowerCase();return needle?providers.filter(p=>[p.name,p.type,p.vehicleType].join(" ").toLowerCase().includes(needle)):providers},[providers,qProv])
-  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now()))setVisible(false)},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>updatePreference({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:dataKey!==rulesKey?null:<>{listControls(<>
+  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now())){session.visible=false;session.visit++;setVisible(false)}},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>updatePreference({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:dataKey!==rulesKey?null:<>{listControls(<>
       <HStack spacing={6}>
         {(["rules","providers"] as const).map(k=>listSegment(k,k==="rules"?"规则":"提供者",k==="rules"?rules.length:providers.length,tab===k,()=>{setTab(k);setLimit(80)}))}
         <Spacer/>
@@ -772,7 +856,7 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
         <HStack>{rulePicker("规则状态",filters.status,[["","全部状态"],["on","已启用"],["off","已禁用"],["never","从未命中"]],status=>updateFilters({status}))}<Spacer/>{rulePicker("规则排序",filters.order,[["","默认顺序"],["most","命中最多"],["least","命中最少"],["recent","最近命中"]],order=>updateFilters({order}))}</HStack>
       </VStack>:null}
       {tab==="rules"&&filtered?<HStack><Hint>{`匹配 ${shown.length} 条`}</Hint><Spacer/><Button title="重置筛选与排序" action={()=>updateFilters(defaultRuleFilters)}/></HStack>:null}
-    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={`${rulesKey}|${p.name}`} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
+    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={`${rulesKey}|${p.name}`} c={active} p={p} kind="rules" pin={providerRead.items===providers?providerRead.pin:null} available={()=>live()&&!session.pull&&providerRead.items===providers} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
       const pending=pendingRules.get(r.index as number)
       const state=pending?"locked":ready&&session.ready?"ready":err?"locked":"checking"
       return ruleListCard(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,state,v=>toggleRule(r,!v))
@@ -867,14 +951,19 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   function resetGroups(){setExpandedKey(null);setChildLimit(60);setLimit(60)}
   const [detail,setDetail]=useState<{key:string;x:Conn}|null>(null)
   const key=active?sourceKey(active):"",[dataKey,setDataKey]=useState(key)
-  const owner=useMemo(()=>({alive:true,closing:new Set<string>(),detail}),[key])
+  const owner=useMemo(()=>({alive:true,closing:new Set<string>(),detail,sampledAt:0,sampleEpoch:-1}),[key])
   owner.detail=detail
   useEffect(()=>()=>{owner.alive=false},[owner])
   const currentSource=()=>owner.alive&&scene.selected&&scene.active&&!!active&&key===sourceKey(active)
   const detailShown=!!active&&detail?.key===key
   const visible=selected&&!detailShown
   scene.detail=detailShown
-  const [stale,setStale]=useState(false)
+  const [readFailed,setStale]=useState(false)
+  // Retained native tabs can reveal the previous frame before the effects run.
+  // A list remains a snapshot until a successful sample in this visible session.
+  if(!selected)owner.sampleEpoch=-1
+  const age=Date.now()-owner.sampledAt
+  const stale=readFailed||conns.length>0&&(owner.sampleEpoch!==scene.epoch||age<0||age>CONN_SNAPSHOT_MAX_AGE)
   const [diagnostic]=useState(()=>new ConnectionRefreshDiagnostic())
   diagnostic.observe(selected,visible,foreground,scene.active,scene.epoch)
   // A boolean alone misses background -> active batched into one render (or a
@@ -915,7 +1004,8 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         const xs=await loadConnections(active!,owned.abort.signal)
         const diagnosticTotals=diagnostic.received(xs,requestNumber,diagnosticOwner)
         if(publishable()){
-          h.sample(xs,Date.now());const published=[...h.active];diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active);setClosed([...h.closed]);setStale(false);setErr("")
+          owner.sampledAt=Date.now();owner.sampleEpoch=scene.epoch
+          h.sample(xs,owner.sampledAt);const published=[...h.active];diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active);setClosed([...h.closed]);setStale(false);setErr("")
           const ids=[...h.active.map(x=>"a:"+x.id),...h.closed.map(x=>"c:"+x.id)]
           if(seenBox.init){
             const nw=ids.filter(id=>!seenBox.seen.has(id))
@@ -989,7 +1079,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   // ScrollView can emit disappear while its selected native tab is still visible.
   // Only the tab/scene and explicit root navigation binding own polling visibility.
   function openDetail(x:Conn){if(!currentSource())return;scene.detail=true;scene.stop?.();setDetail({key,x})}
-  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage stale={stale&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
+  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;owner.sampleEpoch=-1;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage stale={(stale||!conns.includes(detail!.x))&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
   const now=Date.now()
   function connectionCard(x:Conn){
       const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
@@ -1133,7 +1223,7 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
     const detailsPending=pending||active&&result?.pending==="details"
     const scorePending=detailsPending||active&&result?.pending==="score"
     const cancelled=!active&&!!result?.pending
-    const {ip,purity,verdict}=result??{}
+    const {ip,purity,verdict,routeConflict}=result??{}
     const band=purity==null?-1:finalStops.slice(1,6).filter(n=>purity>=n).length
     const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
     return <VStack key={item.id} alignment="leading" spacing={8}
@@ -1149,10 +1239,11 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
           {result?.region?<Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">{result.region}</Text>:null}
           <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{result?.source||(pending?"检测中…":"地区未知")}</Text>
         </HStack>
-        {result?.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
+        {result?.reason?<Text font={11} foregroundStyle={routeConflict?"systemOrange":color} lineLimit={2}>{result.reason}</Text>:null}
+        {routeConflict&&routeConflict.mainRegion!==routeConflict.traceRegion?<Text font={11} foregroundStyle="secondaryLabel">{`主站 ${routeConflict.mainRegion||"未知"} · 补查 ${routeConflict.traceRegion||"未知"}`}</Text>:null}
         {group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
           <Divider/>
-          <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
+          <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">{routeConflict?.usingTrace?"补查纯净度":"纯净度"}</Text><Spacer minLength={0}/>
             <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
               {band<0?(scorePending?"检测中…":cancelled?"已取消":ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
             </Text>
@@ -1391,13 +1482,14 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
       tab==="sec-info"?finalInfo(report,privacy):tab==="sec-risk"?finalRisk(report,privacy,expanded,()=>setExpanded(v=>!v)):finalBGP(report,privacy)
     ):null}
   </Section>
-  const cancelCurrent=loading||refreshing?()=>{
-    if(task&&session.task===task||ping&&session.ping===ping)cancel(true)
-  }:null
-  return {card,load,pause,resume,cancelCurrent}
+  // Validate a standalone button against the task it was drawn for. A parallel
+  // request has its own identity and may have started a WebView since that draw.
+  const ownsTask=()=>!!(task&&session.task===task||ping&&session.ping===ping)
+  const cancelCurrent=()=>{if(session.task||session.ping)cancel(true)}
+  return {card,load,pause,resume,ownsTask,cancelCurrent,running:loading||refreshing}
 }
-export function PhoneExitPage() {
-  const scheme=usePageColorScheme(),[owner]=useState(()=>({active:false,foreground:true,request:null as AbortController|null,privacy:exitPrivacy(),locationId:0,started:false,checking:false}))
+export function PhoneExitPage({isSelected}:{isSelected?:()=>boolean}={}) {
+  const scheme=usePageColorScheme(),[owner]=useState(()=>({active:false,foreground:true,vis:new SceneVisibility(),request:null as AbortController|null,privacy:exitPrivacy(),locationId:0,started:false,checking:false}))
   const [info,setInfo]=useState<ExitInfo|null>(null),[busy,setBusy]=useState<ExitAction|null>(null),[error,setError]=useState(false)
   const [interrupted,setInterrupted]=useState(false)
   const [results,setResults]=useState<Record<string,ServiceCheck>>({})
@@ -1412,19 +1504,24 @@ export function PhoneExitPage() {
     ipFinal.pause()
   }
   function startIfVisible(){
-    if(!owner.active||!owner.foreground)return
+    if(!owner.active||!owner.foreground||isSelected?.()===false)return
     if(owner.started){ipFinal.resume();return}
     owner.started=true
     return check("all")
   }
   function appear(){
-    owner.active=true
+    owner.vis.appear();owner.active=true
     if(!owner.request)setBusy(null)
     return startIfVisible()
+  }
+  function disappear(){
+    if(owner.active)owner.vis.disappear(Date.now())
+    owner.active=false;interrupt()
   }
   useEffect(()=>{
     const phase=(value:string)=>{
       owner.foreground=value==="active"
+      if(owner.vis.scene(owner.foreground,Date.now())&&isSelected?.()!==false)owner.active=true
       // A transient inactive scene (e.g. Control Center) is not a background exit.
       if(value==="background")interrupt()
       if(owner.foreground)void startIfVisible()
@@ -1464,14 +1561,14 @@ export function PhoneExitPage() {
   const request=owner.request,locationId=owner.locationId
   const allButton=<Button title="全部检测" action={()=>check("all")}/>
   const cancelButton=<Button title="取消" accessibilityLabel="取消全部进行中的检测" action={()=>{
-    if(request!==owner.request||!owner.active)return
-    ipFinal.cancelCurrent?.()
-    if(request){cancel();setBusy(null)}
+    if(!owner.active||(request?request!==owner.request:!ipFinal.ownsTask()))return
+    ipFinal.cancelCurrent()
+    if(owner.request){cancel();setBusy(null)}
   }}/>
-  const toolbar={topBarTrailing:busy?cancelButton:ipFinal.cancelCurrent?<HStack spacing={12}>
+  const toolbar={topBarTrailing:busy?cancelButton:ipFinal.running?<HStack spacing={12}>
     {cancelButton}{allButton}
   </HStack>:allButton}
-  return <Form {...pageBars(scheme)} preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={()=>{owner.active=false;interrupt()}}>
+  return <Form {...pageBars(scheme)} preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={disappear}>
     <Section listRowBackground={panelRowBackground()}>
       {exitHeading("当前出口","globe","systemTeal",exitAction)}
       <HStack spacing={8} listRowSeparator="hidden" padding={{leading:12,trailing:5,vertical:7}}
@@ -1552,8 +1649,9 @@ export function DNSPage({c}:{c:Controller}) {
     </Section>
   </Form>
 }
-export function ManagementPage({c,kind}:{c:Controller;kind:"profile"|"subscription"|"rule"}) {
-  return NikkiManagementPage({c,kind})
+type NikkiPageProps={c:Controller;kind:"profile"|"subscription"|"rule";isMoreSelected?:()=>boolean}
+export function ManagementPage(props:NikkiPageProps) {
+  return NikkiManagementPage(props)
 }
 // More-page Bento dashboard components following the shared iOS grouped card language.
 function MorePanel({children,contentInset=0,spacing=0}:any) {
@@ -1610,18 +1708,18 @@ export function prefetchMoreVersions(active:Controller|null){
    active.kind==="openwrt"&&active.plugin==="nikki"?loadNikkiRuntime(active).then(rememberRuntime).catch(()=>{}):Promise.resolve()
  ]).finally(()=>morePrefetch.delete(key))
 }
-export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected=true}:{active:Controller|null;version?:number;onChanged:()=>void;onClose?:()=>void;selected?:boolean}) {
+export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected=true,isMoreSelected}:{isMoreSelected?:()=>boolean;active:Controller|null;version?:number;onChanged:()=>void;onClose?:()=>void;selected?:boolean}) {
   const p=usePreferences(["theme","defaultPage"])
   const {scene,revision}=usePageScene()
   const moreKey=active?`${sourceKey(active)}|${overviewSource(active)}`:""
   const cachedVersions=active?moreSnapshots.get(moreKey)??moreSnapshots.get(sourceKey(active)):undefined
-  const [core,setCore]=useState(cachedVersions?.core??"未提供"),[app,setApp]=useState(cachedVersions?.app??"未提供"),[err,setErr]=useState(""),[visible,setVisible]=useState(selected),[busy,setBusy]=useState(false),[running,setRunning]=useState<boolean|null>(cachedVersions?.running??null),[guard]=useState({alive:true,source:"",busy:false,view:"",epoch:0,versionEpoch:0,runtimeEpoch:0,active:false}),[runtime,setRuntime]=useState<NikkiRuntime|null>(cachedVersions?.runtime??null),[,setClock]=useState(0),[notice,setNotice]=useState(""),[noticeKind,setNoticeKind]=useState("success")
+  const [core,setCore]=useState(cachedVersions?.core??"未提供"),[app,setApp]=useState(cachedVersions?.app??"未提供"),[err,setErr]=useState(""),[visible,setVisible]=useState(selected),[busy,setBusy]=useState(false),[running,setRunning]=useState<boolean|null>(cachedVersions?.running??null),[guard]=useState({alive:true,source:"",busy:false,view:"",epoch:0,versionEpoch:0,runtimeEpoch:0,active:false,selected}),[runtime,setRuntime]=useState<NikkiRuntime|null>(cachedVersions?.runtime??null),[,setClock]=useState(0),[notice,setNotice]=useState(""),[noticeKind,setNoticeKind]=useState("success")
   const [coreUpdate,setCoreUpdate]=useState<{source:string;version:string;available:boolean}|null>(null)
   const [runtimeError,setRuntimeError]=useState("")
   guard.source=moreKey
   const view=JSON.stringify([guard.source,selected,visible])
   if(guard.view!==view){guard.view=view;guard.epoch++}
-  guard.active=selected&&visible
+  guard.selected=selected;guard.active=selected&&visible
   useEffect(()=>()=>{guard.alive=false},[])
   scene.restore=()=>{if(selected)setVisible(true)}
   useEffect(()=>{setVisible(selected)},[selected])
@@ -1737,7 +1835,8 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
           syncMoreSnapshot(source,baseKey,{runtime:checked.runtime,...(checked.runtime.running!==undefined?{running:checked.runtime.running}:{})})
         }
         setNoticeKind(checked.verified?"success":"warning")
-        setNotice(checked.verified?"核心重启成功":"尚未确认核心重启完成，请检查运行状态")
+        const command=acknowledged?"请求已确认":"请求结果未知"
+        setNotice(checked.verified?"核心重启成功":`${command}，${checked.issue||"核心当前可访问"}；尚未确认核心重启完成`)
         return
       }
       setNoticeKind("success")
@@ -1816,11 +1915,11 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
     <VStack spacing={10} frame={{maxWidth:"infinity"}}>
       <HStack spacing={10} frame={{maxWidth:"infinity"}}>
         <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" subtitle="端口 · TUN" icon="slider.horizontal.3" color="systemOrange"/></NavigationLink>
-        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile"/>}><MoreBentoCard title="配置管理" subtitle="选用与编辑 YAML" icon="gearshape" color="systemBlue"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile" isMoreSelected={isMoreSelected}/>}><MoreBentoCard title="配置管理" subtitle="选用与编辑 YAML" icon="gearshape" color="systemBlue"/></NavigationLink>
       </HStack>
       <HStack spacing={10} frame={{maxWidth:"infinity"}}>
-        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="subscription"/>}><MoreBentoCard title="订阅管理" subtitle="订阅链接与更新" icon="icloud.and.arrow.down" color="systemIndigo"/></NavigationLink>
-        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="rule"/>}><MoreBentoCard title="附加规则" subtitle="自定义分流规则" icon="list.bullet" color="systemPurple"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="subscription" isMoreSelected={isMoreSelected}/>}><MoreBentoCard title="订阅管理" subtitle="订阅链接与更新" icon="icloud.and.arrow.down" color="systemIndigo"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="rule" isMoreSelected={isMoreSelected}/>}><MoreBentoCard title="附加规则" subtitle="自定义分流规则" icon="list.bullet" color="systemPurple"/></NavigationLink>
       </HStack>
     </VStack>
     <MoreHeading>服务管理</MoreHeading>
@@ -1844,7 +1943,7 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
     </>}
     <MoreHeading>网络诊断</MoreHeading>
     <HStack spacing={10} frame={{minWidth:0,maxWidth:"infinity"}}>
-      <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<PhoneExitPage/>}><MoreBentoCard title="出口 IP" subtitle="检测手机当前出口" icon="globe" color="systemTeal"/></NavigationLink>
+      <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<PhoneExitPage isSelected={()=>guard.alive&&(isMoreSelected?.()??guard.selected)}/>}><MoreBentoCard title="出口 IP" subtitle="检测手机当前出口" icon="globe" color="systemTeal"/></NavigationLink>
       <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LogCenterPage c={active}/>}><MoreBentoCard title="日志中心" subtitle={nikki?"实时 · 文件 · 面板":active?"实时与面板日志":"本地面板日志"} icon="waveform" color="systemIndigo"/></NavigationLink>
     </HStack>
     <MoreHeading>主题及启动</MoreHeading>
@@ -1870,7 +1969,7 @@ function nikkiVisit(identity:string,origin:string,active:boolean){
   return {identity,origin,sceneVis,active,epoch:0,alive:true,visible:true,busy:false,leaving:false,
     task:null as Promise<void>|null,cancelLeave:undefined as undefined|(()=>void),restore:undefined as undefined|(()=>void)}
 }
-function useWork(c:Controller,identity="") {
+function useWork(c:Controller,identity="",invalidate?:()=>void) {
   const key=source(c)
   const [host]=useState(()=>({owner:{...c},source:key,guard:nikkiVisit(identity,key,true)}))
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("")
@@ -1899,6 +1998,7 @@ function useWork(c:Controller,identity="") {
     guard.busy=true
     if(guard.alive){setBusy(true);setError("");setNotice("")}
     try{await fn()}catch(e){
+      if(e instanceof NikkiCommitUnknown)invalidate?.()
       if(current()){
         if(guard.alive)setError(errorText(e))
         if(guard.leaving)await Dialog.alert({title:"保存未完成",message:errorText(e)})
@@ -1949,7 +2049,7 @@ function useWork(c:Controller,identity="") {
   return {owner,guard,busy,error,notice,setNotice,resetStatus:()=>{setBusy(guard.busy);setError("");setNotice("")},current,authorized,run,leave,simpleConfirm,commitConfirm,changed:key!==guard.origin,onAppear,onDisappear:()=>{guard.visible=false;guard.epoch++}}
 }
 type EditValue = {kind:"subscription"; value:NikkiSubscription|null}|{kind:"rule";value:NikkiRule|null}|{kind:"sort"}|{kind:"file";value:NikkiFile}
-type EditTarget = EditValue & {entry:number; base:NikkiManagement}
+type EditTarget = EditValue & {entry:number; base:NikkiManagement; popped:boolean}
 // Memory-only, source-scoped last successful management read. It can hold subscription URLs,
 // so it is never persisted, logged or shared across sources; writes invalidate it before re-reading.
 const managementCache=new Map<string,NikkiManagement>()
@@ -1962,13 +2062,13 @@ export function prefetchNikkiManagement(c:Controller|null){
   }).catch(()=>{}).finally(()=>{if(managementPrefetch.get(key)===token)managementPrefetch.delete(key)})
 }
 const managementPrefetch=new Map<string,object>()
-export function NikkiManagementPage({c,kind}:{c:Controller;kind:"profile"|"subscription"|"rule"}) {
+export function NikkiManagementPage({c,kind,isMoreSelected}:NikkiPageProps) {
   const pageScheme = usePageColorScheme()
-  const work=useWork(c),[data,setData]=useState<NikkiManagement|null>(()=>c.kind==="openwrt"&&c.plugin==="nikki"?managementCache.get(source(c))??null:null),[fresh,setFresh]=useState(false),[error,setError]=useState(""),[tick,setTick]=useState(0),[visible,setVisible]=useState(true),[edit,setEdit]=useState<EditTarget|null>(null),[navigation]=useState({entry:0,read:0,base:null as NikkiManagement|null}),[updatingSubscription,setUpdatingSubscription]=useState<string|null>(null)
+  const work=useWork(c,"",refreshAfterWrite),[data,setData]=useState<NikkiManagement|null>(()=>c.kind==="openwrt"&&c.plugin==="nikki"?managementCache.get(source(c))??null:null),[fresh,setFresh]=useState(false),[error,setError]=useState(""),[tick,setTick]=useState(0),[visible,setVisible]=useState(true),[edit,setEdit]=useState<EditTarget|null>(null),[navigation]=useState({entry:0,read:0,base:null as NikkiManagement|null}),[updatingSubscription,setUpdatingSubscription]=useState<string|null>(null)
   const supported=c.kind==="openwrt"&&c.plugin==="nikki",title={profile:"配置文件",subscription:"订阅管理",rule:"附加规则"}[kind]
   const refresh=()=>setTick(t=>t+1)
   // After a write the cached copy is stale: drop it and block actions until the re-read lands.
-  const refreshAfterWrite=()=>{
+  function refreshAfterWrite(){
     managementCache.delete(work.guard.origin);managementPrefetch.delete(work.guard.origin)
     navigation.base=null;navigation.read++
     if(work.guard.alive){setFresh(false);refresh()}
@@ -1987,9 +2087,20 @@ export function NikkiManagementPage({c,kind}:{c:Controller;kind:"profile"|"subsc
   const done=(saved=false,entry=navigation.entry)=>{if(work.guard.alive&&entry===navigation.entry)setEdit(null);if(saved)refreshAfterWrite()}
   // Freeze both the object and its UCI snapshot at navigation entry. Native destinations
   // can be prebuilt/reused; identity must represent an opening, not only a component type.
-  function openEdit(value:EditValue) {if(!data||!writable())return;const snapshot="value" in value&&value.value?{...value,value:{...value.value}}:value;setEdit({...snapshot,entry:++navigation.entry,base:data} as EditTarget)}
+  function openEdit(value:EditValue) {if(!data||!writable())return;const snapshot="value" in value&&value.value?{...value,value:{...value.value}}:value;setEdit({...snapshot,entry:++navigation.entry,base:data,popped:false} as EditTarget)}
   const entryKey=edit?source(c)+":"+edit.entry:"closed"
-  const content=edit&&!work.changed ? edit.kind==="subscription"?<NikkiSubscriptionEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} value={edit.value} done={saved=>done(saved,edit.entry)}/>:edit.kind==="rule"?<NikkiRuleEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} value={edit.value} done={saved=>done(saved,edit.entry)}/>:edit.kind==="sort"?<NikkiRuleSort key={entryKey} entryKey={entryKey} c={c} base={edit.base} done={saved=>done(saved,edit.entry)}/>:<NikkiFileEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} file={edit.value} done={saved=>{if(saved)refreshAfterWrite()}}/> : <Text/>
+  // A native hide alone is not a pop. Capture the matching destination object's
+  // dismissal and check the live tab again after the scene-order window.
+  const selected=()=>isMoreSelected?.()===true&&work.guard.alive&&work.guard.active
+  function destinationChanged(presented:boolean){
+    if(presented||!edit||edit.entry!==navigation.entry)return
+    edit.popped=selected()&&!work.changed
+    done(false,edit.entry)
+  }
+  const returnProps={entryKey,c,returned:()=>!!edit?.popped&&selected(),invalidate:refreshAfterWrite,done:(saved?:boolean)=>done(saved,edit?.entry)}
+  const content=edit&&!work.changed ? edit.kind==="subscription"?<NikkiSubscriptionEditor key={entryKey} {...returnProps} base={edit.base} value={edit.value}/>:
+    edit.kind==="rule"?<NikkiRuleEditor key={entryKey} {...returnProps} base={edit.base} value={edit.value}/>:
+    edit.kind==="sort"?<NikkiRuleSort key={entryKey} {...returnProps} base={edit.base}/>:<NikkiFileEditor key={entryKey} entryKey={entryKey} c={c} base={edit.base} file={edit.value} done={saved=>{if(saved)refreshAfterWrite()}}/> : <Text/>
   async function removeSubscription(s:NikkiSubscription) {if(!writable())return;await work.run(()=>work.simpleConfirm("删除订阅",`确认要删除订阅「${s.name}」吗？`,"确认删除",async()=>{await deleteNikkiSubscription(work.owner,data!,s.id);refreshAfterWrite()}))}
   async function update(s:NikkiSubscription) {if(!writable())return;await work.run(async()=>{setUpdatingSubscription(s.id);try{await updateNikkiSubscription(work.owner,s.id,data!);refreshAfterWrite()}finally{setUpdatingSubscription(null)}})}
   async function enable(f:NikkiFile) {if(!writable()||data?.profile===f.key)return;await work.run(()=>work.commitConfirm(`启用「${f.name}」？将提交为 Nikki 选用配置，由系统触发重载；配置选择成功不代表内核已成功加载。`,async()=>{
@@ -1998,7 +2109,7 @@ export function NikkiManagementPage({c,kind}:{c:Controller;kind:"profile"|"subsc
     if(work.current())work.setNotice("配置选择已提交；系统可能已自动重载。请核实运行效果，未生效时可在服务管理单独重载")
   }))}
   const toolbar=!supported||work.changed?undefined:kind==="rule"?{topBarTrailing:<Menu accessibilityLabel="操作" label={<Image systemName="ellipsis"/>}><Button title="排序列表" disabled={!data||!fresh||work.busy||data.rules.length<2} action={()=>openEdit({kind:"sort"})}/><Button title={data?.appendRules?"禁用规则":"启用规则"} disabled={!data||!fresh||work.busy} action={()=>writable()?work.run(()=>work.commitConfirm(`将${data!.appendRules?"禁用":"启用"} Nikki 附加规则总开关。`,async()=>{await setNikkiRulesEnabled(work.owner,data!,!data!.appendRules);refreshAfterWrite();if(work.current())work.setNotice("规则总开关已提交；系统可能已自动重载")})):undefined}/><Button title="添加规则" disabled={!data||!fresh||work.busy} action={()=>openEdit({kind:"rule",value:null})}/></Menu>}:kind==="subscription"?{topBarTrailing:<Button title="添加订阅" systemImage="plus" labelStyle="iconOnly" disabled={!data||!fresh||work.busy} action={()=>openEdit({kind:"subscription",value:null})}/>}:{topBarTrailing:<Button accessibilityLabel="刷新" disabled={work.busy} action={refresh}><Image systemName="arrow.triangle.2.circlepath"/></Button>}
-  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={title} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{work.onAppear();setVisible(true)}} onDisappear={()=>{work.guard.sceneVis.disappear(Date.now());work.onDisappear();setVisible(false)}} navigationDestination={{isPresented:edit!==null&&!work.changed,onChanged:(v:boolean)=>{if(!v)done()},content}}>
+  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={title} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{work.onAppear();setVisible(true)}} onDisappear={()=>{work.guard.sceneVis.disappear(Date.now());work.onDisappear();setVisible(false)}} navigationDestination={{isPresented:edit!==null&&!work.changed,onChanged:destinationChanged,content}}>
     <VStack spacing={16} modifiers={scrollSurface(16)}>
       {!supported?<Note>不可用：当前来源不是 OpenWrt 上的 Nikki，不会向其他插件发送管理请求。</Note>:work.changed?<Note error>来源已改变，请返回后重新进入；不会沿用上一来源的草稿。</Note>:<>
         {error?<><Note error>{error}</Note><Button title="重试" action={refresh}/></>:null}<Status work={work}/>
@@ -2123,121 +2234,136 @@ function subscriptionFields(value:NikkiSubscription|null){
   return {name:value?.name??"",url:value?.url??"",ua:value?.userAgent??"clash",prefer:value?.prefer??"remote"}
 }
 type SubscriptionFields=ReturnType<typeof subscriptionFields>
-type SubscriptionReturn={initial:SubscriptionFields;draft:SubscriptionFields;pending:Promise<void>|null;saved:boolean;error:string}
-const subscriptionReturns=new Map<string,SubscriptionReturn>()
-export function NikkiSubscriptionEditor({c,base,value,done,entryKey="direct"}:{c:Controller;base:NikkiManagement;value:NikkiSubscription|null;done:(saved?:boolean)=>void;entryKey?:string}) {
-  const key=source(c)+":subscription:"+(value?.id??"+"),identity=key+":"+entryKey
-  const work=useWork(c,identity),[,paint]=useState(0)
-  const [session]=useState({identity:"",draft:subscriptionFields(value),restored:undefined as SubscriptionReturn|undefined,edited:false})
-  const initial=subscriptionFields(value)
+type ReturnProps={c:Controller;base:NikkiManagement;entryKey?:string;done:(saved?:boolean)=>void;returned?:()=>boolean;invalidate?:()=>void}
+type ReturnDraft<T>={initial:T;draft:T;pending:Promise<void>|null;saved:boolean;error:string;unknown?:NikkiCommitUnknown}
+const subscriptionReturns=new Map<string,ReturnDraft<SubscriptionFields>>()
+const ruleReturns=new Map<string,ReturnDraft<Omit<NikkiRule,"id">>>()
+const sortReturns=new Map<string,ReturnDraft<string[]>>()
+// Only the matching native pop authorizes a write. Keep an independent frozen
+// record through scene cancellation, unmount and native destination reuse.
+function useReturnDraft<T>(props:ReturnProps,item:string,initial:T,records:Map<string,ReturnDraft<T>>){
+  const {c,entryKey="direct",returned,done,invalidate,base}=props
+  const key=source(c)+":"+item,identity=key+":"+entryKey
+  const work=useWork(c,identity,invalidate),[,paint]=useState(0)
+  const [session]=useState({identity:"",draft:initial,restored:undefined as ReturnDraft<T>|undefined,edited:false})
   if(session.identity!==identity){
     session.identity=identity;session.edited=false
-    session.restored=work.changed?undefined:subscriptionReturns.get(key)
+    session.restored=work.changed?undefined:records.get(key)
     session.draft=session.restored?.draft??initial
   }
   const restored=session.restored
   const conflict=!!restored&&JSON.stringify(restored.initial)!==JSON.stringify(initial)
-  const locked=()=>!!restored&&(!!restored.pending||restored.saved||conflict)
+  const locked=()=>session.identity!==identity||!!session.restored&&(!!session.restored.pending||session.restored.saved||!!session.restored.unknown||conflict)
   useEffect(()=>{
     work.resetStatus()
     if(restored?.pending)void restored.pending.then(()=>{if(work.guard.alive&&session.identity===identity)paint(n=>n+1)})
   },[identity])
-  function change(field:keyof SubscriptionFields,v:string){
-    if(session.identity!==identity||locked())return
-    session.edited=true;session.draft={...session.draft,[field]:v};paint(n=>n+1)
+  function update(draft:T){
+    if(locked()||work.changed)return
+    session.edited=true;session.draft=draft;paint(n=>n+1)
   }
-  const {name,url,ua,prefer}=session.draft,setName=(v:string)=>change("name",v),setUrl=(v:string)=>change("url",v),setUA=(v:string)=>change("ua",v),setPrefer=(v:string)=>change("prefer",v)
-  function leave(){
-    if(session.identity!==identity)return Promise.resolve()
-    const existing=work.guard.task
-    if(existing)return existing
-    // Freeze before the scene-order delay. A second opening may reuse the
-    // native host while this exact draft is still authorized to save.
+  function leave(save:(draft:T)=>Promise<void>,confirm?:string,unchanged?:boolean){
+    if(session.identity!==identity||work.changed)return Promise.resolve()
+    if(work.guard.task)return work.guard.task
     const draft=session.draft
     if(locked()||restored&&!session.edited)return work.leave(async()=>{})
-    if(JSON.stringify(initial)===JSON.stringify(draft))return work.leave(async()=>{
-      if(restored&&subscriptionReturns.get(key)===restored)subscriptionReturns.delete(key)
-    })
-    const record:SubscriptionReturn={initial,draft,pending:null,saved:false,error:""}
-    const task=work.leave(()=>work.run(async()=>{
-      if(subscriptionReturns.get(key)!==record)return
-      try{
-        await saveNikkiSubscription(work.owner,base,value?.id??null,{name:draft.name,url:draft.url,userAgent:draft.ua,prefer:draft.prefer})
-      }catch(e){record.error=errorText(e);throw e}
+    if(unchanged??(JSON.stringify(initial)===JSON.stringify(draft))){
+      const previous=records.get(key)
+      if(previous&&!previous.pending&&!previous.unknown)records.delete(key)
+      return work.leave(async()=>{})
+    }
+    const record:ReturnDraft<T>={initial,draft,pending:null,saved:false,error:""}
+    const submit=async()=>{
+      if(!returned?.()||records.get(key)!==record||!work.current())return
+      try{await save(draft)}catch(e){
+        record.error=errorText(e)
+        if(e instanceof NikkiCommitUnknown){
+          record.unknown=e
+          if(session.identity===identity)session.restored=record
+        }
+        throw e
+      }
       record.saved=true
       if(work.current())done(true)
-    }))
-    if(task===work.guard.task){
-      record.pending=task;subscriptionReturns.set(key,record)
-      void task.then(()=>{
-        record.pending=null
-        if(subscriptionReturns.get(key)!==record||record.error)return
-        if(!record.saved&&restored)subscriptionReturns.set(key,restored)
-        else subscriptionReturns.delete(key)
-      })
     }
+    const task=work.leave(async()=>{
+      if(!returned?.()||records.get(key)!==record)return
+      await work.run(()=>confirm?work.commitConfirm(confirm,submit):submit())
+    })
+    record.pending=task;records.set(key,record)
+    void task.then(()=>{
+      record.pending=null
+      // Interrupted exits and failed writes are recoverable but never replayed
+      // just because a restored editor is opened and then closed unchanged.
+      if(records.get(key)===record&&record.saved)records.delete(key)
+      if(record.unknown&&work.guard.alive&&session.identity===identity)paint(n=>n+1)
+    })
     return task
   }
   function discard(){
     if(session.identity!==identity||!restored||restored.pending||restored.saved)return
-    if(subscriptionReturns.get(key)===restored)subscriptionReturns.delete(key)
-    session.restored=undefined;session.draft=initial;session.edited=false;paint(n=>n+1)
+    if(records.get(key)===restored)records.delete(key)
+    session.restored=undefined;session.draft=initial;session.edited=false;work.resetStatus();paint(n=>n+1)
   }
+  const added=restored?.unknown?.addedID
+  const found=added&&(item==="subscription:+"?base.subscriptions:base.rules).some(entry=>entry.id===added)
+  const recovery=restored?<>
+    <Note error={!!restored.error}>{restored.pending?"上次返回正在保存，请稍候…":restored.saved?"上次修改已提交，请返回刷新后再编辑":
+      restored.unknown?`提交结果未确认，已锁定草稿，不会再次提交。${found?"列表中已有对应标识，请核对已创建的项目。":"请刷新列表核对设备状态。"}核实后可放弃草稿并重新编辑。`:
+      conflict?"已恢复草稿，但设备配置已改变，不会覆盖。请核对后放弃草稿。":`已恢复未保存草稿；请先核对设备状态。修改后返回才会再次提交。${restored.error}`}</Note>
+    {!restored.pending&&!restored.saved?<Button title="放弃草稿" action={discard}/>:null}
+  </>:null
+  return {work,session,update,locked,leave,recovery}
+}
+export function NikkiSubscriptionEditor(props:ReturnProps&{value:NikkiSubscription|null}) {
+  const {base,value}=props
+  const {work,session,update,locked,leave:exit,recovery}=useReturnDraft(props,"subscription:"+(value?.id??"+"),subscriptionFields(value),subscriptionReturns)
+  function change(field:keyof SubscriptionFields,v:string){update({...session.draft,[field]:v})}
+  const {name,url,ua,prefer}=session.draft,setName=(v:string)=>change("name",v),setUrl=(v:string)=>change("url",v),setUA=(v:string)=>change("ua",v),setPrefer=(v:string)=>change("prefer",v)
+  const leave=()=>exit(draft=>saveNikkiSubscription(work.owner,base,value?.id??null,{name:draft.name,url:draft.url,userAgent:draft.ua,prefer:draft.prefer}))
   const pageScheme = usePageColorScheme()
   return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="订阅设置" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}>
-    {restored?<Section listRowBackground={panelRowBackground()}>
-      <Note error={!!restored.error}>{restored.pending?"上次返回正在保存，请稍候…":restored.saved?"上次修改已提交，请返回刷新后再编辑":conflict?"已恢复草稿，但设备订阅已改变，不会覆盖。请核对后放弃草稿。":`已恢复未保存草稿；请先核对设备状态。修改后返回才会再次提交。${restored.error}`}</Note>
-      {!restored.pending&&!restored.saved?<Button title="放弃草稿" action={discard}/>:null}
-    </Section>:null}
+    {recovery?<Section listRowBackground={panelRowBackground()}>{recovery}</Section>:null}
     <Section listRowBackground={panelRowBackground()} header={<Text>基本信息</Text>}><TextField disabled={locked()} title="名称" value={name} onChanged={setName}/><TextField disabled={locked()} title="URL" value={url} onChanged={setUrl} autocorrectionDisabled textInputAutocapitalization="never"/></Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>User Agent</Text>}><Picker disabled={locked()} title="User Agent" pickerStyle="segmented" value={ua} onChanged={setUA}><Text tag="clash">Clash</Text><Text tag="clash.meta">Clash Meta</Text><Text tag="mihomo">Mihomo</Text></Picker>{!["clash","clash.meta","mihomo"].includes(ua)?<Note error>当前是自定义值，请明确选择后再保存</Note>:null}</Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>配置优先级</Text>}><Picker disabled={locked()} title="配置优先级" pickerStyle="segmented" value={prefer} onChanged={setPrefer}><Text tag="remote">远程优先</Text><Text tag="local">本地优先</Text></Picker></Section>
     {work.error||work.notice||work.changed?<Section listRowBackground={panelRowBackground()}><Status work={work}/>{work.changed?<Note error>来源已改变，请返回后重新进入</Note>:null}</Section>:null}
   </Form>
 }
-export function NikkiRuleEditor({c,base,value,done,entryKey="direct"}:{c:Controller;base:NikkiManagement;value:NikkiRule|null;done:(saved?:boolean)=>void;entryKey?:string}) {
+export function NikkiRuleEditor(props:ReturnProps&{value:NikkiRule|null}) {
   const pageScheme = usePageColorScheme()
-  const identity=source(c)+":"+entryKey+":"+(value?.id??"new")
-  const work=useWork(c,identity),[,paint]=useState(0),[session]=useState({identity:"",draft:{type:"DOMAIN-SUFFIX",matcher:"",node:"GLOBAL",enabled:true,noResolve:false},base,value,done})
-  if(session.identity!==identity){session.identity=identity;session.draft={type:value?.type??"DOMAIN-SUFFIX",matcher:value?.matcher??"",node:value?.node??"GLOBAL",enabled:value?.enabled??true,noResolve:value?.noResolve??false}}
-  session.base=base;session.value=value;session.done=done
-  useEffect(()=>work.resetStatus(),[identity])
-  function change<K extends keyof typeof session.draft>(key:K){return (v:typeof session.draft[K])=>{if(session.identity!==identity)return;const next={...session.draft,[key]:v};if(key==="type"&&!nikkiRuleSupportsNoResolve(String(v)))next.noResolve=false;session.draft=next;paint(n=>n+1)}}
+  const {base,value}=props
+  const initial={type:value?.type??"DOMAIN-SUFFIX",matcher:value?.matcher??"",node:value?.node??"GLOBAL",enabled:value?.enabled??true,noResolve:value?.noResolve??false}
+  const {work,session,update,locked,leave:exit,recovery}=useReturnDraft(props,"rule:"+(value?.id??"+"),initial,ruleReturns)
+  function change<K extends keyof typeof initial>(key:K){return (v:typeof initial[K])=>{
+    const next={...session.draft,[key]:v}
+    if(key==="type"&&!nikkiRuleSupportsNoResolve(String(v)))next.noResolve=false
+    update(next)
+  }}
   const {type,matcher,node,enabled,noResolve}=session.draft
   function leave(){
-    if(session.identity!==identity)return Promise.resolve()
-    const initial=session.value,snapshot=session.base,next={...session.draft,noResolve:nikkiRuleSupportsNoResolve(session.draft.type)?session.draft.noResolve:false}
-    const initNoResolve=nikkiRuleSupportsNoResolve(initial?.type??"DOMAIN-SUFFIX")?(initial?.noResolve??false):false
-    if(next.type.trim()===(initial?.type??"DOMAIN-SUFFIX")&&next.matcher.trim()===(initial?.matcher??"")&&next.node.trim()===(initial?.node??"GLOBAL")&&next.enabled===(initial?.enabled??true)&&next.noResolve===initNoResolve)return work.leave(async()=>{})
-    const finish=session.done
-    return work.leave(()=>work.run(()=>work.commitConfirm("保存此附加规则？",async()=>{if(!work.current())return;await saveNikkiRule(work.owner,snapshot,initial?.id??null,next);if(work.current())finish(true)})))
+    const next={...session.draft,noResolve:nikkiRuleSupportsNoResolve(session.draft.type)&&session.draft.noResolve}
+    const initNoResolve=nikkiRuleSupportsNoResolve(initial.type)&&initial.noResolve
+    const unchanged=next.type.trim()===initial.type&&next.matcher.trim()===initial.matcher&&next.node.trim()===initial.node&&next.enabled===initial.enabled&&next.noResolve===initNoResolve
+    return exit(()=>saveNikkiRule(work.owner,base,value?.id??null,next),"保存此附加规则？",unchanged)
   }
   return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={value?"编辑规则":"添加规则"} navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}>
-    <Section listRowBackground={panelRowBackground()}><Toggle title="启用" value={enabled} onChanged={change("enabled")}/><Picker title="规则类型" pickerStyle="menu" value={type} onChanged={change("type")}>{Array.from(new Set([...NIKKI_RULE_TYPES,type])).map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker><TextField title="类型（支持自定义）" value={type} onChanged={change("type")} autocorrectionDisabled textInputAutocapitalization="never"/>{type!=="MATCH"?<TextField title="匹配内容" value={matcher} onChanged={change("matcher")} autocorrectionDisabled textInputAutocapitalization="never"/>:null}<TextField title="策略/节点" value={node} onChanged={change("node")} autocorrectionDisabled textInputAutocapitalization="never"/>{nikkiRuleSupportsNoResolve(type)?<Toggle title="不解析域名（no-resolve）" value={noResolve} onChanged={change("noResolve")}/>:null}</Section>
+    {recovery?<Section listRowBackground={panelRowBackground()}>{recovery}</Section>:null}
+    <Section listRowBackground={panelRowBackground()}><Toggle disabled={locked()} title="启用" value={enabled} onChanged={change("enabled")}/><Picker disabled={locked()} title="规则类型" pickerStyle="menu" value={type} onChanged={change("type")}>{Array.from(new Set([...NIKKI_RULE_TYPES,type])).map(t=><Text key={t} tag={t}>{t}</Text>)}</Picker><TextField disabled={locked()} title="类型（支持自定义）" value={type} onChanged={change("type")} autocorrectionDisabled textInputAutocapitalization="never"/>{type!=="MATCH"?<TextField disabled={locked()} title="匹配内容" value={matcher} onChanged={change("matcher")} autocorrectionDisabled textInputAutocapitalization="never"/>:null}<TextField disabled={locked()} title="策略/节点" value={node} onChanged={change("node")} autocorrectionDisabled textInputAutocapitalization="never"/>{nikkiRuleSupportsNoResolve(type)?<Toggle disabled={locked()} title="不解析域名（no-resolve）" value={noResolve} onChanged={change("noResolve")}/>:null}</Section>
     <Section listRowBackground={panelRowBackground()}><Note>提交 Nikki 附加规则可能自动触发服务重载。MATCH 不需要匹配内容；复杂类型的最终合法性由 Mihomo 校验。</Note><Status work={work}/>{work.changed?<Note error>来源已改变，请返回后重新进入</Note>:null}</Section>
   </Form>
 }
-export function NikkiRuleSort({c,base,done,entryKey="direct"}:{c:Controller;base:NikkiManagement;done:(saved?:boolean)=>void;entryKey?:string}) {
+export function NikkiRuleSort(props:ReturnProps) {
   const pageScheme = usePageColorScheme()
-  const identity=source(c)+":"+entryKey+":sort:"+base.rules.map(r=>r.id).join(",")
-  const work=useWork(c,identity),[,paint]=useState(0),[session]=useState({identity:"",ids:[] as string[],base,done})
-  if(session.identity!==identity){session.identity=identity;session.ids=base.rules.map(r=>r.id)}
-  session.base=base;session.done=done
-  useEffect(()=>work.resetStatus(),[identity])
-  const ids=session.ids.filter(id=>base.rules.some(r=>r.id===id))
+  const {base}=props
+  const {work,session,update,locked,leave:exit,recovery}=useReturnDraft(props,"sort",base.rules.map(r=>r.id),sortReturns)
+  const ids=session.draft.filter(id=>base.rules.some(r=>r.id===id))
   function move(i:number,d:number) {
-    if(session.identity!==identity)return
-    const next=[...session.ids],at=next.indexOf(ids[i]);if(at<0||at+d<0||at+d>=next.length)return
-    ;[next[at],next[at+d]]=[next[at+d],next[at]];session.ids=next;paint(n=>n+1)
+    const next=[...session.draft],at=next.indexOf(ids[i]);if(at<0||at+d<0||at+d>=next.length)return
+    ;[next[at],next[at+d]]=[next[at+d],next[at]];update(next)
   }
-  function leave(){
-    if(session.identity!==identity)return Promise.resolve()
-    const snapshot=session.base,next=session.ids.filter(id=>snapshot.rules.some(r=>r.id===id))
-    if(next.length!==snapshot.rules.length||!next.some((id,i)=>id!==snapshot.rules[i]?.id))return work.leave(async()=>{})
-    const finish=session.done
-    return work.leave(()=>work.run(()=>work.commitConfirm("提交此规则顺序？",async()=>{if(!work.current())return;await reorderNikkiRules(work.owner,snapshot,next);if(work.current())finish(true)})))
-  }
-  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}><VStack spacing={12} modifiers={scrollSurface(16)}><Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id);if(!r)return null;return <Panel key={id}><HStack spacing={10}><Text font={12} fontWeight="bold" foregroundStyle="systemBlue" frame={{width:26,height:26}} background={<Circle fill={tintSurface("systemBlue",0.12,0.22)}/>}>{String(i+1)}</Text><Chip title={r.type} color={ruleColor(r.type)}/><Text font={14} fontWeight="medium" lineLimit={1}>{r.matcher||r.node}</Text><Spacer/></HStack><HStack spacing={10}><Button accessibilityLabel="上移" buttonStyle="plain" disabled={work.busy||i===0} action={()=>move(i,-1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.up" font={12} foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}>上移</Text></HStack></Button><Spacer/><Button accessibilityLabel="下移" buttonStyle="plain" disabled={work.busy||i===ids.length-1} action={()=>move(i,1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.down" font={12} foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}>下移</Text></HStack></Button></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
+  const leave=()=>exit(next=>reorderNikkiRules(work.owner,base,next),"提交此规则顺序？")
+  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="排序列表" navigationBarTitleDisplayMode="inline" onAppear={work.onAppear} onDisappear={leave}><VStack spacing={12} modifiers={scrollSurface(16)}>{recovery}<Note>调整顺序后返回保存；非规则配置的位置保持不变。</Note>{ids.map((id,i)=>{const r=base.rules.find(r=>r.id===id);if(!r)return null;return <Panel key={id}><HStack spacing={10}><Text font={12} fontWeight="bold" foregroundStyle="systemBlue" frame={{width:26,height:26}} background={<Circle fill={tintSurface("systemBlue",0.12,0.22)}/>}>{String(i+1)}</Text><Chip title={r.type} color={ruleColor(r.type)}/><Text font={14} fontWeight="medium" lineLimit={1}>{r.matcher||r.node}</Text><Spacer/></HStack><HStack spacing={10}><Button accessibilityLabel="上移" buttonStyle="plain" disabled={locked()||work.busy||i===0} action={()=>move(i,-1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.up" font={12} foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===0?"tertiaryLabel":"systemBlue"}>上移</Text></HStack></Button><Spacer/><Button accessibilityLabel="下移" buttonStyle="plain" disabled={locked()||work.busy||i===ids.length-1} action={()=>move(i,1)}><HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}><Image systemName="arrow.down" font={12} foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}/><Text font={12.5} fontWeight="medium" foregroundStyle={i===ids.length-1?"tertiaryLabel":"systemBlue"}>下移</Text></HStack></Button></HStack></Panel>})}<Status work={work}/></VStack></ScrollView>
 }
 // File editing uses the existing native push stack; hiding the tab bar here
 // preserves the full editor area without a downward modal dismissal.
@@ -2258,12 +2384,15 @@ export function nikkiEditorExtension(filename:string){
   return extensions[filename.split(".").pop()?.toLowerCase()??""]??"txt"
 }
 const nikkiFileDrafts=new Map<string,{original:string;text:string}>()
+// Reopening a file during a confirmed write must not race the read-back and
+// construct a new editor from a partially written document or an old baseline.
+const nikkiFileWrites=new Map<string,Promise<void>>()
 onControllerRemoved(id=>{
   const prefix=`${id}|`
   for(const set of [proxyPrefetch,proxyPrefetched,rulesPrefetch,rulesPrefetched,connPrefetch,connPrefetched,morePrefetch]){
     for(const k of set)if(k.startsWith(prefix))set.delete(k)
   }
-  for(const map of [proxyCache,rulesCache,connCache,proxyModeCache,modePrefetch,moreSnapshots,testedDelays,testedNodes,managementCache,managementPrefetch,subscriptionReturns,nikkiFileDrafts] as Map<string,any>[]){
+  for(const map of [proxyCache,rulesCache,connCache,proxyModeCache,modePrefetch,moreSnapshots,testedDelays,testedNodes,managementCache,managementPrefetch,subscriptionReturns,ruleReturns,sortReturns,nikkiFileDrafts] as Map<string,any>[]){
     for(const k of [...map.keys()])if(k.startsWith(prefix))map.delete(k)
   }
 })
@@ -2289,10 +2418,12 @@ export function NikkiFileEditor({c,base:_base,file,done,entryKey="direct",onExit
   useEffect(()=>{
     if(!appeared||work.changed)return
     let alive=true,timer:ReturnType<typeof setTimeout>|undefined
-    host.session=null;host.localBusy=false;host.searchEpoch++;setLoadError("");setMatches([]);setLocalBusy(false);setLocalError("");setLocalNotice("")
+    host.session=null;host.localBusy=false;host.searchEpoch++;work.resetStatus();setLoadError("");setMatches([]);setLocalBusy(false);setLocalError("");setLocalNotice("")
     const active=()=>alive&&work.current()
     async function load(){
       try{
+        const pending=nikkiFileWrites.get(draftKey)
+        if(pending){await pending;if(!active())return}
         const text=await Promise.race([readNikkiFile(work.owner,file.key),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new NikkiManagementError("完整正文读取超时；未写入文件，请重试读取")),20000)})])
         if(!active())return
         const draft=nikkiFileDrafts.get(draftKey),restored=draft&&draft.text!==draft.original?draft:null
@@ -2326,14 +2457,23 @@ export function NikkiFileEditor({c,base:_base,file,done,entryKey="direct",onExit
       const epoch=work.guard.epoch
       const accepted=await Promise.race([Dialog.confirm({title:"确认操作",message:`目标：${work.owner.name}\n覆盖文件「${file.filename}」？可能是当前选用的配置。仅保存文件，不重载服务；大文件分块写入，失败可能留下部分内容，请勿在失败后重载。`,confirmLabel:"继续",cancelLabel:"取消"}),s.closedSignal.then(()=>false)])
       if(!accepted||!work.authorized(epoch)||!valid(s))return
+      if(nikkiFileWrites.has(s.key))throw new NikkiManagementError("该文件正在保存，请稍后重新读取核对")
+      let release=()=>{},failure=""
+      const finished=new Promise<void>(resolve=>{release=resolve})
+      nikkiFileWrites.set(s.key,finished)
       work.guard.leaving=true
       try{
         await saveNikkiFile(work.owner,file.key,s.original,draft)
         s.original=draft;host.remoteChanged=false
         if(s.closed){const kept=nikkiFileDrafts.get(s.key);if(kept?.text===draft)nikkiFileDrafts.delete(s.key);else if(kept)nikkiFileDrafts.set(s.key,{original:draft,text:kept.text})}
         else{retain(s);if(valid(s)){work.setNotice("已保存");done(true);paint(n=>n+1)}}
-      }catch(e){if(s.closed)await Dialog.alert({title:"保存未完成",message:errorText(e)});else throw e}
-      finally{work.guard.leaving=false}
+      }catch(e){if(s.closed)failure=errorText(e);else throw e}
+      finally{
+        work.guard.leaving=false
+        if(nikkiFileWrites.get(s.key)===finished)nikkiFileWrites.delete(s.key)
+        release()
+      }
+      if(failure)await Dialog.alert({title:"保存未完成",message:failure})
     })
   }
   function localDetail(error:unknown){return (error&&typeof error==="object"&&"message" in error?String(error.message):String(error)).slice(0,180)}
@@ -2459,7 +2599,7 @@ export function NikkiFileEditor({c,base:_base,file,done,entryKey="direct",onExit
         The remaining-space body is a permanent sibling, so opening Find cannot
         shift the native Editor host even when null children are filtered. */}
     <VStack alignment="leading" spacing={0} frame={{maxWidth:"infinity"}}>
-    <Status work={work}/>{work.changed?<Note error>来源已改变，请返回后重新进入</Note>:null}
+    <Status work={hasDraft&&work.notice==="已保存"?{...work,notice:"修改尚未保存"}:work}/>{work.changed?<Note error>来源已改变，请返回后重新进入</Note>:null}
     {loadError?<><Note error>{loadError}</Note><Button title="重试读取" action={()=>setTick(n=>n+1)}/></>:!session?<Note>正在完整读取配置正文…</Note>:null}
     {enabled?<><HStack spacing={12} padding={{horizontal:12,vertical:2}}><Button accessibilityLabel="撤销" buttonStyle="plain" disabled={work.busy||localBusy||editPending} action={()=>{if(session&&valid(session))session.controller.undo()}}><Image systemName="arrow.uturn.backward" frame={{minWidth:44,minHeight:44}}/></Button><Button accessibilityLabel="重做" buttonStyle="plain" disabled={work.busy||localBusy||editPending} action={()=>{if(session&&valid(session))session.controller.redo()}}><Image systemName="arrow.uturn.forward" frame={{minWidth:44,minHeight:44}}/></Button>{hasDraft?<Button accessibilityLabel="放弃草稿" buttonStyle="plain" disabled={work.busy||localBusy||editPending} action={discardDraft}><Text font={13} fontWeight="medium" foregroundStyle="systemRed">放弃草稿</Text></Button>:null}<Spacer/><Button accessibilityLabel="查找 / 替换" buttonStyle="plain" disabled={work.busy} action={()=>setSearching(!searching)}><Image systemName="magnifyingglass" frame={{minWidth:44,minHeight:44}}/></Button></HStack>
       {searching?<VStack spacing={2} padding={{horizontal:12}}>

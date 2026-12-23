@@ -1,0 +1,177 @@
+// v1.213 B1–B7. All transport, time, storage and native owners are synthetic.
+const fs=require('node:fs'),vm=require('node:vm')
+const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => {')[0]
+const checks=String.raw`
+scripting.useState=function(v){const slots=hooks,i=hookIndex++;if(!(i in slots))slots[i]=typeof v==='function'?v():v;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v}]}
+function owner(fn){
+ const state={hooks:[],cleanups:new Map()};let props
+ return {render(p=props){
+  props=p;const saved={hooks,cleanups,effects,hookIndex}
+  hooks=state.hooks;cleanups=state.cleanups;effects=[];hookIndex=0
+  try{const t=fn(props);for(const effect of effects)effect();return t}
+  finally{({hooks,cleanups,effects,hookIndex}=saved)}
+ },close(){for(const f of state.cleanups.values())f();state.cleanups.clear()}}
+}
+const device=id=>({id,name:id,kind:'clash',url:'http://'+id+'.invalid'})
+const wrt=id=>api.saveController({id,host:id+'.invalid',port:80,https:false,username:'root',name:id,plugin:'nikki',auto:true,cport:9090},'','')
+function discovery(i,port,secret='fixture'){
+ return {body:{result:[0,JSON.parse(i.body).params[2]==='login'?{ubus_rpc_session:'synthetic'}:{values:{api_listen:'0.0.0.0:'+port,api_secret:secret}}]}}
+}
+function gate(){let release;const promise=new Promise(r=>release=r);return {promise,release}}
+async function settle(){for(let i=0;i<180;i++)await Promise.resolve()}
+const method=m=>calls.filter(x=>x.init.method===m)
+const props=active=>({active,version:0,selected:true})
+const item=(t,key)=>nodes(t,'Button').find(x=>x.props.key===key)
+const rule=disabled=>({type:'Domain',payload:'match.invalid',proxy:'p',index:2,extra:{disabled}})
+const providers=n=>({providers:Object.fromEntries(Array.from({length:n},(_,i)=>['P'+i,{vehicleType:'HTTP',ruleCount:1}]))})
+const group=now=>({name:'G',type:'Selector',now,all:['A','B','C']})
+const groups=now=>({proxies:{G:group(now),A:{history:[{delay:11}]},B:{history:[{delay:12}]},C:{history:[{delay:13}]}}})
+function mount(c){
+ const page=owner(pages.ProxiesPage),card=owner(pages.GroupSection)
+ page.render(props(c))
+ const data=()=>nodes(page.render(),pages.GroupSection)[0].props
+ return {data,draw:()=>card.render({...data(),expanded:true}),close(){page.close();card.close()}}
+}
+;(async()=>{
+ const incomplete=()=>{console.error('incomplete after '+count);process.exitCode=1};process.once('beforeExit',incomplete)
+ await test('B1: rediscovery before write, after PATCH, and during connection read never retargets the operation',async()=>{
+  pref.savePreferences({interruptOnRuleDisable:true})
+  for(const phase of ['preflight','secret','patch','connections','unchanged']){
+   const c=wrt('rule-'+phase),p=owner(pages.RulesPage),hold=gate();let port=9090,secret='fixture',disabled=false,reading=false;calls.length=0
+   responder=(u,i)=>{
+    if(u.endsWith('/ubus'))return discovery(i,port,secret)
+    if(u.includes('/providers/'))return {body:providers(0)}
+    if(i.method==='PATCH'){disabled=true;return {status:204,responseWait:phase==='patch'?hold.promise:undefined}}
+    if(i.method==='DELETE')return {status:204}
+    if(u.endsWith('/connections'))return {responseWait:phase==='connections'?hold.promise:undefined,body:{connections:[{id:'one',rule:'Domain',rulePayload:'match.invalid'}]}}
+    return {responseWait:reading&&['preflight','secret','unchanged'].includes(phase)?hold.promise:undefined,body:{rules:[{...rule(disabled),payload:u.includes(':9091/')?'different.invalid':'match.invalid'}]}}
+   }
+   p.render(props(c));await settle();now+=59900;reading=true;nodes(p.render(),'Toggle')[0].props.onChanged(false);await settle()
+   assert.equal(calls.filter(x=>x.url.endsWith(':9090/rules')).length,phase==='connections'?3:2)
+   if(phase==='secret')secret='renamed';else if(phase!=='unchanged')port=9091
+   now+=200;hold.release();await settle();const t=p.render()
+   assert.equal(method('PATCH').length,['preflight','secret'].includes(phase)?0:1)
+   assert.equal(method('DELETE').length,phase==='unchanged'?1:0)
+   assert.ok(!calls.some(x=>x.url.includes(':9091/')))
+   if(phase==='preflight'||phase==='secret')assert.match(text(t),/来源已改变/)
+   if(phase==='patch')assert.match(text(t),/未确认/)
+   p.close()
+  }
+ })
+ await test('B2: every batch dequeue checks the initiating identity, page and resolved port; no obsolete alerts',async()=>{
+  for(const phase of ['headers','unmount','both','rediscover','background','hide-and-return']){
+   const c=phase==='rediscover'?wrt('batched'):device('batched-'+phase),p=owner(pages.RulesPage),wait=gate();let port=9090
+   calls.length=0;alerts.length=0
+   pref.saveHeaders(c,'kernel','{"X-Scope":"A"}')
+   responder=(u,i)=>u.endsWith('/ubus')?discovery(i,port):i.method==='PUT'?{responseWait:wait.promise,status:503}:{body:u.includes('/providers/')?providers(5):{rules:[rule(false)]}}
+   p.render(props(c));await settle();const work=p.render().props.refreshable();await settle();assert.equal(method('PUT').length,3)
+   if(phase==='unmount'||phase==='both')p.close()
+   if(phase==='headers'||phase==='both')pref.saveHeaders(c,'kernel','{"X-Scope":"B"}')
+   if(phase==='rediscover'){port=9091;now+=61000}
+   if(phase==='background'){emitScene('background');emitScene('active')}
+   if(phase==='hide-and-return'){p.render().props.onDisappear();p.render().props.onAppear();p.render()}
+   wait.release();await work;await settle();assert.equal(method('PUT').length,3)
+   assert.ok(method('PUT').every(x=>!x.url.includes(':9091/')&&x.init.headers['X-Scope']==='A'))
+   assert.equal(alerts.length,phase==='rediscover'?1:0);p.close();pref.saveHeaders(c,'kernel','{}')
+  }
+ })
+ await test('B3: remount waits for same-group PUT, including lost acknowledgement; reads the actual choice, then unlocks',async()=>{
+  for(const lost of [false,true]){
+   const c=device('remount-'+lost),hold=gate();let actual='A',reads=0;calls.length=0
+   pref.savePreferences({disconnectOnSwitch:true})
+   responder=(u,i)=>{
+    if(i.method==='PUT')return {status:204,responseWait:hold.promise.then(()=>{actual=JSON.parse(i.body).name}),throw:lost?'lost':undefined}
+    if(u.includes('/providers/'))return {body:providers(0)}
+    if(u.endsWith('/connections'))return {body:{connections:[]}}
+    reads++;return {body:groups(actual)}
+   }
+   const a=mount(c);await settle();item(a.draw(),'B').props.action();await settle();assert.equal(method('PUT').length,1);a.close()
+   const before=reads,b=mount(c);await settle();const frozen=item(b.draw(),'C').props;assert.equal(frozen.disabled,true);frozen.action();await settle()
+   assert.equal(reads,before);assert.equal(method('PUT').length,1);hold.release();await settle();b.draw();await settle()
+   assert.equal(b.data().g.now,'B');assert.equal(store.get('dashboard_proxy_snapshot_v1').groups[0].now,'B');assert.equal(item(b.draw(),'C').props.disabled,false)
+   frozen.action();await settle();assert.equal(method('PUT').length,1);assert.equal(method('DELETE').length,0)
+   item(b.draw(),'C').props.action();await settle();b.draw();await settle();assert.equal(b.data().g.now,'C');assert.equal(method('PUT').length,2);b.close()
+  }
+ })
+ await test('B4: stale first frame, failed live read, no-op and external changes cannot trigger a switch or disconnection',async()=>{
+  const c=device('read-only'),wait=gate();let actual='A',fail=false;calls.length=0;pref.savePreferences({disconnectOnSwitch:true})
+  responder=(u,i)=>i.method!=='GET'?{status:204}:u.includes('/providers/')?{body:providers(0)}:u.endsWith('/connections')?{body:{connections:[]}}:{body:groups(actual),responseWait:fail?wait.promise:undefined,status:fail?500:200}
+  const a=mount(c);await settle();a.close();actual='B';fail=true
+  const b=mount(c);await settle();const frozen=item(b.draw(),'B').props;assert.equal(frozen.disabled,true);frozen.action();wait.release();await settle();assert.equal(item(b.draw(),'B').props.disabled,true);b.close()
+  fail=false;await api.selectProxy(c,'G','B','A');await assert.rejects(api.selectProxy(c,'G','C','A'),/当前节点已变化/)
+  assert.equal(method('PUT').length,0);assert.equal(method('DELETE').length,0)
+ })
+ await test('B4: exact old route, stable unique IDs only; explicit disconnect-all remains separate',async()=>{
+  const c=device('precise'),raw=(id,chains=['Leaf','A','G'],offset=0)=>({id,chains,start:new Date(now+offset).toISOString()})
+  for(const scenario of ['ok','lost','mismatch','bad-read','same-leaf','revoked']){
+   let switched=false;calls.length=0;pref.savePreferences({disconnectOnSwitch:true})
+   responder=(u,i)=>{
+    if(i.method==='PUT'){switched=true;return {status:204,throw:scenario==='lost'?'lost':undefined}}
+    if(i.method==='DELETE')return {status:204}
+    if(u.endsWith('/connections')){
+     if(switched&&scenario==='revoked')pref.savePreferences({disconnectOnSwitch:false})
+     return {body:{connections:[raw('one'),raw('two',['Leaf','A','G','Top']),raw('other',['Leaf','A','Other']),raw('another',['Else','A','G']),
+       raw('bare',['Leaf']),raw('dup'),raw('dup'),raw('reused',undefined,switched?100:0),raw('partial',['Leaf','G']),raw('cycle',['Leaf','A','G','G']),
+       switched?raw('new'):raw('gone'),raw('moved',switched?['B','G']:undefined)]}}
+    }
+    if(switched&&scenario==='bad-read')return {status:500}
+    const proxies={G:group(switched&&scenario!=='mismatch'?'B':'A'),A:{all:['Leaf'],now:'Leaf'}}
+    if(scenario==='same-leaf')proxies.B={all:['Leaf'],now:'Leaf'}
+    return {body:{proxies}}
+   }
+   const work=api.selectProxy(c,'G','B','A')
+   if(['lost','mismatch','bad-read'].includes(scenario))await assert.rejects(work);else await work
+   assert.deepEqual(method('DELETE').map(x=>x.url),scenario==='ok'?[c.url+'/connections/one',c.url+'/connections/two']:[])
+  }
+  calls.length=0;await api.closeAllConnections(c);assert.deepEqual(method('DELETE').map(x=>x.url),[c.url+'/connections'])
+ })
+ await test('B5: automatic and manual probes distinguish 401, malformed, transport, 504/zero timeout, cancellation and recovery',async()=>{
+  const c=device('delay-errors'),card=owner(pages.GroupSection),g={...group('A'),all:['A','B','C','D','E','F'],delays:{}}
+  const input={c,g,expanded:true,onChanged(){}};let recovery=false
+  responder=u=>recovery?{body:{delay:72}}:u.includes('/A/')?{status:401}:u.includes('/B/')?{status:504}:u.includes('/C/')?{body:{delay:0}}:u.includes('/D/')?{body:{delay:'bad'}}:u.includes('/E/')?{throw:'transport'}:{body:{delay:33}}
+  card.render(input);await settle();const t=card.render();assert.match(text(item(t,'A')),/认证失败/);assert.match(text(item(t,'B')),/超时/);assert.match(text(item(t,'C')),/超时/)
+  for(const name of ['D','E'])assert.match(text(item(t,name)),/测速失败/)
+  const bolt=()=>nodes(card.render(),'Button').find(x=>x.props.systemImage==='bolt.fill').props.action();await bolt()
+  const hidden=card.render({...input,hideTimeouts:true});for(const name of ['A','D','E','F'])assert.ok(item(hidden,name));for(const name of ['B','C'])assert.ok(!item(hidden,name))
+  const other=owner(pages.GroupSection);assert.match(text(item(other.render({...input,g:{...g,name:'other'},autoTest:false}),'A')),/未测速/);other.close()
+  recovery=true;await bolt();assert.doesNotMatch(text(card.render()),/超时|失败/);assert.match(text(item(card.render(),'A')),/72ms/);card.close()
+  const results=[],errors=[];const cancelled=await api.testGroup(c,g,(...args)=>results.push(args),()=>false,(...args)=>errors.push(args))
+  assert.equal(Object.keys(cancelled).length,0);assert.equal(results.length+errors.length,0)
+ })
+ await test('B6: selected tab and scene resume are stale before the first live read, including detail opened on that frame',async()=>{
+  for(const mode of ['tab','background']){
+   const c=device('old-'+mode),p=owner(pages.ConnectionsPage),wait=gate();let bytes=0
+   responder=()=>({body:{connections:[{id:'old',download:bytes,metadata:{host:'old.invalid'}}]}})
+   p.render(props(c));await settle();now+=1000;bytes=4096;await p.render().props.refreshable();assert.match(text(p.render()),/4.0 KB\/s/)
+   if(mode==='tab')p.render({...props(c),selected:false});else emitScene('background')
+   now+=3600000;if(mode==='background')emitScene('active')
+   responder=()=>({body:{connections:[]},responseWait:wait.promise});const first=p.render(props(c));assert.match(text(first),/快照已过期/);assert.doesNotMatch(text(first),/B\/s/)
+   button(first,'查看连接详情').props.action();const dest=p.render().props.navigationDestination;wait.release();await settle();const detail=owner(pages.ConnectionDetailPage)
+   const words=text(detail.render(dest.content.props));assert.match(words,/快照已过期/);assert.doesNotMatch(words,/活跃中|B\/s/);detail.close()
+   dest.onChanged(false);p.render();await settle();assert.doesNotMatch(text(p.render()),/old.invalid|快照已过期/);p.close()
+  }
+ })
+ await test('B7: single refresh and pull share only the same pending write and can retry after success or failure',async()=>{
+  for(const fail of [false,true]){
+   const c=device('coalesce-'+fail),p=owner(pages.RulesPage),card=owner(pages.ProviderCard),wait=gate();calls.length=0;alerts.length=0
+   responder=(u,i)=>i.method==='PUT'?{responseWait:wait.promise,status:fail?503:204}:{body:u.includes('/providers/')?providers(1):{rules:[rule(false)]}}
+   p.render(props(c));await settle();item(p.render(),'providers').props.action();const tree=p.render(),view=card.render(nodes(tree,pages.ProviderCard)[0].props)
+   const single=button(view,'更新规则提供者').props.action();await settle();const batch=tree.props.refreshable();await settle();assert.equal(method('PUT').length,1)
+   const extra=[api.updateProvider(c,'proxies','P0'),api.updateProvider(c,'rules','P1'),api.updateProvider(device('elsewhere'),'rules','P0')]
+   await settle();assert.equal(method('PUT').length,4);wait.release();await Promise.allSettled(extra);await Promise.all([single,batch]);assert.equal(method('PUT').length,4);assert.equal(alerts.length,Number(fail))
+   responder=()=>({status:204});await api.updateProvider(c,'rules','P0');assert.equal(method('PUT').length,5);card.close();p.close()
+  }
+ })
+ await test('B7: a late-list provider already updating is joined even when it finishes before its original queue position',async()=>{
+  const c=device('tail-member'),p=owner(pages.RulesPage),card=owner(pages.ProviderCard),singleGate=gate(),batchGate=gate();calls.length=0
+  responder=(u,i)=>i.method==='PUT'?{responseWait:u.endsWith('/P4')?singleGate.promise:batchGate.promise,status:204}:{body:u.includes('/providers/')?providers(5):{rules:[]}}
+  p.render(props(c));await settle();item(p.render(),'providers').props.action();const tree=p.render(),view=card.render(nodes(tree,pages.ProviderCard)[4].props)
+  const single=button(view,'更新规则提供者').props.action();await settle();const batch=tree.props.refreshable();await settle()
+  assert.equal(method('PUT').length,3);singleGate.release();await single;await settle();assert.equal(method('PUT').length,4)
+  batchGate.release();await batch;assert.deepEqual(method('PUT').map(x=>x.url.split('/').pop()).sort(),['P0','P1','P2','P3','P4']);card.close();p.close()
+ })
+ assert.equal(sceneListeners.size,0);assert.equal(intervals.size,0);process.off('beforeExit',incomplete)
+ console.log(count+' v1.213 proxy audit checks passed (mock IO).')
+})().catch(e=>{console.error(e);process.exitCode=1})
+`
+vm.runInNewContext(harness+checks,{require,__dirname,console,process},{filename:__filename})

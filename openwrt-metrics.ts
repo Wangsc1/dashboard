@@ -13,6 +13,13 @@ export function parseCpuStat(raw: string): Record<string, CpuTimes> {
   }
   return result
 }
+// rpcd may cap a virtual-file read at 4096 bytes. A cut in the interrupt
+// section is harmless; a cut among cpuN rows (even at a newline) is not.
+export function cpuRowsComplete(raw:string,cpus:CpuUsage[]):boolean {
+  const end=raw.search(/^(?:intr|ctxt|btime|processes|procs_running|procs_blocked|softirq)\s/m)
+  // A following kernel section proves completion independently of the read cap.
+  return end>0&&cpus.some(c=>c.id==="cpu")&&cpus.length===raw.slice(0,end).trim().split("\n").length
+}
 export class CpuSampler {
   private previous: Record<string,CpuTimes> = {}; private uptime: number | undefined
   reset() { this.previous={};this.uptime=undefined }
@@ -26,7 +33,7 @@ export class CpuSampler {
       const pct=(value:number)=>Math.max(0,Math.min(100,value/dt*100))
       return {id,usage:pct(dt-(n.idle-p.idle)),user:pct(n.user-p.user),system:pct(n.system-p.system),steal:pct(n.steal-p.steal)}
     })
-    this.previous=next;this.uptime=uptime;return result
+    this.previous=next;this.uptime=uptime??this.uptime;return result
   }
 }
 export function parseCpuInfo(raw:string):{model?:string; cores:Record<string,CpuMeta>} {

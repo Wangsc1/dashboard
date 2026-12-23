@@ -27,7 +27,7 @@ function clock(){
   return {advance(ms){now+=ms;for(const [id,t] of timers)if(t.at<=now){timers.delete(id);t.fn()}},close(){context.setTimeout=original;context.clearTimeout=clear}}
 }
 const sub={id:'one',name:'Original',url:'https://mock.invalid/',prefer:'remote',userAgent:'clash'}
-const editorProps=()=>({c:{...device('sub'),kind:'openwrt',plugin:'nikki',username:'root'},value:sub,base:{subscriptions:[sub]},done(){}})
+const editorProps=()=>({c:{...device('sub'),kind:'openwrt',plugin:'nikki',username:'root'},value:sub,base:{subscriptions:[sub]},returned:()=>true,done(){}})
 const nameField=t=>nodes(t,'TextField')[0].props
 ;(async()=>{
   const incomplete=()=>{if(!process.exitCode){console.error('incomplete proxy review test after '+count+' groups');process.exitCode=1}}

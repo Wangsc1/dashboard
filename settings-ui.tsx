@@ -2,8 +2,8 @@ import { pageBars, scrollSurface, HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, Ic
 export { usePageColorScheme }
 import { useDetailPage } from "./router-details"
 import { ScrollView, Button, Circle, GeometryReader, ZStack, RoundedRectangle, Form, HStack, Image, Menu, Picker, Section, Spacer, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
-import { Controller, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch, controllerSecretTag } from "./api"
-import { Preferences, AppLog, LogLevel, getPreferences, savePreferences, subscribePreferences, getLogs, clearLogs, exportLogs, logTime, getHeaderText, saveHeaders, clearImageCache } from "./preferences"
+import { Controller, ControllerRejectedError, ClashConfig, LOG_LEVELS, TUN_STACKS, tunStackLabel, loadConfig, cachedKernelConfig, forgetKernelConfig, patchConfig, validateConfigPatch, controllerAuthTag } from "./api"
+import { Preferences, AppLog, LogLevel, getPreferences, savePreferences, subscribePreferences, getLogs, clearLogs, exportLogs, logTime, HeaderChannel, headerProfile, legacyHeaders, subscribeHeaders, saveHeaders, recordEvent, clearImageCache } from "./preferences"
 
 const prefChanged = (a: unknown, b: unknown) => a !== b && (typeof a !== "object" || typeof b !== "object" || a === null || b === null || JSON.stringify(a) !== JSON.stringify(b))
 
@@ -192,34 +192,48 @@ export function ThresholdRange() {
   </VStack>
 }
 
-function HeaderFields({ icon }: { icon: any }) {
-  const p = usePreferences(["headersEnabled"])
-  const [rows, setRows] = useState(() => {
-    try { const entries = Object.entries(JSON.parse(getHeaderText())).map(([key, value]) => ({ key, value: String(value) })); return entries.length ? entries : [{ key: "", value: "" }] }
-    catch { return [{ key: "", value: "" }] }
-  })
-  const [error, setError] = useState("")
-  const [draft] = useState({ rows })
-  function edit(i: number, field: "key" | "value", value: string) {
-    const next = draft.rows.map((r, j) => j === i ? { ...r, [field]: value } : r)
-    draft.rows = next
-    setRows(next)
-    if (next.some(r => !r.key.trim() && r.value)) { setError("请输入 Key"); return }
-    const obj: Record<string, string> = Object.create(null)
-    for (const r of next) {
-      if (!r.key.trim()) continue
-      if (Object.keys(obj).some(k => k.toLowerCase() === r.key.trim().toLowerCase())) { setError("Key 不能重复"); return }
-      obj[r.key.trim()] = r.value
-    }
-    try { saveHeaders(JSON.stringify(obj)); setError("") } catch (e: any) { setError(String(e.message)) }
+function HeaderFields({ icon, c, channel }: { icon:any; c:Controller; channel:HeaderChannel }) {
+  const fields=(headers:Record<string,string>)=>{
+    const values=Object.entries(headers).map(([key,value])=>({key,value}))
+    return values.length?values:[{key:"",value:""}]
   }
-  return <VStack spacing={0} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-    <HStack spacing={12} padding={{ vertical: 12 }}>{icon}<Toggle title="自定义请求头" value={p.headersEnabled} onChanged={(v: boolean) => { if (!v) setError(""); update({ headersEnabled: v }) }} frame={{ height: 31 }} /></HStack>
-    {p.headersEnabled ? rows.flatMap((r, i) => [
-      <HStack key={`header-key-${i}`} spacing={16} padding={{ bottom: 8 }}><Text frame={{ width: 64, alignment: "leading" }}>Key</Text><TextField title="例如 X-Is-Me" value={r.key} onChanged={(v: string) => edit(i, "key", v)} autocorrectionDisabled textInputAutocapitalization="never" /></HStack>,
-      <HStack key={`header-value-${i}`} spacing={16} padding={{ bottom: 12 }}><Text frame={{ width: 64, alignment: "leading" }}>Value</Text><TextField title="例如 YES" value={r.value} onChanged={(v: string) => edit(i, "value", v)} autocorrectionDisabled textInputAutocapitalization="never" /></HStack>,
-    ]) : null}
-    {error ? <Text font={12} foregroundStyle="systemRed" padding={{ bottom: 10 }}>{error}</Text> : null}
+  const [draft]=useState(()=>{
+    const profile=headerProfile(c,channel)
+    return {enabled:profile.enabled,rows:fields(profile.headers),legacy:legacyHeaders(),dirty:false}
+  })
+  const [,paint]=useState(0),[error,setError]=useState("")
+  const rows=draft.rows, title=channel==="kernel"?"自定义请求头":"LuCI 请求头"
+  function updateRows(next:typeof rows) {
+    draft.rows=next;draft.dirty=true;setError("");paint(n=>n+1)
+  }
+  function edit(i:number,field:"key"|"value",value:string) {
+    updateRows(draft.rows.map((r,j)=>i===j?{...r,[field]:value}:r))
+  }
+  function apply() {
+    const obj: Record<string,string>=Object.create(null)
+    for(const row of draft.rows){
+      const key=row.key.trim()
+      if(!key&&row.value){setError("请输入 Key");return}
+      if(!key)continue
+      if(Object.keys(obj).some(name=>name.toLowerCase()===key.toLowerCase())){setError("Key 不能重复");return}
+      obj[key]=row.value
+    }
+    try {
+      saveHeaders(c,channel,JSON.stringify(obj),draft.enabled)
+      draft.rows=fields(obj);draft.dirty=false;setError("");paint(n=>n+1)
+    } catch (e:any) { setError(String(e.message)) }
+  }
+  return <VStack spacing={0} frame={{maxWidth:"infinity",alignment:"leading"}}>
+    <HStack spacing={12} padding={{vertical:12}}>{icon}<Toggle title={title} value={draft.enabled} onChanged={(v:boolean)=>{draft.enabled=v;updateRows(draft.rows)}} frame={{height:31}}/></HStack>
+    {draft.enabled?rows.flatMap((r,i)=>[
+      <HStack key={`header-key-${i}`} spacing={12} padding={{bottom:8}}><Text frame={{width:54,alignment:"leading"}}>Key</Text><TextField title="例如 X-Is-Me" value={r.key} onChanged={(v:string)=>edit(i,"key",v)} autocorrectionDisabled textInputAutocapitalization="never"/><Button accessibilityLabel="移除此请求头" buttonStyle="plain" action={()=>updateRows(draft.rows.length===1?fields({}):draft.rows.filter((_,j)=>j!==i))}><Image systemName="minus.circle"/></Button></HStack>,
+      <HStack key={`header-value-${i}`} spacing={12} padding={{bottom:12}}><Text frame={{width:54,alignment:"leading"}}>Value</Text><TextField title="例如 YES" value={r.value} onChanged={(v:string)=>edit(i,"value",v)} autocorrectionDisabled textInputAutocapitalization="never"/></HStack>,
+    ]):null}
+    {draft.enabled?<Button title="添加请求头" action={()=>updateRows([...draft.rows,{key:"",value:""}])}/>:null}
+    {Object.keys(draft.legacy).length>0&&!draft.rows.some(r=>r.key||r.value)?<Button title="导入旧版请求头到草稿" action={()=>{draft.enabled=true;updateRows(fields(draft.legacy))}}/>:null}
+    {draft.enabled||draft.dirty?<Text font={12} foregroundStyle="secondaryLabel" padding={{vertical:6}}>{`仅用于此设备的${channel==="kernel"?"代理内核":" LuCI"}。修改后请点应用。`}</Text>:null}
+    {draft.dirty?<Button title="应用请求头" action={apply}/>:null}
+    {error?<Text font={12} foregroundStyle="systemRed" padding={{bottom:10}}>{error}</Text>:null}
   </VStack>
 }
 function NestedDelayRow({ icon }: { icon: any }) {
@@ -233,15 +247,21 @@ function useKernelConfigSession(c: Controller) {
   // One source-scoped session owns drafts and a serial, latest-value queue.
   // Native callbacks may outlive their render; never read their captured state.
   type Edit = { value: any; revision: number }
-  type Session = { work?: Promise<void>; uncertain: Set<string>; refreshId: number; source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
+  type Session = { inFlight?: Map<string,Edit>; work?: Promise<void>; uncertain: Set<string>; refreshId: number; source: string; controller: Controller; active: boolean; cfg: ClashConfig | null; dirty: Record<string, any>; revisions: Record<string, number>; pending: Map<string, Edit>; errors: Record<string, string>; loading: boolean; saving: boolean; tunSaving?: boolean }
   const [holder] = useState<{ current: Session | null }>({ current: null })
   const [, redraw] = useState(0)
-  const source = JSON.stringify(c) + controllerSecretTag(c)
+  const source = JSON.stringify(c) + controllerAuthTag(c)
   if (holder.current?.source !== source) holder.current = { refreshId: 0, uncertain: new Set(), source, controller: { ...c }, active: true, cfg: cachedKernelConfig(c), dirty: {}, revisions: {}, pending: new Map(), errors: {}, loading: true, saving: false }
   const session = holder.current!
-  const sameSource = () => holder.current === session && session.source === JSON.stringify(session.controller) + controllerSecretTag(session.controller)
+  const sameSource = () => holder.current === session && session.source === JSON.stringify(session.controller) + controllerAuthTag(session.controller)
   const current = () => session.active && sameSource()
   const paint = () => { if (current()) redraw(n => n + 1) }
+  useEffect(()=>subscribeHeaders(()=>{
+    if(session.active&&!sameSource()){
+      if(session.pending.size||session.saving||Object.keys(session.dirty).length)void Dialog.alert({message:"请求头已改变，未发送的旧设置已取消。请核对内核实际配置。"})
+      session.pending.clear();redraw(n=>n+1)
+    }
+  }),[session])
   useEffect(() => {
     const previous = finishingConfigWrites.get(source)
     session.work = (async () => {
@@ -286,7 +306,7 @@ function useKernelConfigSession(c: Controller) {
     session.saving = true; session.tunSaving = false; paint()
     try {
       while (sameSource() && session.pending.size) {
-        const batch = new Map(session.pending); session.pending.clear()
+        const batch = new Map(session.pending); session.pending.clear(); session.inFlight=batch
         const patch: any = {}
         for (const [key, edit] of batch) {
           if (!provided(key)) {
@@ -302,7 +322,7 @@ function useKernelConfigSession(c: Controller) {
           // The TUN rows confirm inline and never surface the page-level
           // "saving" hint; other fields keep it, failure notices unchanged.
           session.tunSaving = Object.keys(patch).every(k => k === "tun" || k === "tun.stack") && Object.keys(patch).length > 0
-          if (Object.keys(patch).length) await patchConfig(session.controller, patch)
+          const expectedTun = Object.keys(patch).length ? await patchConfig(session.controller, patch) : undefined
           if (!sameSource()) return
           for (const key of batch.keys()) session.uncertain.delete(key)
           // TUN writes change kernel-side defaults (stack etc.) beyond the patch
@@ -311,33 +331,52 @@ function useKernelConfigSession(c: Controller) {
             const fresh = await loadConfig(session.controller)
             if (!sameSource()) return
             session.cfg = fresh
+            const switchMismatch = fresh.tun?.enable !== expectedTun
+            const stackMismatch = "tun.stack" in patch && tunStackLabel(fresh.tun?.stack) !== patch["tun.stack"]
+            recordEvent("config",!switchMismatch&&!stackMismatch)
             for (const [key, edit] of batch) {
               if (session.revisions[key] !== edit.revision) continue
               delete session.dirty[key]; delete session.errors[key]
-              if (key === "tun.stack" && tunStackLabel(fresh.tun?.stack) !== edit.value) {
+              if ((key === "tun" || key === "tun.stack") && switchMismatch) {
+                session.errors[key] = "TUN 开关未按预期生效或无法确认，请核对内核状态"
+                session.uncertain.add(key)
+              } else if (key === "tun.stack" && tunStackLabel(fresh.tun?.stack) !== edit.value) {
                 session.errors[key] = "堆栈未按预期生效，已显示内核返回的值"
                 session.uncertain.add(key)
               }
             }
-            paint(); continue
+            session.inFlight=undefined;paint(); continue
           }
           session.cfg = { ...session.cfg, ...patch }
           for (const [key, edit] of batch) {
             if (session.revisions[key] === edit.revision) { delete session.dirty[key]; delete session.errors[key] }
           }
-        } catch {
+        } catch (error) {
           if (!sameSource()) return
-          for (const key of batch.keys()) {
+          const uncertainText=Object.keys(patch).filter(k=>k.endsWith("port")||k==="bind-address")
+          let fresh:ClashConfig|undefined
+          if (uncertainText.length && !(error instanceof ControllerRejectedError)) {
+            try{fresh=await loadConfig(session.controller)}catch{forgetKernelConfig(session.controller)}
+            if(!sameSource())return
+            if(fresh)session.cfg=fresh
+          }
+          for (const [key,edit] of batch) {
+            if (uncertainText.includes(key)&&fresh&&(fresh as any)[key]===patch[key]) {
+              session.uncertain.delete(key)
+              if(session.revisions[key]===edit.revision){delete session.errors[key];delete session.dirty[key]}
+              continue
+            }
             session.uncertain.add(key)
-            session.errors[key] = "保存失败；改动已保留，请再次选择或结束编辑重试"
+            if(session.revisions[key]===edit.revision)session.errors[key] = "保存失败或结果未确认；请核对后重新编辑或提交"
           }
         }
-        session.tunSaving = false;paint()
+        session.inFlight=undefined;session.tunSaving = false;paint()
       }
     } finally { if (sameSource()) { session.saving = false; paint() } }
   }
-  function commit(key: string) {
+  function commit(key: string, fromBlur=false) {
     if (!current() || !session.cfg || !provided(key) || !(key in session.dirty)) return
+    if(session.inFlight?.get(key)?.revision===session.revisions[key] || (fromBlur&&session.uncertain.has(key)&&session.errors[key]))return
     let value = session.dirty[key]
     if (key.endsWith("port")) {
       if (!/^\d+$/.test(String(value)) || Number(value) > 65535) { session.errors[key] = "端口必须为 0–65535 的整数；空值不会写回"; paint(); return }
@@ -405,7 +444,7 @@ export function KernelConfigPage({ c }: { c: Controller }) {
   const separator = () => <RoundedRectangle cornerRadius={0} fill={{ light: "rgba(60,60,67,0.10)", dark: "rgba(255,255,255,0.10)" }} frame={{ maxWidth: "infinity", height: 0.5 }} />
   const card = (children: any) => <VStack spacing={0} padding={{ horizontal: 15 }} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE} />}>{children}</VStack>
   const heading = (title: string) => <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{ leading: 6, top: 4 }}>{title}</Text>
-  const field = (key: string, title: string, port = true) => <TextField key={key} title={title} value={String(dirty[key] ?? (cfg as any)?.[key] ?? "")} prompt={busy ? "" : "未提供"} onChanged={(v: string) => change(key, v, false)} onBlur={() => commit(key)} onSubmit={() => commit(key)} submitLabel="done" disabled={busy || !provided(key)} keyboardType={port ? "numberPad" : "default"} autocorrectionDisabled textInputAutocapitalization="never" multilineTextAlignment="trailing" frame={{ width: 100, height: 22 }} padding={{ horizontal: 10, vertical: 8 }} background={{ style: "tertiarySystemFill", shape: { type: "rect", cornerRadius: 8 } }} />
+  const field = (key: string, title: string, port = true) => <TextField key={key} title={title} value={String(dirty[key] ?? (cfg as any)?.[key] ?? "")} prompt={busy ? "" : "未提供"} onChanged={(v: string) => change(key, v, false)} onBlur={() => commit(key,true)} onSubmit={() => commit(key)} submitLabel="done" disabled={busy || !provided(key)} keyboardType={port ? "numberPad" : "default"} autocorrectionDisabled textInputAutocapitalization="never" multilineTextAlignment="trailing" frame={{ width: 100, height: 22 }} padding={{ horizontal: 10, vertical: 8 }} background={{ style: "tertiarySystemFill", shape: { type: "rect", cornerRadius: 8 } }} />
   const toggle = (key: string, title: string) => provided(key)
     ? <Toggle title={title} value={key === "tun" ? (dirty.tun?.enable ?? cfg?.tun?.enable) : (dirty[key] ?? (cfg as any)?.[key])} onChanged={(v: boolean) => change(key, key === "tun" ? { enable: v } : v)} disabled={busy} frame={{height:31}} />
     : <HStack frame={{minHeight:31,maxHeight:31,maxWidth:"infinity"}}><Text>{title}</Text><Spacer /><Text font={14} foregroundStyle="secondaryLabel">{busy ? "" : "未提供"}</Text></HStack>
@@ -447,7 +486,8 @@ export function KernelConfigPage({ c }: { c: Controller }) {
         {separator()}
         <HStack spacing={12} padding={{ vertical: 12 }}>{icon("number", "systemPurple")}{toggle("ipv6", "IPv6")}</HStack>
         {separator()}
-        <HeaderFields icon={icon("list.bullet.rectangle", "systemOrange")} />
+        <HeaderFields icon={icon("list.bullet.rectangle", "systemOrange")} c={c} channel="kernel" key={"kernel:"+JSON.stringify(c)} />
+        {c.kind==="openwrt"?<>{separator()}<HeaderFields icon={icon("network", "systemBlue")} c={c} channel="luci" key={"luci:"+JSON.stringify(c)} /></>:null}
         {separator()}
         <NestedDelayRow icon={icon("arrow.triangle.branch", "systemTeal")} />
         {separator()}

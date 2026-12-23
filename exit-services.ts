@@ -20,6 +20,7 @@ export interface ServiceCheck {
   state:"可用"|"受限"|"失败"|"未知"; status:number|null; ms:number|null; reason:string
   region:string; source:string
   ip?:string; node?:string; purity?:number; pending?:"details"|"score"
+  routeConflict?:{mainRegion:string;traceRegion:string;usingTrace:boolean}
   verdict?:{text:string;tone:"good"|"warn"|"bad"|"neutral"}
 }
 const countries=new Set(("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ "+
@@ -83,15 +84,22 @@ function classify(status:number,body:string,read:boolean):Pick<ServiceCheck,"sta
   // The byte sample may end inside a script. Do not treat bundles, translation tables
   // or an ordinary challenge-platform resource URL as a challenge page.
   const page=body.slice(0,200000).replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|svg|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)/gi," ")
-  const visible=page.replace(/<[^>]*>?/g," ").replace(/&(?:nbsp|#160|#xA0);/gi," ").replace(/\s+/g," ").trim()
+  const plain=(html:string)=>html.replace(/<[^>]*>?/g," ").replace(/&(?:nbsp|#160|#xA0);/gi," ").replace(/\s+/g," ").trim()
+  const visible=plain(page)
   const unknown={state:"未知",reason:"未识别有效页面"} as const
   if(/^(?:[\[{]|(?:window\.|var |let |const )\w+\s*=)/i.test(visible))return unknown
   const challenge=/<title\b[^>]*>\s*(just a moment|attention required)|<(?:form|div|input)\b[^>]*\b(?:id|name)\s*=\s*["'](?:challenge-form|cf-chl-[^"']+)["']/i.test(page)
-  const verification=/unusual traffic|verify (?:that )?you are (?:a )?human|(?:complete|solve|enter|verify) (?:the |this |a )?captcha|access denied/i.test(visible)
+  const verification=/unusual traffic|checking (?:your browser|if the site connection is secure)|browser verification|verify (?:that )?you are (?:a )?human|(?:complete|solve|enter|verify) (?:the |this |a )?captcha|access denied/i.test(visible)
   const unavailable=/(?:(?:not|isn['’]t) (?:yet |currently )?(?:available|supported|accessible)|unavailable|unsupported|restricted|blocked) (?:in|from|for) (?:your|this|the current) (?:country|region|area|location|territory)/i.test(visible)
   const unsupported=/(?:your|this) (?:country|region|location) is (?:not supported|unsupported)|unsupported_country|(?:国家|地区).{0,12}(?:不可用|无法使用|不受支持)|(?:不支持|不适用).{0,12}(?:国家|地区)/i.test(visible)
   if(challenge||verification||unavailable||unsupported)return {state:"受限",reason:"验证或地区限制"}
-  if(!/[a-z\u00c0-\uffef]/i.test(visible)||/^(?:loading|please wait|加载中|error|service unavailable|something went wrong)[. …!]*$/i.test(visible))return unknown
+  // A brand title can precede a short error body, or the same error can occur twice.
+  const title=/<title\b[^>]*>([\s\S]*?)(?:<\/title\s*>|$)/i.exec(page)
+  const heading=/<h1\b[^>]*>([\s\S]*?)(?:<\/h1\s*>|$)/i.exec(page)
+  const shortBody=visible.length<=320?plain(title?page.replace(title[0],""):page):""
+  const failed=(text:string)=>/^(?:loading|please wait|加载中|error)[. …!]*$/i.test(text)||
+    /(?:^|[:|–—]|\s-)\s*(?:\d{3}\s*[-:]?\s*)?(?:service unavailable|something went wrong|internal server error|bad gateway|gateway timeout)\b/i.test(text)
+  if(!/[a-z\u00c0-\uffef]/i.test(visible)||failed(plain(title?.[1]||""))||failed(plain(heading?.[1]||""))||failed(shortBody))return unknown
   if(!/<(?:title|h[1-6]|main|article|body|p|div|section|nav|a)\b/i.test(page)&&!/^ok$/i.test(visible))return unknown
   return {state:"可用",reason:""}
 }
@@ -183,10 +191,12 @@ function withTrace(main:ServiceCheck,trace:Partial<ServiceCheck>):ServiceCheck {
   const conflict=differentIP||differentRegion?"主站与补查出口不同":differentNode?"主站与补查节点不同":""
   const reason=[main.reason,conflict].filter(Boolean).join(" · ")
   // Prefer a main-site IP. Otherwise prefer the trace with an IP, then a location.
-  if(!main.ip&&(trace.ip||!main.region&&(trace.region||trace.node))){
-    return {...main,reason,region:trace.region||"",source:"同域观测",ip:trace.ip,node:trace.node}
+  const usingTrace=!main.ip&&!!(trace.ip||!main.region&&(trace.region||trace.node))
+  const routeConflict=conflict?{mainRegion:main.region,traceRegion:trace.region||"",usingTrace}:undefined
+  if(usingTrace){
+    return {...main,reason,routeConflict,region:trace.region||"",source:"同域观测",ip:trace.ip,node:trace.node}
   }
-  return {...main,reason}
+  return {...main,reason,routeConflict}
 }
 const aiRestricted=new Set(["CN","HK","MO","RU","BY","IR","KP","SY","CU"])
 async function officialStatus(id:string,signal:AbortController["signal"]):Promise<string|undefined>{
@@ -201,6 +211,7 @@ async function officialStatus(id:string,signal:AbortController["signal"]):Promis
 }
 export function aiVerdict(id:string,result:ServiceCheck,indicator?:string):NonNullable<ServiceCheck["verdict"]>{
   if(id==="gemini")return {text:"IPFinal 未收录",tone:"neutral"}
+  if(result.routeConflict)return {text:"观测不一致，无法综合判定",tone:"warn"}
   const {region,state,purity}=result
   if(aiRestricted.has(region)||id!=="grok"&&["AF","VE"].includes(region))return {text:"不可用：地区受限",tone:"bad"}
   if(result.status===null)return {text:"无法连接，可能被拦截",tone:"warn"}

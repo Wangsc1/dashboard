@@ -1,11 +1,18 @@
 import { validExitAddress } from "./api"
 
 const PRIVACY_KEY = "dashboard_exit_mask_v1"
+// Storage may still return the previous value while an accepted write persists.
+let acceptedPrivacy: boolean | undefined
 export function exitPrivacy() {
+  if (acceptedPrivacy !== undefined) return acceptedPrivacy
   try { return Storage.get(PRIVACY_KEY) !== false } catch { return true }
 }
 export function saveExitPrivacy(value: boolean) {
-  try { return Storage.set(PRIVACY_KEY,value) } catch { return false }
+  try {
+    if (!Storage.set(PRIVACY_KEY,value)) return false
+    acceptedPrivacy = value
+    return true
+  } catch { return false }
 }
 export function expanded(ip: string) {
   if (!ip.includes(":")) return ip

@@ -167,6 +167,7 @@ function respond(url,init){
    if(!url.endsWith('/ubus'))return state.download||respond(url,init)
    const [,obj,method,args]=JSON.parse(init.body).params
    if(obj==='rc'&&method==='list')return {body:{result:[0,{nikki:{running:state.running}}]}}
+   if(obj==='uci'&&method==='changes')return {body:{result:[0,{changes:[]}]}}
    if(obj==='uci'&&method==='get')return {body:{result:[0,{value:state.enabled}]},wait:state.hold}
    if(obj==='luci.nikki'&&method==='debug'){
     if(state.timeout)throw Error('PRIVATE network failure')
@@ -185,7 +186,7 @@ function respond(url,init){
    const press=button(debugPage(),'生成并读取').props.action
    context.confirmResult=false;const n=calls.length;await press();assert.equal(calls.length,n);assert.ok(confirms.at(-1).message.includes('覆盖'))
    context.confirmResult=true;calls.length=0;await Promise.all([press(),press()]);assert.equal(writes().length,1)
-   assert.deepEqual(rpcCalls(),[['rc','list',{name:'nikki'}],['uci','get',{config:'nikki',section:'config',option:'enabled'}],['luci.nikki','debug',{}],['file','stat',{path:'/var/log/nikki/debug.log'}]])
+   assert.deepEqual(rpcCalls(),[['rc','list',{name:'nikki'}],['uci','changes',{config:'nikki'}],['uci','get',{config:'nikki',section:'config',option:'enabled'}],['uci','changes',{config:'nikki'}],['luci.nikki','debug',{}],['file','stat',{path:'/var/log/nikki/debug.log'}]])
    assert.equal(blocks(debugPage()).join(''),body);assert.ok(!text(debugPage()).includes('未找到调试报告'))
    await button(debugPage(),'刷新').props.action();assert.equal(writes().length,1)
    assert.ok(!JSON.stringify([...store.values()]).includes(body));assert.ok(!pref.exportLogs().includes(body))

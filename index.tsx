@@ -9,7 +9,7 @@ import {
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
-  VERSION, Controller, Overview, Plugin, PLUGINS, listControllers, saveController, removeController, getActive, setActive, getSecret, getClashSecret,
+  VERSION, Controller, Overview, Plugin, PLUGINS, listControllers, routerAddress, saveController, removeController, getActive, setActive, getSecret, getClashSecret,
   loadOverview, overviewSource, resetOverviewSampling, loadClashOverview, WrtPanel, loadWrtPanel,
   UciSaveError, DockerContainer, FrpInfo, FrpProxy, DockerSettings, upgradablePkgs, filterPkgs, pkgUpdateLists, pkgInstall, pkgRemove, pkgUpgrade, Pkg, loadContainerDetail, dockerContainerOp, DockerContainerDetail, dockerImageRemove, DockerImage, dockerAction, frpAction, saveFrpCommon, saveFrpProxy, deleteFrpProxy, saveDockerSettings, saveContainerPolicy, fmtUptime, sanitizeErrorText, onControllerRemoved,
 } from "./api"
@@ -56,7 +56,7 @@ function useForeground() {
 }
 
 // Root collects real foreground history before a lazy native home tab mounts.
-interface OverviewFrame { overview: Overview; histories: OverviewHistory }
+interface OverviewFrame { overview: Overview; histories: OverviewHistory; lastUptime?: number }
 // Process-local display snapshots survive lazy native tab unmounts. Source keys
 // include authentication identity; neither samples nor history are persisted.
 const overviewPrime = new Map<string, OverviewFrame>()
@@ -69,16 +69,13 @@ onControllerRemoved(id => {
 const overviewPrimeListeners = new Set<(source:string,frame?:OverviewFrame,error?:string)=>void>()
 function saveOverviewFrame(source: string, o: Overview, baseline: boolean): OverviewFrame {
   const previous = overviewPrime.get(source), old = previous?.overview.wrt
-  const reboot = !!(old && o.wrt && o.wrt.uptime < old.uptime)
+  const uptime = o.wrt?.uptime, lastUptime = previous?.lastUptime
+  const reboot = uptime !== undefined && lastUptime !== undefined && uptime < lastUptime
   const h = !reboot && previous ? previous.histories : newHistory()
   const cpus = o.wrt?.cpus ?? []
   const sameBoot = !!(old && o.wrt && !reboot)
   const keepCpu = baseline && sameBoot && cpus.length > 0 && cpus.length === old!.cpus?.length && cpus.every((c,i)=>c.usage===undefined && c.id===old!.cpus?.[i]?.id)
-  const keepTraffic = baseline && sameBoot && o.downTotal !== undefined && o.upTotal !== undefined && old?.wan === o.wrt?.wan
-  const overview = keepTraffic || keepCpu ? {...o,
-    ...(keepTraffic ? {traffic:previous!.overview.traffic} : {}),
-    ...(keepCpu ? {wrt:{...o.wrt!,cpu:old!.cpu,cpus:old!.cpus}} : {}),
-  } : o
+  const overview = keepCpu ? {...o,wrt:{...o.wrt!,cpu:old!.cpu,cpus:old!.cpus}} : o
   const histories = appendHistory(h,o.traffic.down,o.traffic.up,cpus.filter(c=>c.id==="cpu"))
   // A rebase measures counters, not CPU/rates. Retain the old drawing without
   // adding held values or artificial zero points; real new samples append later.
@@ -86,7 +83,7 @@ function saveOverviewFrame(source: string, o: Overview, baseline: boolean): Over
   if (keepCpu) histories.cpu=h.cpu
   histories.connections=typeof o.connCount==="number"&&Number.isFinite(o.connCount)&&o.connCount>=0
     ? [...(h.connections??[]),o.connCount].slice(-16) : []
-  const frame = {overview,histories}
+  const frame = {overview,histories,lastUptime:uptime??lastUptime}
   overviewPrime.set(source,frame)
   return frame
 }
@@ -97,15 +94,17 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
   let source = overviewSource(active)
   let tracked = overviewSourcesById.get(active.id); if (!tracked) { tracked = new Set(); overviewSourcesById.set(active.id, tracked) } tracked.add(source)
   let disposed = false, running = false, busy = false, baseline = true
-  let eligibleAt = -Infinity, timer: ReturnType<typeof setInterval> | undefined
+  let eligibleAt = -Infinity, lastEnd = -Infinity, timer: ReturnType<typeof setInterval> | undefined
   let generation = 0
   const publish = (frame?: OverviewFrame, error?: string) => {
     for (const fn of overviewPrimeListeners) fn(source, frame, error)
   }
   const refresh = async () => {
-    if (disposed || !running || busy || Date.now() < eligibleAt || overviewSource(active) !== source) return
+    const startedAt=Date.now()
+    // A wall-clock correction must not leave the deadline hours in the future.
+    if (disposed || !running || busy || (startedAt >= lastEnd && startedAt < eligibleAt) || overviewSource(active) !== source) return
     busy = true
-    const epoch = generation, startedAt=Date.now(), wasBaseline=baseline
+    const epoch = generation, wasBaseline=baseline
     try {
       const o = await loadOverview(active)
       if (disposed || !running || epoch !== generation || overviewSource(active) !== source) return
@@ -128,8 +127,9 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
       // Subtract read time instead of adding a full second to every request.
       // Baselines (including pause/rebase) keep one full measurement interval;
       // steady samples retain >=500ms after completion, never catch-up bursts.
-      const delay=wasBaseline||epoch!==generation?1000:Math.max(500,1000-(Date.now()-startedAt))
-      eligibleAt=Date.now()+delay
+      lastEnd=Date.now()
+      const delay=wasBaseline||epoch!==generation?1000:Math.max(500,1000-Math.max(0,lastEnd-startedAt))
+      eligibleAt=lastEnd+delay
       if (!disposed && running) {
         if (timer !== undefined) clearInterval(timer)
         timer = setInterval(refresh, delay)
@@ -361,7 +361,10 @@ function DockerLogo({ size = 24, mono = false }: { size?: number; mono?: boolean
 function useDetailAction(active: Controller, page: ReturnType<typeof useDetailPage>, oneShot = false) {
   const [busy, setBusy] = useState(false), [lock] = useState({ held: false, submitted: "" })
   const source = overviewSource(active)
-  async function run<T>(target: string, effect: string, write: (current: () => boolean) => Promise<T>, done?: (result: T, current: () => boolean) => void) {
+  function edit<T>(set:(v:T)=>void){
+    return (v:T)=>{ if(page.alive && page.visible && !lock.held && !lock.submitted)set(v) }
+  }
+  async function run<T>(target: string, effect: string, write: (current: () => boolean) => Promise<T>, done?: (result: T, current: () => boolean) => void, verify?: (current: () => boolean) => Promise<void>) {
     // Native taps/swipes can arrive before disabled has rendered. A confirmation
     // and its completion belong to one visit, not to the next page on the stack.
     const visit = page.visit
@@ -370,8 +373,11 @@ function useDetailAction(active: Controller, page: ReturnType<typeof useDetailPa
     lock.held = true
     setBusy(true)
     try {
+      // Docker identities and references can change both before and during the dialog.
+      if (verify) { await verify(current); if (!current()) return }
       await confirmed(`${active.name} · ${target}`, effect, async () => {
         if (!current()) return
+        if (verify) { await verify(current); if (!current()) return }
         const result = await write(current)
         if (oneShot) lock.submitted = "已提交，请返回核实。"
         if (current()) done?.(result, current)
@@ -386,7 +392,7 @@ function useDetailAction(active: Controller, page: ReturnType<typeof useDetailPa
       if (page.alive) setBusy(false)
     }
   }
-  return { busy, run, submitted: lock.submitted }
+  return { busy, run, edit, submitted: lock.submitted }
 }
 function Field({ title, value, onChanged, keyboard }: { title: string; value: string; onChanged: (v: string) => void; keyboard?: string }) {
   return <HStack><Text>{title}</Text><Spacer /><TextField title="" value={value} onChanged={onChanged} {...(keyboard ? { keyboardType: keyboard as any } : {})} multilineTextAlignment="trailing" autocorrectionDisabled textInputAutocapitalization="never" /></HStack>
@@ -400,6 +406,17 @@ function containerState(state:string, paused=false) {
   if(state==="dead" || state==="restarting")return state
   return undefined
 }
+type ContainerIdentity=Pick<DockerContainerDetail,"id"|"name">
+const containerTarget=(x:ContainerIdentity)=>`${x.name} · ${x.id.slice(0,12)}`
+function checkContainer(active:Controller, x:ContainerIdentity, refresh:()=>void, policy?:string){
+  return async(current:()=>boolean)=>{
+    try {
+      const fresh=await loadContainerDetail(active,x.id)
+      if(!fresh.name || fresh.name!==x.name || fresh.id!==x.id)throw new Error("容器名称或标识已改变，请刷新后重新确认")
+      if(policy!==undefined && (!policy || fresh.policy!==policy))throw new Error("重启策略已改变或无法核验，已保留草稿，请核对后重新确认")
+    } catch(e) { if(current())refresh(); throw e }
+  }
+}
 function DockerPage({ active }: { active: Controller }) {
   const page=useDetailPage()
   const {run}=useDetailAction(active,page)
@@ -411,8 +428,8 @@ function DockerPage({ active }: { active: Controller }) {
     const state=containerState(x.state)
     if(err || !state || state==="dead" || state==="restarting")return undefined
     const act = (action: "start" | "stop" | "restart" | "unpause", label: string) =>
-      run(x.name, `${label}容器；会影响该容器承载的服务。`, () => detailWrite(active,"docker",() =>
-        action==="unpause" ? dockerContainerOp(active,x.id,action) : dockerAction(active,x.id,action)), () => setTick(t => t + 1))
+      run(containerTarget(x), `${label}容器；会影响该容器承载的服务。`, () => detailWrite(active,"docker",() =>
+        action==="unpause" ? dockerContainerOp(active,x.id,action) : dockerAction(active,x.id,action)), () => setTick(t => t + 1), checkContainer(active,x,()=>setTick(t=>t+1)))
     return { allowsFullSwipe: false, actions: [
       state==="paused" ? <Button title="恢复" tint="systemGreen" action={() => act("unpause", "恢复")} /> :
       state==="running" ? <Button title="停止" tint="systemRed" action={() => act("stop", "停止")} /> : <Button title="启动" tint="systemGreen" action={() => act("start", "启动")} />,
@@ -442,18 +459,18 @@ function DockerPage({ active }: { active: Controller }) {
           <Spacer />
         </HStack>
         <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
-          <BentoStat label="运行中" value={String(ov.running)} color="systemGreen" icon="play.circle" />
-          <BentoStat label="总容器" value={String(ov.containers)} color="systemBlue" icon="shippingbox" />
-          <BentoStat label="镜像" value={String(ov.images)} color="systemOrange" icon="opticaldiscdrive" />
+          <BentoStat label="运行中" value={String(ov.running??"—")} color="systemGreen" icon="play.circle" />
+          <BentoStat label="总容器" value={String(ov.containers??"—")} color="systemBlue" icon="shippingbox" />
+          <BentoStat label="镜像" value={String(ov.images??"—")} color="systemOrange" icon="opticaldiscdrive" />
         </HStack>
       </VStack>
-      <SpecRow icon="cpu" color="systemPurple" title="线程数量" value={String(ov.threads)} />
-      <SpecRow icon="memorychip" color="systemGreen" title="总内存" value={gi(ov.memTotal)} />
+      <SpecRow icon="cpu" color="systemPurple" title="线程数量" value={String(ov.threads??"—")} />
+      <SpecRow icon="memorychip" color="systemGreen" title="总内存" value={ov.memTotal===undefined?"—":gi(ov.memTotal)} />
       <SpecRow icon="folder" color="systemBlue" title="Docker 根目录" value={ov.root || "-"} />
       <SpecRow icon="globe" color="systemTeal" title="索引服务器地址" value={ov.index || "-"} />
       <VStack alignment="leading" spacing={6} padding={{ vertical: 2 }}>
         <HStack spacing={10}><IconBadge icon="arrow.down.circle" color="systemIndigo" size={24} /><Text font={14.5}>Registry 镜像</Text></HStack>
-        {ov.mirrors.length ? ov.mirrors.map(m => <Text key={m} font={12.5} foregroundStyle="secondaryLabel" padding={{ leading: 34 }}>{m}</Text>) : <Text font={12.5} foregroundStyle="secondaryLabel" padding={{ leading: 34 }}>无</Text>}
+        {ov.mirrors?.length ? ov.mirrors.map(m => <Text key={m} font={12.5} foregroundStyle="secondaryLabel" padding={{ leading: 34 }}>{m}</Text>) : <Text font={12.5} foregroundStyle="secondaryLabel" padding={{ leading: 34 }}>{ov.mirrors?"无":"未提供"}</Text>}
       </VStack>
     </Section> : null}
     <Section listRowBackground={panelRowBackground()}><NavigationLink destination={<DockerSettingsPage active={active} />}><SettingsRow icon="slider.horizontal.3" color="systemIndigo" title="Docker 参数" subtitle="日志级别、数据目录与代理配置" /></NavigationLink></Section>
@@ -475,7 +492,7 @@ function DockerPage({ active }: { active: Controller }) {
       </NavigationLink>)}
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>镜像</Text>}>
-      {images?.map(x => <NavigationLink key={x.id} destination={<ImagePage active={active} x={x} onDone={() => setTick(t => t + 1)} />}>
+      {images?.map(x => <NavigationLink key={x.id} destination={<ImagePage active={active} x={x} stale={!!imageError} onDone={() => setTick(t => t + 1)} />}>
         <HStack spacing={12} padding={{ vertical: 3 }}>
           <IconBadge icon="opticaldiscdrive" color={x.containers.length ? "systemBlue" : "systemOrange"} size={30} />
           <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -485,7 +502,7 @@ function DockerPage({ active }: { active: Controller }) {
               <MiniPill text={mib(x.size)} color="systemBlue" />
             </HStack>
             <HStack spacing={6}>
-              <MiniPill text={x.containers.length ? `使用中 · ${x.containers.join(", ")}` : "未使用"} color={x.containers.length ? "systemGreen" : "secondaryLabel"} />
+              <MiniPill text={imageError ? "引用状态未知" : x.containers.length ? `使用中 · ${x.containers.join(", ")}` : "未使用"} color={!imageError && x.containers.length ? "systemGreen" : "secondaryLabel"} />
             </HStack>
           </VStack>
         </HStack>
@@ -498,11 +515,23 @@ const mib = (n: number) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + " GiB
 const when = (ms: number) => { if (!ms) return "-"; const d = new Date(ms), p = (v: number) => String(v).padStart(2, "0"); return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` }
 function Row({ title, value }: { title: string; value: string }) { return <VStack alignment="leading" spacing={3} padding={{ vertical: 2 }}><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">{title}</Text><Text font={14.5} foregroundStyle="label">{value || "-"}</Text></VStack> }
 
-function ImagePage({ active, x, onDone }: { active: Controller; x: DockerImage; onDone: () => void }) {
+function ImagePage({ active, x, stale, onDone }: { active: Controller; x: DockerImage; stale?: boolean; onDone: () => void }) {
   const dismiss = Navigation.useDismiss(), page=useDetailPage()
   const {busy,run}=useDetailAction(active,page)
   const shortId = x.id.replace("sha256:", "").slice(0, 12)
-  const del = (force: boolean) => run(x.tags[0] ?? shortId, `${force ? "强制" : ""}删除镜像；${x.containers.length ? "仍有容器使用它，" : ""}不可恢复。`, () => detailWrite(active,"docker",() => dockerImageRemove(active, x.id, force)), () => { onDone(); dismiss() })
+  const [failed,setFailed]=useState(false)
+  const blocked=stale||failed
+  const verify=async(current:()=>boolean)=>{
+    try {
+      // Do not join a prefetch that might have started before the decision.
+      const matches=(await detailReads.images(active)).filter(item=>item.id===x.id)
+      // Container IDs and corresponding names are already sorted together by ID.
+      const signature=(image:DockerImage)=>JSON.stringify([[...image.tags].sort(),image.containerIds,image.containers])
+      if(matches.length!==1 || signature(matches[0])!==signature(x))
+        throw new Error("镜像标识、标签或容器引用已改变，请返回刷新后重新确认")
+    } catch(e) { if(current())setFailed(true);throw e }
+  }
+  const del = (force: boolean) => !blocked && run([...x.tags,shortId].join(" · "), `${force ? "强制" : ""}删除镜像；${x.containers.length ? `仍有容器使用它（${x.containers.join(", ")}），` : ""}不可恢复。`, () => detailWrite(active,"docker",() => dockerImageRemove(active, x.id, force)), () => { onDone(); dismiss() },verify)
 
   const pageScheme = usePageColorScheme(page)
   return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="镜像" navigationBarTitleDisplayMode="inline">
@@ -514,22 +543,23 @@ function ImagePage({ active, x, onDone }: { active: Controller; x: DockerImage; 
           <HStack spacing={6}>
             <MiniPill text={mib(x.size)} color="systemBlue" />
             <MiniPill text={shortId} />
-            <MiniPill text={x.containers.length ? "使用中" : "未使用"} color={x.containers.length ? "systemGreen" : "secondaryLabel"} />
+            <MiniPill text={blocked ? "引用状态未知" : x.containers.length ? "使用中" : "未使用"} color={!blocked && x.containers.length ? "systemGreen" : "secondaryLabel"} />
           </HStack>
         </VStack>
       </HStack>
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>镜像文件概览</Text>}>
       <Row title="标签" value={x.tags.join("\n")} />
-      <Row title="容器" value={x.containers.join(", ")} />
+      <Row title={blocked ? "容器（上次读取）" : "容器"} value={x.containers.join(", ")} />
       <Row title="大小" value={mib(x.size)} />
       <Row title="创建时间" value={when(x.created)} />
       <Row title="ID" value={shortId} />
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>危险操作</Text>}>
+      {blocked?<Text foregroundStyle="systemOrange">镜像或容器引用未核实，当前为旧快照，请返回刷新。</Text>:null}
       <HStack spacing={10} padding={{ vertical: 4 }}>
-        <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy} action={() => del(false)} />
-        <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy} action={() => del(true)} />
+        <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy || blocked} action={() => del(false)} />
+        <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy || blocked} action={() => del(true)} />
       </HStack>
     </Section>
   </Form>
@@ -540,19 +570,22 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
   const dismiss = Navigation.useDismiss()
   const [tick,setTick]=useState(0)
   const {value:d,error:err}=useRouterDetail(active,`container:${x.id}`,()=>loadContainerDetail(active,x.id),tick,0,page)
-  const [policy,setPolicy]=useState(()=>peekDetail<DockerContainerDetail>(active,`container:${x.id}`)?.policy??""),[orig,setOrig]=useState(policy)
-  const {busy,run}=useDetailAction(active,page)
-  useEffect(()=>{if(d&&policy===orig){setPolicy(d.policy);setOrig(d.policy)}},[d])
-  const op = (effect: string, fn: () => Promise<any>, leave = false) => run(x.name, effect, fn, (_, current) => {
-    if (leave) dismiss(); else setTimeout(() => { if (current()) setTick(t => t + 1) }, 800)
-  })
-  const save = () => run(x.name, `将重启策略改为 ${policy}，不重启容器。`, () => detailWrite(active,"docker",() => saveContainerPolicy(active, x.id, policy)), () => setOrig(policy))
+  const [draft,setDraft]=useState<{base:string;value:string}|null>(null)
+  const {busy,run,edit}=useDetailAction(active,page)
+  const refresh=()=>setTick(t=>t+1)
+  const orig=draft?.base??d?.policy??"", policy=draft?.value??orig
+  const conflict=d && draft && d.policy!==orig
+  const setPolicy=edit((value:string)=>setDraft(value===orig?null:{base:orig,value}))
+  const op = (effect: string, fn: () => Promise<any>, leave = false) => d && !err && run(containerTarget(d), effect, fn, (_, current) => {
+    if (leave) dismiss(); else setTimeout(() => { if (current()) refresh() }, 800)
+  },checkContainer(active,d,refresh))
+  const save = () => d && !err && !conflict && policy!==orig && run(containerTarget(d), `将重启策略从 ${orig} 改为 ${policy}，不重启容器。`, () => detailWrite(active,"docker",() => saveContainerPolicy(active,d.id,policy)), () => setDraft(null),checkContainer(active,d,refresh,orig))
   const state = d && !err ? containerState(d.state,d.paused) : undefined
   const stateColor = state==="paused" ? "systemOrange" : state==="running" ? "systemGreen" : "systemGray"
   const stateLabel = err ? "状态未知" : d?.paused ? "paused" : d?.state || "状态未知"
 
   const pageScheme = usePageColorScheme(page)
-  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={x.name} navigationBarTitleDisplayMode="inline">
+  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={d?.name || x.name} navigationBarTitleDisplayMode="inline">
     {!d&&!err?<Section listRowBackground={panelRowBackground()}><Text foregroundStyle="secondaryLabel">正在读取…</Text></Section>:null}
     {err ? <Section listRowBackground={panelRowBackground()}><Text foregroundStyle="systemRed">{err}</Text></Section> : null}
     {d ? <Section listRowBackground={panelRowBackground()}>
@@ -574,14 +607,14 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
     {d && state ? <Section listRowBackground={panelRowBackground()} header={<Text>快捷控制</Text>}>
       <VStack spacing={8} padding={{ vertical: 4 }}>
         <HStack spacing={8}>
-          <ActionTile title={state==="paused" ? "恢复" : "暂停"} icon={state==="paused" ? "play.fill" : "pause.fill"} color="systemOrange" disabled={busy || (state!=="running" && state!=="paused")} action={() => op(`${state==="paused" ? "恢复" : "暂停"}容器。`, () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, state==="paused" ? "unpause" : "pause")))} />
-          <ActionTile title="重启" icon="arrow.clockwise" color="systemBlue" disabled={busy} action={() => op("重启容器；服务会短暂中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "restart")))} />
-          <ActionTile title="停止" icon="stop.fill" color="systemRed" disabled={busy} action={() => op("停止容器；服务会中断。", () => detailWrite(active,"docker",() => dockerAction(active, x.id, "stop")))} />
+          <ActionTile title={state==="paused" ? "恢复" : "暂停"} icon={state==="paused" ? "play.fill" : "pause.fill"} color="systemOrange" disabled={busy || (state!=="running" && state!=="paused")} action={() => op(`${state==="paused" ? "恢复" : "暂停"}容器。`, () => detailWrite(active,"docker",() => dockerContainerOp(active, d.id, state==="paused" ? "unpause" : "pause")))} />
+          <ActionTile title="重启" icon="arrow.clockwise" color="systemBlue" disabled={busy} action={() => op("重启容器；服务会短暂中断。", () => detailWrite(active,"docker",() => dockerAction(active, d.id, "restart")))} />
+          <ActionTile title="停止" icon="stop.fill" color="systemRed" disabled={busy} action={() => op("停止容器；服务会中断。", () => detailWrite(active,"docker",() => dockerAction(active, d.id, "stop")))} />
         </HStack>
         <HStack spacing={8}>
-          <ActionTile title="强制结束" icon="bolt.slash.fill" color="systemRed" disabled={busy} action={() => op("向容器发送 KILL 信号，立即终止进程。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "kill")))} />
-          <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy} action={() => op("删除容器（需先停止）；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "remove")), true)} />
-          <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy} action={() => op("强制删除容器，即使正在运行；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, x.id, "force-remove")), true)} />
+          <ActionTile title="强制结束" icon="bolt.slash.fill" color="systemRed" disabled={busy} action={() => op("向容器发送 KILL 信号，立即终止进程。", () => detailWrite(active,"docker",() => dockerContainerOp(active, d.id, "kill")))} />
+          <ActionTile title="删除" icon="trash" color="systemRed" disabled={busy} action={() => op("删除容器（需先停止）；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, d.id, "remove")), true)} />
+          <ActionTile title="强制删除" icon="trash.fill" color="systemRed" disabled={busy} action={() => op("强制删除容器，即使正在运行；不可恢复。", () => detailWrite(active,"docker",() => dockerContainerOp(active, d.id, "force-remove")), true)} />
         </HStack>
       </VStack>
     </Section> : null}
@@ -596,10 +629,14 @@ function ContainerPage({ active, x }: { active: Controller; x: DockerContainer }
       <Row title="创建时间" value={when(d.created)} />
     </Section> : null}
     {policy && state ? <Section listRowBackground={panelRowBackground()} header={<Text>参数</Text>} footer={<Text>仅修改重启策略；端口、挂载、环境变量需重建容器，这里不提供。</Text>}>
-      <Picker title="重启策略" pickerStyle="menu" value={policy} onChanged={setPolicy}>
+      {conflict && d ? <VStack alignment="leading">
+        <Text foregroundStyle="systemOrange">{`设备策略已改变（${d.policy||"未知"}），已保留草稿，请重新核对。`}</Text>
+        {d.policy?<Button title="放弃草稿，使用设备策略" disabled={busy} action={()=>setDraft(null)}/>:null}
+      </VStack>:null}
+      <Picker title="重启策略" pickerStyle="menu" value={policy} disabled={busy} onChanged={setPolicy}>
         <Text tag="no">不自动重启</Text><Text tag="always">总是重启</Text><Text tag="unless-stopped">除非手动停止</Text><Text tag="on-failure">失败时重启</Text>
       </Picker>
-      <Button title="保存" disabled={busy || policy === orig} action={save} />
+      <Button title="保存" disabled={busy || !!conflict || policy === orig} action={save} />
     </Section> : null}
   </Form>
 }
@@ -658,7 +695,8 @@ function FrpPage({ active }: { active: Controller }) {
   const [tick,setTick]=useState(0)
   const {value:info,error:err}=useRouterDetail(active,"frp",()=>detailReads.frp(active),tick,0,page)
   const act = (action: "start" | "stop" | "restart", label: string) => {
-    void run("frpc", `${label} frp 客户端；穿透服务会短暂中断。`, () => detailWrite(active,"frp",() => frpAction(active, action)), reload)
+    const impact=action==="stop"?"穿透服务将持续不可用，直至再次启动。":action==="restart"?"穿透服务会短暂中断。":"将按现有配置开启穿透服务。"
+    void run("frpc", `${label} frp 客户端；${impact}`, () => detailWrite(active,"frp",() => frpAction(active, action)), reload)
   }
   const reload = () => setTimeout(() => { if (page.alive && page.visible) setTick(t => t + 1) }, 1500)
 
@@ -733,16 +771,16 @@ function FrpCommonPage({ active, info, onDone }: { active: Controller; info: Frp
   const [base] = useState(() => ({...info.common}))
   const [addr, setAddr] = useState(base.addr), [port, setPort] = useState(base.port), [tls, setTls] = useState(base.tls), [token, setToken] = useState(base.token)
   const page=useDetailPage()
-  const {busy,run}=useDetailAction(active,page)
+  const {busy,run,edit}=useDetailAction(active,page)
   const save = () => run("frpc", "保存服务端参数并重启 frpc；穿透会短暂中断，参数错误会导致断连。", () => detailWrite(active,"frp",() => saveFrpCommon(active, { addr: addr.trim(), port: port.trim(), tls, token: token===base.token?undefined:token.trim() }, base)), () => { onDone(); dismiss() })
 
   const pageScheme = usePageColorScheme(page)
   return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="服务端参数" navigationBarTitleDisplayMode="inline">
-    <Section listRowBackground={panelRowBackground()}>
-      <Field title="服务器地址" value={addr} onChanged={setAddr} />
-      <Field title="服务器端口" value={port} onChanged={setPort} keyboard="numberPad" />
-      <Toggle title="启用 TLS" value={tls} onChanged={setTls} />
-      <Field title="Token" value={token} onChanged={setToken} />
+    <Section listRowBackground={panelRowBackground()} disabled={busy}>
+      <Field title="服务器地址" value={addr} onChanged={edit(setAddr)} />
+      <Field title="服务器端口" value={port} onChanged={edit(setPort)} keyboard="numberPad" />
+      <Toggle title="启用 TLS" value={tls} onChanged={edit(setTls)} />
+      <Field title="Token" value={token} onChanged={edit(setToken)} />
 
     </Section>
     <Section listRowBackground={panelRowBackground()}><Button title="保存" disabled={busy} action={save} /></Section>
@@ -757,17 +795,17 @@ function FrpProxyPage({ active, initial: prop, onDone }: { active: Controller; i
   const [lip, setLip] = useState(parsedLip), [lport, setLport] = useState(parsedLport)
   const [rport, setRport] = useState(initial?.remote ?? "")
   const page=useDetailPage()
-  const {busy,run,submitted}=useDetailAction(active,page,!initial)
+  const {busy,run,edit,submitted}=useDetailAction(active,page,!initial)
   const save = () => run(name || "新规则", `${initial ? "修改" : "添加"}穿透规则并重启 frpc。`, () => detailWrite(active,"frp",() => saveFrpProxy(active, { id: initial?.id, name: name.trim(), type, local_ip: lip.trim(), local_port: lport.trim(), remote_port: rport.trim() }, initial)), () => { onDone(); dismiss() })
 
   const pageScheme = usePageColorScheme(page)
   return <Form onAppear={page.onAppear} onDisappear={page.onDisappear} {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle={initial ? initial.name : "添加规则"} navigationBarTitleDisplayMode="inline">
-    <Section listRowBackground={panelRowBackground()}>
-      <Field title="名称" value={name} onChanged={setName} />
-      <Picker title="类型" pickerStyle="menu" value={type} onChanged={setType}><Text tag="tcp">TCP</Text><Text tag="udp">UDP</Text></Picker>
-      <Field title="本地 IP" value={lip} onChanged={setLip} />
-      <Field title="本地端口" value={lport} onChanged={setLport} keyboard="numberPad" />
-      <Field title="远程端口" value={rport} onChanged={setRport} keyboard="numberPad" />
+    <Section listRowBackground={panelRowBackground()} disabled={busy||!!submitted}>
+      <Field title="名称" value={name} onChanged={edit(setName)} />
+      <Picker title="类型" pickerStyle="menu" value={type} onChanged={edit(setType)}><Text tag="tcp">TCP</Text><Text tag="udp">UDP</Text></Picker>
+      <Field title="本地 IP" value={lip} onChanged={edit(setLip)} />
+      <Field title="本地端口" value={lport} onChanged={edit(setLport)} keyboard="numberPad" />
+      <Field title="远程端口" value={rport} onChanged={edit(setRport)} keyboard="numberPad" />
     </Section>
     <Section listRowBackground={panelRowBackground()}>
       {submitted?<Text foregroundStyle="secondaryLabel">{submitted}</Text>:null}
@@ -803,8 +841,9 @@ function SoftwarePage({ active }: { active: Controller }) {
   const disk=diskData&&diskData.size>0?`${Math.round(diskData.used/diskData.size*100)}% 已用（${mib(diskData.used)} / ${mib(diskData.size)}，剩余 ${mib(diskData.avail)}）`:""
   const verified=installedData && available && !installedError && !availableError
   const updates = verified && available ? upgradablePkgs(installed, available) : []
-  const [latest]=useState<{updates?:Pkg[]}>({})
+  const [latest]=useState<{updates?:Pkg[];installed?:Pkg[]}>({})
   latest.updates=verified?updates:undefined
+  latest.installed=installedError?undefined:installedData
   const installedVersions = new Map<string,string>(), updatesByName = new Map<string, Pkg>()
   if (tab === "available") {
     for (const p of installed) installedVersions.set(p.name,p.version)
@@ -825,17 +864,24 @@ function SoftwarePage({ active }: { active: Controller }) {
   },[tab,available])
   const source = tab === "installed" ? installed : tab === "updates" ? updates : offered
   const shown = filterPkgs(source, q, limit)
-  const run = (title: string, effect: string, fn: (current: () => boolean) => Promise<{ code: number; out: string }>) => perform(title, effect, fn, r => {
-    setLog(`${r.code === 0 ? "成功" : "失败（代码 " + r.code + "）"}\n${r.out}`)
+  const run = (title: string, effect: string, fn: (current: () => boolean) => Promise<{ code: number; out: string }>) => perform(title, effect, async current => {
+    setLog(`${title}：结果待核实`)
+    try { return await fn(current) }
+    catch(e){
+      if(current())setLog(`${title}：${sanitizeErrorText(e)}`)
+      throw e
+    }
+  }, r => {
+    setLog(`${title}：${r.code === 0 ? "成功" : "失败（代码 " + r.code + "）"}\n${r.out}`)
     setTick(t => t + 1)
   })
 
   const upgrade = (expected:Pkg[],all:boolean) => (current:()=>boolean) => detailWrite(active,"software",()=>
     pkgUpgrade(active,expected,all,()=>current()?latest.updates:undefined))
-  const swipeFor = (p: Pkg): any[] => !installedData ? [] : p.installed
-    ? [...(p.upgradeTo ? [<Button title="升级" tint="systemBlue" action={() => run(p.name, `升级 ${p.version} → ${p.upgradeTo}；可能重启相关服务。`, upgrade([p],false))} />] : []),
-       <Button title="卸载" tint="systemRed" action={() => run(p.name, "卸载软件包及其不再需要的依赖；可能导致依赖它的功能失效。", () => detailWrite(active,"software",() => pkgRemove(active, [p.name])))} />]
-    : [<Button title="安装" tint="systemBlue" action={() => run(p.name, "按包名下载安装，实际版本由包管理器决定；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [p.name])))} />]
+  const swipeFor = (p: Pkg): any[] => !installedData || installedError ? [] : p.installed
+    ? [...(p.upgradeTo ? [<Button title="升级" tint="systemBlue" action={() => run(`升级 ${p.name}`, `升级 ${p.version} → ${p.upgradeTo}；可能重启相关服务。`, upgrade([p],false))} />] : []),
+       ...(p.version ? [<Button title="卸载" tint="systemRed" action={() => run(`卸载 ${p.name} ${p.version}`, "卸载软件包及其不再需要的依赖；可能导致依赖它的功能失效。", current => detailWrite(active,"software",() => pkgRemove(active,[p],()=>current()?latest.installed:undefined)))} />] : [])]
+    : [<Button title="安装" tint="systemBlue" action={() => run(`安装 ${p.name}`, "按包名下载安装，实际版本由包管理器决定；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [p.name])))} />]
 
   const diskRatio = diskData && diskData.size > 0 ? diskData.used / diskData.size : 0
   const diskColor = diskRatio >= 0.9 ? "systemRed" : diskRatio >= 0.75 ? "systemOrange" : "systemGreen"
@@ -865,13 +911,13 @@ function SoftwarePage({ active }: { active: Controller }) {
         <IconBadge icon="arrow.triangle.2.circlepath" color="systemBlue" size={24} />
         <Text font={14.5} foregroundStyle="label">软件源索引</Text>
         <Spacer />
-        {updates.length ? <Button accessibilityLabel="升级全部" buttonStyle="plain" disabled={busy} action={() => run(`${updates.length} 个软件包`, "升级全部可更新的软件包；可能重启服务，系统核心包升级有风险。", upgrade(updates,true))}>
+        {updates.length ? <Button accessibilityLabel="升级全部" buttonStyle="plain" disabled={busy} action={() => run(`升级全部 ${updates.length} 个软件包`, "升级全部可更新的软件包；可能重启服务，系统核心包升级有风险。", upgrade(updates,true))}>
           <HStack spacing={4} padding={{ horizontal: 10, vertical: 6 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemRed", 0.12, 0.22)} />}>
             <Image systemName="arrow.up.circle.fill" font={12} fontWeight="semibold" foregroundStyle="systemRed" />
             <Text font={12.5} fontWeight="medium" foregroundStyle="systemRed">{`升级全部 (${updates.length})`}</Text>
           </HStack>
         </Button> : null}
-        <Button accessibilityLabel="更新列表" buttonStyle="plain" disabled={busy} action={() => run("软件源", "刷新软件源索引，需联网，不安装任何软件。", () => detailWrite(active,"software",() => pkgUpdateLists(active)))}>
+        <Button accessibilityLabel="更新列表" buttonStyle="plain" disabled={busy} action={() => run("更新软件源列表", "刷新软件源索引，需联网，不安装任何软件。", () => detailWrite(active,"software",() => pkgUpdateLists(active)))}>
           <HStack spacing={4} padding={{ horizontal: 10, vertical: 6 }} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemBlue", 0.12, 0.22)} />}>
             <Image systemName="arrow.clockwise" font={12} fontWeight="semibold" foregroundStyle="systemBlue" />
             <Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue">更新列表</Text>
@@ -881,7 +927,7 @@ function SoftwarePage({ active }: { active: Controller }) {
       <HStack spacing={10}>
         <IconBadge icon="arrow.down.doc" color="systemIndigo" size={24} />
         <TextField title="软件包名称" value={url} onChanged={setUrl} autocorrectionDisabled textInputAutocapitalization="never" />
-        <Button title="安装" disabled={busy || !url.trim()} action={() => run(url.trim(), "按包名下载安装，实际版本由包管理器决定；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [url.trim()])))} />
+        <Button title="安装" disabled={busy || !url.trim()} action={() => run(`安装 ${url.trim()}`, "按包名下载安装，实际版本由包管理器决定；会改动系统。", () => detailWrite(active,"software",() => pkgInstall(active, [url.trim()])))} />
       </HStack>
     </Section>
     <Section listRowBackground={panelRowBackground()} header={<Text>软件包列表</Text>}>
@@ -930,7 +976,7 @@ function HelpPage({ onVisibility }: { onVisibility?: (open: boolean) => void }) 
       <VStack alignment="leading" spacing={8} padding={{ vertical: 4 }}>
         <HStack spacing={10}><IconBadge icon="exclamationmark.shield" color="systemOrange" size={28} /><Text font={15.5} fontWeight="semibold">安全与网络注意</Text></HStack>
         <Text font={14} foregroundStyle="secondaryLabel">Clash 控制器通过“路由器地址 + 控制器端口”访问，请确认该端口监听在局域网地址，而不是只监听 127.0.0.1。</Text>
-        <Text font={13} foregroundStyle="tertiaryLabel">密码和密钥保存在系统 Keychain 中。</Text>
+        <Text font={13} foregroundStyle="tertiaryLabel">LuCI 与代理内核分别设置 HTTPS，内核端口需要单独支持 TLS。密码和密钥保存在系统 Keychain 中。</Text>
       </VStack>
     </Section>
   </Form>
@@ -947,12 +993,13 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
   const [plugin, setPlugin] = useState<Plugin>(initial?.plugin ?? "openclash")
   const [auto, setAuto] = useState(initial?.auto ?? true)
   const [cport, setCport] = useState(String(initial?.cport ?? 9090))
+  const [chttps, setChttps] = useState(initial?.chttps ?? false)
   const [csecret, setCsecret] = useState(() => initial ? getClashSecret(initial.id) : "")
   const [err, setErr] = useState("")
-  const snapDraft = (d: { name:string;host:string;port:string;https:boolean;username:string;password:string;plugin:Plugin;auto:boolean;cport:string;csecret:string }) => JSON.stringify(d)
+  const snapDraft = (d: { name:string;host:string;port:string;https:boolean;username:string;password:string;plugin:Plugin;auto:boolean;cport:string;chttps:boolean;csecret:string }) => JSON.stringify(d)
   // Keep the latest input synchronously: a return tap need not wait for another render.
   const [entry] = useState(() => {
-    const draft = {name,host,port,https,username,password,plugin,auto,cport,csecret}
+    const draft = {name,host,port,https,username,password,plugin,auto,cport,chttps,csecret}
     return { busy:false, helpOpen:false, visit:0, mounted:true, savedId:initial?.id as string|undefined, savedSnap:initial?snapDraft(draft):"", sceneVis:new SceneVisibility(), draft }
   })
   useEffect(() => {
@@ -965,6 +1012,17 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
   }, [])
   function change<K extends keyof typeof entry.draft>(key:K,set:(value:typeof entry.draft[K])=>void) {
     return (value:typeof entry.draft[K]) => { entry.draft[key]=value;set(value) }
+  }
+  function editHost(value:string) {
+    if (value.length > entry.draft.host.length+1 && (/^https?:\/\//i.test(value.trim()) || /^(?:\[[^\]]+\]|[^:]+):\d+$/.test(value.trim()))) {
+      try {
+        const address=routerAddress(value,entry.draft.https,Number(entry.draft.port))
+        change("https",setHttps)(address.https)
+        change("port",setPort)(String(address.port))
+        value=address.host
+      } catch { /* Validate the complete input on return. */ }
+    }
+    change("host",setHost)(value)
   }
   function toggleHttps(v: boolean) {
     change("https",setHttps)(v)
@@ -982,7 +1040,7 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
     try {
       const existed = !!entry.savedId
       const parsedCport = d.auto ? (Number(d.cport) || 9090) : (/^\d+$/.test(d.cport.trim()) ? Number(d.cport.trim()) : NaN)
-      const c = saveController({ id: entry.savedId, name:d.name, host:d.host, port:/^\d+$/.test(d.port.trim()) ? Number(d.port.trim()) : NaN, https:d.https, username:d.username, plugin:d.plugin, auto:d.auto, cport:parsedCport }, d.password, d.csecret)
+      const c = saveController({ id: entry.savedId, name:d.name, host:d.host, port:/^\d+$/.test(d.port.trim()) ? Number(d.port.trim()) : NaN, https:d.https, username:d.username, plugin:d.plugin, auto:d.auto, cport:parsedCport, chttps:d.chttps }, d.password, d.csecret)
       entry.savedId = c.id; entry.savedSnap = currentSnap
       if(existed){onDone();if(!fromDisappear)dismiss();return}
       try { await loadOverview(c) } catch (e) { await Dialog.alert({ title: "已保存，但连接测试失败", message: msg(e) }); onDone(); if(!fromDisappear)dismiss(); return }
@@ -1012,7 +1070,7 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
     onAppear={showEdit} onDisappear={hideEdit}>
     <Section listRowBackground={panelRowBackground()} header={<Text>基本信息</Text>}>
       <TextField title="名称" value={name} onChanged={change("name",setName)} prompt="例如：家庭路由" />
-      <TextField title="地址" value={host} onChanged={change("host",setHost)} prompt="IP 地址" autocorrectionDisabled textInputAutocapitalization="never" />
+      <TextField title="地址" value={host} onChanged={editHost} prompt="IP、域名或 LuCI 网址" autocorrectionDisabled textInputAutocapitalization="never" />
       <TextField title="端口" value={port} onChanged={change("port",setPort)} prompt="80" keyboardType="numberPad" autocorrectionDisabled textInputAutocapitalization="never" />
       <Toggle title="启用 SSL (HTTPS)" value={https} onChanged={toggleHttps} />
     </Section>
@@ -1024,6 +1082,8 @@ function EditController({ initial, onDone, isHomeSelected }: { initial?: Control
       <Picker title="插件" pickerStyle="segmented" value={plugin} onChanged={(v: string) => change("plugin",setPlugin)(v as Plugin)}>
         {PLUGINS.map(([v, l]) => <Text key={v} tag={v}>{l}</Text>)}
       </Picker>
+      <Toggle title="内核 HTTPS" value={chttps} onChanged={change("chttps",setChttps)} />
+      <Text font={12} foregroundStyle={chttps?"secondaryLabel":"systemOrange"}>{chttps?"内核端口须支持 TLS，失败不会回退到 HTTP。":"内核使用 HTTP 明文传输密钥与数据，仅限可信网络。上方 SSL 开关仅用于 LuCI。"}</Text>
       <Toggle title="自动获取配置" value={auto} onChanged={change("auto",setAuto)} />
       {!auto ? <>
         <TextField title="控制器端口" value={cport} onChanged={change("cport",setCport)} prompt="9090" keyboardType="numberPad" autocorrectionDisabled textInputAutocapitalization="never" />
@@ -1389,8 +1449,8 @@ function SettingsPage({ active, onChanged, isHomeSelected, onOpenMore }: { activ
 }
 
 type RootTab = "home" | "proxies" | "rules" | "connections" | "more"
-function MorePage({ active, version = 0, onChanged, onClose, selected = true }: { active: Controller | null; version?: number; onChanged: () => void; onClose?: () => void; selected?: boolean }) {
-  return <DashboardMorePage selected={selected} active={active} version={version} onChanged={onChanged} onClose={onClose} />
+function MorePage({ active, version = 0, onChanged, onClose, selected = true, isMoreSelected }: { isMoreSelected?: () => boolean; active: Controller | null; version?: number; onChanged: () => void; onClose?: () => void; selected?: boolean }) {
+  return <DashboardMorePage isMoreSelected={isMoreSelected} selected={selected} active={active} version={version} onChanged={onChanged} onClose={onClose} />
 }
 const tabBackground = { visibility: "hidden" as const, bars: ["tabBar" as const] }
 function Root() {
@@ -1412,6 +1472,7 @@ function Root() {
   }, [selection])
   const tab = selection.value
   const isHomeSelected = useMemo(() => () => selection.value === "home", [selection])
+  const isMoreSelected = useMemo(() => () => selection.value === "more", [selection])
   const openMore = useMemo(() => () => selection.setValue("more"), [selection])
   const active = getActive(), bump = () => { setVersion(v => v + 1) }
   const homeSource = active ? overviewSource(active) : ""
@@ -1454,7 +1515,7 @@ function Root() {
     </Tab>
     <Tab key="more" title="更多" systemImage="square.split.2x2" value="more">
       <NavigationStack toolbarBackgroundVisibility={tabBackground} key="more-stack" background="systemGroupedBackground" scrollContentBackground="hidden">
-        <MorePage selected={tab === "more"} onClose={dismiss} key={`more:${tabKey}`} active={active} version={version} onChanged={bump} />
+        <MorePage isMoreSelected={isMoreSelected} selected={tab === "more"} onClose={dismiss} key={`more:${tabKey}`} active={active} version={version} onChanged={bump} />
       </NavigationStack>
     </Tab>
   </TabView>

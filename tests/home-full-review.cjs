@@ -25,10 +25,10 @@ const create=()=>api.saveController({host:device().id+'.invalid',name:'before',p
    const prev=batches;c=api.saveController({...c,...diff},'','');rt.render();await settle();await tick();await tick()
    assert.ok(batches>=prev+2);assert.equal(polls().length,1);assert.doesNotMatch(text(view.render(props(c))),/配置已改变/)
   }
-  const before=batches;pref.saveHeaders('{"X-Test":"one"}');await tick();await tick();assert.ok(batches>before)
+  const before=batches;pref.saveHeaders(c,'luci','{"X-Test":"one"}');await tick();await tick();assert.ok(batches>before)
   const lastHeaders=()=>calls.filter(x=>x.init.body?.startsWith('[')).at(-1).init.headers
-  assert.equal(lastHeaders()['X-Test'],'one');pref.savePreferences({headersEnabled:false});await tick();await tick();assert.equal(lastHeaders()['X-Test'],undefined)
-  assert.equal(polls().length,1);view.close();rt.close();pref.saveHeaders('{}');pref.savePreferences({headersEnabled:true});clean()
+  assert.equal(lastHeaders()['X-Test'],'one');pref.saveHeaders(c,'luci','{"X-Test":"one"}',false);await tick();await tick();assert.equal(lastHeaders()['X-Test'],undefined)
+  assert.equal(polls().length,1);view.close();rt.close();pref.saveHeaders(c,'luci','{}');pref.savePreferences({headersEnabled:true});clean()
  })
  await test('missing WAN skips history; next valid sample uses elapsed time; switching WAN starts a new baseline',async()=>{
   const c=device();active(c);let lost=false,switched=false;rx=12345678;tx=23456789
@@ -43,7 +43,8 @@ const create=()=>api.saveController({host:device().id+'.invalid',name:'before',p
   const rt=owner(app.Root),view=owner(app.OverviewPage);rt.render();await settle();await tick();assert.equal(results.at(-1).connCount,0)
   lost=true;await tick();const missing=results.at(-1);assert.equal(missing.downTotal,undefined);assert.equal(missing.traffic.down,undefined);assert.equal(missing.connCount,undefined);equal(frame(view.render(props(c))).histories.connections,[])
   lost=false;await tick();equal(frame(view.render(props(c))).histories.down,[1000,1000]);assert.equal(results.at(-1).traffic.up,2000)
-  switched=true;now+=61000;await tick();assert.equal(results.at(-1).traffic.down,0);await tick();assert.equal(results.at(-1).traffic.down,1000)
+  switched=true;now+=61000;await tick();assert.equal(results.at(-1).traffic.down,undefined);assert.equal(results.at(-1).downTotal,rx+200000)
+  equal(frame(view.render(props(c))).histories.down,[1000,1000]);await tick();assert.equal(results.at(-1).traffic.down,1000);equal(frame(view.render(props(c))).histories.down,[1000,1000,1000])
   responder=fixture;view.close();rt.close();clean()
  })
  await test('aborted batch cannot mark a healthy controller offline, real errors still can',async()=>{

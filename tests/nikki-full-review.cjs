@@ -48,11 +48,13 @@ function deferLeave(){
   fixture();const p={c:n,kind:'profile'},draw=()=>render(pages.ManagementPage,p)
   draw();await settle();const pick=t=>nodes(t,'Button').find(b=>text(b).includes('Mock subscription')&&b.props.buttonStyle==='plain')
   fail=(o,m)=>o==='uci'&&m==='commit'?{throw:'lost reply'}:null
-  await pick(draw()).props.action();assert.ok(dirty.length);assert.equal(staged.config.profile,'subscription:s1');assert.equal(state.config.profile,'file:local.yaml')
+  const previous=pick(draw());await previous.props.action();assert.ok(dirty.length);assert.equal(staged.config.profile,'subscription:s1');assert.equal(state.config.profile,'file:local.yaml')
   button(trailing(draw().props.toolbar),'刷新').props.action();draw();await settle()
   for(let i=0;i<2;i++){
-   const t=draw();assert.ok(text(t).includes('暂存'));assert.ok(!text(t).includes('使用中'));assert.equal(pick(t).props.disabled,true)
-   await pick(t).props.action();assert.deepEqual(methods(),['set','commit']);unmount()
+   const t=draw();assert.ok(text(t).includes('暂存'));assert.ok(!text(t).includes('使用中'))
+   if(!i){assert.equal(pick(t).props.disabled,true);await pick(t).props.action()}
+   else assert.equal(pick(t),undefined,'uncertain commit evicts cached cards on remount')
+   await previous.props.action();assert.deepEqual(methods(),['set','commit']);unmount()
    if(!i){assert.ok(!text(draw()).includes('使用中'));await settle()}
   }
   dirty=[];staged=null;draw();await settle();assert.ok(text(draw()).includes('使用中'));assert.ok(!text(pick(draw())).includes('使用中'));unmount()
@@ -68,7 +70,7 @@ function deferLeave(){
  await test('09: rule edit and reorder, clean/dirty lock, both event orders, with/without onAppear, canceled gesture then true return',async()=>{
   const clock=deferLeave()
   try{for(const sort of [false,true])for(const changed of [false,true])for(const order of ['hide','inactive'])for(const appear of [false,true]){
-   fixture();const base=await api.loadNikkiManagement(n),p={c:n,base,value:base.rules[0],done(){}}
+   fixture();const base=await api.loadNikkiManagement(n),p={c:n,base,value:base.rules[0],returned:()=>true,done(){}}
    const draw=()=>render(sort?pages.NikkiRuleSort:pages.NikkiRuleEditor,p)
    const edit=()=>sort?button(draw(),'下移').props.action():nodes(draw(),'TextField')[1].props.onChanged('after.example')
    draw();await settle();const t=draw(),before=confirms.length;if(changed)edit()
@@ -107,7 +109,7 @@ function deferLeave(){
 `+owners+String.raw`
  await test('10: failed pop survives native disposal; same object only, explicit edit retries, unchanged recovery never resends',async()=>{
   for(const adding of [false,true]){
-   fixture();const parent=owner(pages.ManagementPage);parent.render({c:n,kind:'subscription'});await parent.flush()
+   fixture();const parent=owner(pages.ManagementPage);parent.render({c:n,kind:'subscription',isMoreSelected:()=>true});await parent.flush()
    const open=()=>{const t=parent.render();(adding?button(t.props.toolbar.topBarTrailing,'添加订阅'):button(t,'编辑')).props.action();return parent.render().props.navigationDestination}
    let slot=owner(pages.NikkiSubscriptionEditor),nav=open(),form=slot.render(nav.content.props);await slot.flush()
    nodes(form,'TextField')[0].props.onChanged('retained');nodes(form,'TextField')[1].props.onChanged('https://draft.invalid/private')
@@ -116,14 +118,14 @@ function deferLeave(){
    assert.ok(!JSON.stringify([...store]).includes('draft.invalid'))
    const other=owner(pages.NikkiSubscriptionEditor);const isolated=other.render({...nav.content.props,c:{...n,id:'other'}});assert.notEqual(nodes(isolated,'TextField')[0].props.value,'retained');other.dispose()
    slot=owner(pages.NikkiSubscriptionEditor);nav=open();form=slot.render(nav.content.props);await slot.flush();assert.ok(text(form).includes('已恢复'));assert.equal(nodes(form,'TextField')[0].props.value,'retained');assert.equal(nodes(form,'TextField')[1].props.value,'https://draft.invalid/private')
-   calls.length=0;await form.props.onDisappear();nav.onChanged(false);assert.equal(writes().length,0)
-   nav=open();form=slot.render(nav.content.props);await slot.flush();nodes(form,'TextField')[0].props.onChanged('retried');await form.props.onDisappear();assert.deepEqual(methods(),[adding?'add':'set','commit'])
+   calls.length=0;nav.onChanged(false);await form.props.onDisappear();assert.equal(writes().length,0)
+   nav=open();form=slot.render(nav.content.props);await slot.flush();nodes(form,'TextField')[0].props.onChanged('retried');nav.onChanged(false);await form.props.onDisappear();assert.deepEqual(methods(),[adding?'add':'set','commit'])
    assert.ok(Object.values(state).some(x=>x.name==='retried'));slot.dispose();parent.dispose()
   }
  })
  await test('10: a different object or remote change never receives the failed draft; discard reveals current server fields',async()=>{
   fixture();state.s2={...state.s1,name:'second','.index':5};const base=await api.loadNikkiManagement(n),slot=owner(pages.NikkiSubscriptionEditor)
-  const t=slot.render({c:n,base,value:base.subscriptions[0],entryKey:'first',done(){}});await slot.flush();nodes(t,'TextField')[0].props.onChanged('local')
+  const t=slot.render({c:n,base,value:base.subscriptions[0],entryKey:'first',returned:()=>true,done(){}});await slot.flush();nodes(t,'TextField')[0].props.onChanged('local')
   fail=(o,m)=>o==='uci'&&m==='set'?{body:{result:[6]}}:null;await t.props.onDisappear();fail=null;state.s1.name='external'
   const fresh=await api.loadNikkiManagement(n),open=(index,entryKey)=>slot.render({c:n,base:fresh,value:fresh.subscriptions[index],entryKey,done(){}})
   assert.equal(nodes(open(1,'second'),'TextField')[0].props.value,'second');await slot.flush();calls.length=0
@@ -133,13 +135,13 @@ function deferLeave(){
  await test('10: reused native owner before timer cannot cancel, retarget, replay or dismiss the first save',async()=>{
   const clock=deferLeave()
   try{for(const same of [true,false]){
-   fixture();state.s2={...state.s1,name:'second','.index':5};const parent=owner(pages.ManagementPage);parent.render({c:n,kind:'subscription'});await parent.flush()
+   fixture();state.s2={...state.s1,name:'second','.index':5};const parent=owner(pages.ManagementPage);parent.render({c:n,kind:'subscription',isMoreSelected:()=>true});await parent.flush()
    const open=i=>{nodes(parent.render(),'Button').filter(x=>x.props.accessibilityLabel==='编辑')[i].props.action();return parent.render().props.navigationDestination}
    const first=open(0),slot=owner(pages.NikkiSubscriptionEditor),form=slot.render(first.content.props);await slot.flush();nodes(form,'TextField')[0].props.onChanged('fast')
    const back=form.props.onDisappear();assert.equal(form.props.onDisappear(),back);first.onChanged(false);const next=open(same?0:1)
    const replacement=slot.render(next.content.props);await slot.flush();replacement.props.onAppear();assert.equal(nodes(replacement,'TextField')[0].props.value,same?'fast':'second');assert.equal(writes().length,0)
    clock.run();await back;assert.equal(state.s1.name,'fast');assert.equal(state.s2.name,'second');assert.equal(parent.render().props.navigationDestination.isPresented,true)
-   const leaving=slot.render().props.onDisappear();clock.run();await leaving;assert.deepEqual(methods(),['set','commit']);slot.dispose();parent.dispose()
+   const leaving=slot.render().props.onDisappear();next.onChanged(false);clock.run();await leaving;assert.deepEqual(methods(),['set','commit']);slot.dispose();parent.dispose()
   }}finally{clock.close()}
  })
  assert.equal(sceneListeners.size,0);process.removeListener('beforeExit',unfinished)

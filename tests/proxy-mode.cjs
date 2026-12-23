@@ -21,7 +21,7 @@ function patches(){return calls.filter(c=>c.init.method==='PATCH')}
     responder=url=>({body:url.endsWith('/configs')?{mode:'direct'}:url.includes('/providers/')?{providers:{}}:{proxies:{}}})
     pages.prefetchProxies(a);await settle()
     const o=owner(pages.ProxyModeControl);let tree=o.render(props(a));assert.equal(picker(tree).props.value,'direct');assert.equal(picker(tree).props.disabled,false);o.dispose()
-    fresh();store.set('dashboard_mode_snapshot_v1',{source:JSON.stringify(a),mode:'global'})
+    fresh();store.set('dashboard_mode_snapshot_v1',{source:JSON.stringify(a)+api.controllerAuthTag(a),mode:'global'})
     const cached=owner(pages.ProxyModeControl);tree=cached.render(props(a));assert.equal(picker(tree).props.value,'global');cached.dispose()
     const other=owner(pages.ProxyModeControl);unsel(other.render(props(b)));other.dispose()
   })

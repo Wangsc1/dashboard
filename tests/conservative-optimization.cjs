@@ -2,7 +2,6 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm')
 let harness = fs.readFileSync(path.join(__dirname, 'run.cjs'), 'utf8').split(';(async () => {')[0]
 harness = harness.replace('export { EditController,', 'export { WrtInterfacesPage, WrtLeasesPage, EditController,')
-harness = harness.replace("if (name === 'settings-ui')", "if (name === 'dashboard-pages') source += '\\nexport { updateAllProviders };';\n  if (name === 'settings-ui')")
 const checks = String.raw`
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 async function settle(){for(let i=0;i<8;i++)await flush()}
@@ -38,17 +37,25 @@ const c={id:'optimization-mock',kind:'openwrt',name:'Mock',url:'http://optimizat
       try{const props={active:c,version:0};render(component,props,true);await settle();assert.ok(text(render(component,props)).includes('temporary failure'));[...intervals.values()].find(t=>t.ms===ms).fn();await settle();const tree=render(component,props);assert.ok(!text(tree).includes('temporary failure'));assert.ok(text(tree).includes(value.name??value.host))}finally{api[loader]=original}
     })
   }
-  await check('provider batch refresh notifies exactly once, including partial failure; skips inline',async()=>{
-    const original=api.updateProvider;let updates=[],notified=0
-    const ps=[{name:'A',vehicleType:'HTTP'},{name:'B',vehicleType:'file'},{name:'inline',vehicleType:'Compatible'}]
+  await check('provider batch refresh reloads exactly once, including partial failure; skips inline',async()=>{
+    const original=responder,active={id:'batch',kind:'clash',url:'https://mock.invalid',name:'Mock'}
+    const draw=()=>render(pages.RulesPage,{active,version:0,selected:true})
+    let providers={A:{vehicleType:'HTTP'},B:{vehicleType:'file'},inline:{vehicleType:'Compatible'}},fail=false
+    let reads=0,updates=[]
     try{
-      api.updateProvider=async(_c,_k,name)=>{updates.push(name)}
-      await pages.updateAllProviders(c,'rules',ps,()=>notified++);assert.equal(notified,1);assert.deepEqual(updates,['A','B'])
-      updates=[];notified=0;const before=alerts.length
-      api.updateProvider=async(_c,_k,name)=>{updates.push(name);if(name==='B')throw Error('mock failure')}
-      await pages.updateAllProviders(c,'rules',ps,()=>notified++);assert.equal(notified,1);assert.equal(alerts.length,before+1)
-      notified=0;await pages.updateAllProviders(c,'rules',[ps[2]],()=>notified++);assert.equal(notified,0)
-    }finally{api.updateProvider=original}
+      responder=(url,init)=>{
+        if(init.method==='PUT'){const name=url.split('/').pop();updates.push(name);return {status:fail&&name==='B'?500:204,text:''}}
+        if(url.endsWith('/providers/rules'))return {body:{providers}}
+        reads++;return {body:{rules:[]}}
+      }
+      unmount();draw();await settle();assert.equal(reads,1)
+      for(fail of [false,true]){
+        updates=[];reads=0;const before=alerts.length
+        const view=draw();if(fail)providers={inline:{vehicleType:'Compatible'}}
+        await view.props.refreshable();assert.deepEqual(updates,['A','B']);assert.equal(reads,1);assert.equal(alerts.length,before+Number(fail))
+      }
+      updates=[];const before=alerts.length;await draw().props.refreshable();assert.deepEqual(updates,[]);assert.equal(alerts.length,before)
+    }finally{responder=original}
   })
   await check('concurrent icon reads share download; failure does not block retry',async()=>{
     pref.clearImageCache();calls.length=0;const pending=deferred(),url='https://icons.invalid/concurrent.png'

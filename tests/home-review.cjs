@@ -57,25 +57,27 @@ async function check(title,fn){
    }finally{api.loadDockerContainers=original;api.loadDockerOverview=info;api.loadDockerImages=images}
  })
  await check('rapid taps start only one destructive operation; late success cannot pop a different page',async()=>{
-   const original=api.dockerImageRemove,dismiss=scripting.Navigation.useDismiss,gate=deferred();let writes=0,done=0,pops=0
+   const original=api.dockerImageRemove,read=api.loadDockerImages,dismiss=scripting.Navigation.useDismiss,gate=deferred();let writes=0,done=0,pops=0,reads=0
    api.dockerImageRemove=()=>{writes++;return gate.promise};scripting.Navigation.useDismiss=()=>()=>{pops++}
    try{
-     const active=fixture('image'),x={id:'sha256:abc',tags:['fixture'],containers:[],size:10}
+     const active=fixture('image'),x={id:'sha256:'+'a'.repeat(64),tags:['fixture'],containers:[],containerIds:[],size:10}
+     api.loadDockerImages=async()=>{reads++;return [x]}
      const t=render(app.ImagePage,{active,x,onDone(){done++}},true);await flush()
      const action=button(t,'删除').props.action,n=confirms.length
      const a=action(),b=action();await flush();t.props.onDisappear();gate.resolve();await Promise.all([a,b])
-     assert.equal(confirms.length-n,1);assert.equal(writes,1);assert.equal(done,0);assert.equal(pops,0)
-   }finally{api.dockerImageRemove=original;scripting.Navigation.useDismiss=dismiss}
+     assert.equal(confirms.length-n,1);assert.equal(reads,2);assert.equal(writes,1);assert.equal(done,0);assert.equal(pops,0)
+   }finally{api.dockerImageRemove=original;api.loadDockerImages=read;scripting.Navigation.useDismiss=dismiss}
  })
  await check('discard a queued confirmation after leaving the destination',async()=>{
-   const original=api.dockerImageRemove,confirm=context.Dialog.confirm,gate=deferred();let writes=0
-   api.dockerImageRemove=async()=>{writes++};context.Dialog.confirm=()=>gate.promise
+   const original=api.dockerImageRemove,read=api.loadDockerImages,confirm=context.Dialog.confirm,gate=deferred();let writes=0,prompts=0
+   api.dockerImageRemove=async()=>{writes++};context.Dialog.confirm=()=>{prompts++;return gate.promise}
    try{
-     const active=fixture('closed'),x={id:'sha256:abcd',tags:['fixture'],containers:[],size:10}
+     const active=fixture('closed'),x={id:'sha256:'+'b'.repeat(64),tags:['fixture'],containers:[],containerIds:[],size:10}
+     api.loadDockerImages=async()=>[x]
      const t=render(app.ImagePage,{active,x,onDone(){}},true);await flush()
-     const result=button(t,'强制删除').props.action();t.props.onDisappear();t.props.onAppear();gate.resolve(true);await result
+     const result=button(t,'强制删除').props.action();await flush();assert.equal(prompts,1);t.props.onDisappear();t.props.onAppear();gate.resolve(true);await result
      assert.equal(writes,0)
-   }finally{api.dockerImageRemove=original;context.Dialog.confirm=confirm}
+   }finally{api.dockerImageRemove=original;api.loadDockerImages=read;context.Dialog.confirm=confirm}
  })
  await check('FRP read-only protocols have no delete swipe; editable protocols retain theirs',()=>{
    const read=details.useRouterDetail
