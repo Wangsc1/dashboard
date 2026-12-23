@@ -21,7 +21,7 @@ function checkContent(scroll,style,mode){
   const body=scroll.props.children[0],steps=body.props.modifiers.steps
   same(steps.map(step=>step[0]),['padding','frame','background'])
   const pad=steps[0][1],frame=steps[1][1],fill=steps[2][1]
-  assert.equal(pad.horizontal,16);assert.equal(pad.bottom??pad.vertical??0,0);assert.ok(pad.top>0)
+  assert.equal(pad.horizontal,16);assert.equal(pad.bottom,20);assert.equal(pad.vertical,undefined);assert.ok(pad.top>0)
   same(frame,{minWidth:0,maxWidth:'infinity'});assert.equal(typeof fill==='string'?fill:fill[mode],style)
   assert.equal(scroll.props.ignoresSafeArea,undefined);assert.equal(scroll.props.safeAreaInset?.bottom,undefined)
 }

@@ -27,7 +27,7 @@ export const HOME_BG = "systemGroupedBackground"
 type BarSurface = typeof HOME_BG | "systemBackground" | `#${string}`
 // Paint the scrolling margins too: the viewport background may end at the native tab bar.
 export function scrollSurface(top:number, fill:typeof HOME_BG | typeof OVERVIEW_BG = HOME_BG) {
-  return modifiers().padding({horizontal:16,top}).frame({minWidth:0,maxWidth:"infinity"}).background(fill)
+  return modifiers().padding({horizontal:16,top,bottom:20}).frame({minWidth:0,maxWidth:"infinity"}).background(fill)
 }
 export function pageBars(scheme: "light" | "dark", style: BarSurface = HOME_BG, editor = false) {
   const bars: "navigationBar"[] = ["navigationBar"]
