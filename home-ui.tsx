@@ -70,7 +70,7 @@ export function UsageBar({ratio,color="systemBlue"}:{ratio:number;color?:string}
   </ZStack>}</GeometryReader>
 }
 
-export const OVERVIEW_BG = {light:"#f2f5fa",dark:"#090f1a"} as const
+export const OVERVIEW_BG = {light:"#f2f5fa",dark:HOME_BG} as const
 const PANEL = {light:"#ffffff",dark:"#151f30"} as const
 const OVERVIEW_RADIUS = 21
 const OVERVIEW_STROKE = {shapeStyle:{light:"rgba(20,41,89,0.10)",dark:"rgba(160,196,255,0.12)"},strokeStyle:{lineWidth:0.5}}
@@ -176,9 +176,10 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
     </ZStack>
   </HomeCard>
 }
+const trafficLines={down:"#47e8ff",up:"#ffb075"}
 const trafficColors={
   light:{surface:"#ffffff",value:"#122039",label:"#53647b",down:"#006e86",up:"#ad4b09"},
-  dark:{surface:"#102544",value:"#ffffff",label:"#b4c6e1",down:"#47e8ff",up:"#ffb075"},
+  dark:{surface:"#102544",value:"#ffffff",label:"#b4c6e1",...trafficLines},
 }
 type Scheme=keyof typeof trafficColors
 type Direction="up"|"down"
@@ -202,7 +203,7 @@ export function TrafficPanel({directions,overview,histories,running,children,sch
   return <VStack spacing={5} alignment="leading" modifiers={cardFrame(CHART_CARD_HEIGHT).background(<RoundedRectangle cornerRadius={24} fill={colors.surface} stroke={OVERVIEW_STROKE}/>)}>
     <Text font={15} fontWeight="semibold" foregroundStyle={colors.value}>速度</Text>
     <HStack spacing={12}>{children}</HStack>
-    <GridPlot samples={a} tone={colors[first]} secondary={b} secondaryTone={both?colors.up:undefined} surface={colors.surface} windowSize={60} plotHeight={74} area running={running}/>
+    <GridPlot samples={a} tone={trafficLines[first]} secondary={b} secondaryTone={both?trafficLines.up:undefined} surface={colors.surface} windowSize={60} plotHeight={74} area running={running}/>
     <HStack spacing={12}>{directions.map(id=>{
       const total=id==="down"?overview?.downTotal:overview?.upTotal
       return <HStack key={id} spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
