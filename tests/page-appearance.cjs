@@ -23,7 +23,7 @@ function checkContent(scroll,style,mode){
   const pad=steps[0][1],frame=steps[1][1],fill=steps[2][1]
   assert.equal(pad.horizontal,16);assert.equal(pad.bottom??pad.vertical??0,0);assert.ok(pad.top>0)
   same(frame,{minWidth:0,maxWidth:'infinity'});assert.equal(typeof fill==='string'?fill:fill[mode],style)
-  assert.equal(scroll.props.safeAreaInset?.bottom,undefined)
+  assert.equal(scroll.props.ignoresSafeArea,undefined);assert.equal(scroll.props.safeAreaInset?.bottom,undefined)
 }
 for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark'],['system','light']]){
   const mode=theme==='system'?system:theme
@@ -34,6 +34,7 @@ for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark']
     const view=render(app.Root,{}),base=tab.props.value==='home'?home.OVERVIEW_BG:home.HOME_BG
     same(view.props.background.props.fill,base);same(tab.props.children[0].props.background,base)
     same(tab.props.children[0].props.toolbarBackgroundVisibility,{visibility:'hidden',bars:['tabBar']});assert.equal(tab.props.children[0].props.tabBarVisibility,undefined)
+    for(const node of [view,tab,tab.props.children[0]])assert.equal(node.props.ignoresSafeArea,undefined)
     same(view.props.background.props.ignoresSafeArea,{regions:'container',edges:'vertical'})
   }
   const seen=new Set()
@@ -43,7 +44,15 @@ for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark']
     const t=render(page,{...props,...extra},true),p=t.props,style=editor?'systemBackground':isHome?home.OVERVIEW_BG[mode]:'systemGroupedBackground'
     const bars=editor?['navigationBar']:['navigationBar','tabBar']
     assert.ok(p.navigationTitle,page.name);same(p.toolbarBackground,{style,bars:['navigationBar']});same(p.toolbarColorScheme,{colorScheme:mode,bars});same(p.toolbarBackgroundVisibility,{visibility:'visible',bars:['navigationBar']})
-    same(p.ignoresSafeArea,{regions:'container',edges:'bottom'});assert.equal(p.safeAreaInset?.bottom,undefined)
+    assert.equal(p.safeAreaInset?.bottom,undefined);assert.equal(p.safeAreaPadding,undefined)
+    if(editor)same(p.ignoresSafeArea,{regions:'container',edges:'bottom'})
+    else assert.equal(p.ignoresSafeArea,undefined,page.name)
+    if(page===pages.MorePage){
+      const list=t.props.children[0],last=list.props.children.at(-1)
+      assert.equal(list.type,'LazyVStack')
+      const choices=nodes(last.props.children.at(-1),ui.Choice)
+      assert.deepEqual(choices.map(n=>n.props.title),['外观模式','默认打开界面'])
+    }
     if(!isHome)assert.equal(p.background,style,page.name)
     if(editor){assert.equal(p.tabBarVisibility,'hidden');assert.equal(p.safeAreaInset,undefined);continue}
     const inset=p.safeAreaInset.top,surface=inset.content.props.background.props
@@ -57,7 +66,7 @@ for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark']
     else checkContent(isHome?nodes(t,'ScrollView')[0]:t,style,mode)
     if(isHome){
       const empty=render(page,{...props,active:null},true)
-      same(empty.props.ignoresSafeArea,{regions:'container',edges:'bottom'});checkContent(empty,style,mode)
+      checkContent(empty,style,mode)
     }
   }
   assert.equal(seen.size,34);console.log(theme+'/'+system+': '+seen.size+' pages, '+(variants.length+1)+' cases')

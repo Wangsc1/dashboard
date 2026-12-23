@@ -36,14 +36,15 @@ export function pageBars(scheme: "light" | "dark", style: BarSurface = HOME_BG, 
     toolbarBackground: { style, bars },
     toolbarBackgroundVisibility: { visibility: "visible" as const, bars },
     toolbarColorScheme: { colorScheme: scheme, bars: colorBars },
-    ignoresSafeArea: { regions: "container" as const, edges: "bottom" as const },
-    ...(!editor ? {
+    ...(editor ? {
+      ignoresSafeArea: { regions: "container" as const, edges: "bottom" as const },
+    } : {
       modifiers: modifiers().background(<RoundedRectangle cornerRadius={0} fill={style} ignoresSafeArea={{regions:"container",edges:"bottom"}}/>),
       safeAreaInset:{top:{spacing:0,content:
       <VStack frame={{minHeight:0.5,maxHeight:0.5,maxWidth:"infinity"}} background={
         <RoundedRectangle cornerRadius={0} fill={style} ignoresSafeArea={{regions:"container",edges:"top"}}/>
       }/>
-    }}} : {}),
+    }}}),
   }
 }
 export const CARD_BG = "secondarySystemGroupedBackground"
