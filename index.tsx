@@ -1,6 +1,6 @@
 import { LuCIEntry, LuCIGroup, loadLuCIMenu } from "./luci-menu"
 import { detailReads, readDetail, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
-import { OVERVIEW_BG, pageBars, HOME_BG, CARD_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
+import { OVERVIEW_BG, pageBars, scrollSurface, HOME_BG, CARD_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
@@ -228,10 +228,10 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, o
     principal: <Text font={17} fontWeight="semibold" overlay={{alignment:"bottom",content:
       <HStack spacing={4} offset={{x:0,y:14}}><Circle fill={statusColor} frame={{ width: 5, height: 5 }} /><Text font={11} foregroundStyle={statusColor}>{statusText}</Text></HStack>
     }}>{active?.name||"OpenWrt 状态"}</Text> }), [active, onSwitch, onClose, statusText, statusColor, isHomeSelected, onOpenMore])
-  if (!active) return <ScrollView {...appearance} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} padding={{ horizontal: 16, top: 20 }}><NoController onDone={onSwitch} isHomeSelected={isHomeSelected} /></VStack></ScrollView>
+  if (!active) return <ScrollView {...appearance} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} modifiers={scrollSurface(20,OVERVIEW_BG)}><NoController onDone={onSwitch} isHomeSelected={isHomeSelected} /></VStack></ScrollView>
   return <VStack {...appearance} spacing={0} navigationTitle={active.name} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}>
     <ScrollView background={OVERVIEW_BG}>
-      <VStack spacing={14} padding={{horizontal:16,top:12}}>
+      <VStack spacing={14} modifiers={scrollSurface(12,OVERVIEW_BG)}>
         {all.length>1?<HomeCard><HStack spacing={8}><HomeBadge icon="server.rack" color="#3485eb"/><Picker title="当前路由器" pickerStyle="menu" value={active.id} onChanged={(v:string)=>{
           try { setActive(v) } catch { void Dialog.alert({message:"切换控制器失败，请检查本地存储后重试"}); return }
           onSwitch()
@@ -1139,7 +1139,7 @@ function HomeLayoutPage() {
   }
   return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline"
     scrollDisabled={drag !== null} onAppear={() => { touch.scene.appear(); touch.visible = true }} onDisappear={() => { if (touch.visible) touch.scene.disappear(Date.now()); touch.visible = false; cancel() }}>
-    <VStack alignment="leading" spacing={9} padding={{horizontal:16,top:18}}>
+    <VStack alignment="leading" spacing={9} modifiers={scrollSurface(18)}>
       <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{horizontal:14}}>排列顺序</Text>
       <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
         {rows.map(({ id, cards }, index) => {

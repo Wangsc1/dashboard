@@ -11,6 +11,20 @@ const roots=[app.OverviewPage,pages.ProxiesPage,pages.RulesPage,pages.Connection
 const children=[...internal.map(k=>app[k]),app.EditController,app.SettingsPage,pages.ProxyNodeDetailPage,pages.ConnectionDetailPage,pages.PhoneExitPage,pages.DNSPage,pages.NikkiManagementPage,pages.NikkiSubscriptionEditor,pages.NikkiRuleEditor,pages.NikkiRuleSort,pages.NikkiFileEditor,ui.KernelConfigPage,ui.LogsPage,logs.LogCenterPage,logs.NikkiLogPage,logs.LiveLogsPage]
 assert.equal(new Set(children).size,29)
 const same=(a,b)=>assert.deepEqual(clone(a),clone(b))
+const variants=[...roots,...children].flatMap(page=>{
+  if(page===logs.NikkiLogPage)return ['app','core','debug'].map(kind=>[page,{kind}])
+  if(page===pages.NikkiManagementPage)return ['profile','subscription','rule'].map(kind=>[page,{kind}])
+  if(page===app.WrtPanelPage)return ['overview','routes','system','startup','mounts','wireless'].map(panel=>[page,{panel,title:panel}])
+  return [[page,{}]]
+})
+function checkContent(scroll,style,mode){
+  const body=scroll.props.children[0],steps=body.props.modifiers.steps
+  same(steps.map(step=>step[0]),['padding','frame','background'])
+  const pad=steps[0][1],frame=steps[1][1],fill=steps[2][1]
+  assert.equal(pad.horizontal,16);assert.equal(pad.bottom??pad.vertical??0,0);assert.ok(pad.top>0)
+  same(frame,{minWidth:0,maxWidth:'infinity'});assert.equal(typeof fill==='string'?fill:fill[mode],style)
+  assert.equal(scroll.props.safeAreaInset?.bottom,undefined)
+}
 for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark'],['system','light']]){
   const mode=theme==='system'?system:theme
   mockColorScheme=system;pref.savePreferences({theme})
@@ -22,10 +36,11 @@ for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark']
     same(tab.props.children[0].props.toolbarBackgroundVisibility,{visibility:'hidden',bars:['tabBar']});assert.equal(tab.props.children[0].props.tabBarVisibility,undefined)
     same(view.props.background.props.ignoresSafeArea,{regions:'container',edges:'vertical'})
   }
-  for(const page of [...roots,...children]){
+  const seen=new Set()
+  for(const [page,extra] of variants){
+    seen.add(page.name)
     const editor=page===pages.NikkiFileEditor,isHome=page===app.OverviewPage
-    const kind=page===logs.NikkiLogPage?'core':'profile'
-    const t=render(page,{...props,kind},true),p=t.props,style=editor?'systemBackground':isHome?home.OVERVIEW_BG[mode]:'systemGroupedBackground'
+    const t=render(page,{...props,...extra},true),p=t.props,style=editor?'systemBackground':isHome?home.OVERVIEW_BG[mode]:'systemGroupedBackground'
     const bars=editor?['navigationBar']:['navigationBar','tabBar']
     assert.ok(p.navigationTitle,page.name);same(p.toolbarBackground,{style,bars:['navigationBar']});same(p.toolbarColorScheme,{colorScheme:mode,bars});same(p.toolbarBackgroundVisibility,{visibility:'visible',bars:['navigationBar']})
     same(p.ignoresSafeArea,{regions:'container',edges:'bottom'});assert.equal(p.safeAreaInset?.bottom,undefined)
@@ -34,16 +49,18 @@ for(const [theme,system] of [['light','dark'],['dark','light'],['system','dark']
     const inset=p.safeAreaInset.top,surface=inset.content.props.background.props
     assert.equal(inset.spacing,0);assert.equal(surface.fill,style);same(surface.ignoresSafeArea,{regions:'container',edges:'top'})
     assert.equal(p.tabBarVisibility,undefined)
-    if(t.type==='ScrollView'||isHome){
-      const scroll=isHome?nodes(t,'ScrollView')[0]:t
-      const pad=scroll.props.children[0].props.padding
-      assert.equal(typeof pad,'object',page.name);assert.equal(pad.bottom??pad.vertical??0,0,page.name);assert.ok(pad.top>0)
-    }
+    const steps=p.modifiers.steps
+    same(steps.map(s=>s[0]),['background']);const layer=steps[0][1]
+    assert.equal(layer.type,'RoundedRectangle');assert.equal(layer.props.fill,style);assert.equal(layer.props.cornerRadius,0)
+    same(layer.props.ignoresSafeArea,{regions:'container',edges:'bottom'})
+    if(t.type==='Form')assert.equal(p.scrollContentBackground,'hidden')
+    else checkContent(isHome?nodes(t,'ScrollView')[0]:t,style,mode)
     if(isHome){
       const empty=render(page,{...props,active:null},true)
-      same(empty.props.ignoresSafeArea,{regions:'container',edges:'bottom'});assert.equal(empty.props.children[0].props.padding.bottom,undefined)
+      same(empty.props.ignoresSafeArea,{regions:'container',edges:'bottom'});checkContent(empty,style,mode)
     }
   }
+  assert.equal(seen.size,34);console.log(theme+'/'+system+': '+seen.size+' pages, '+(variants.length+1)+' cases')
   unmount();assert.equal(calls.length,0)
 }
 console.log('5 tabs and 29 destinations × 4 appearance combinations passed (mock render only)')
