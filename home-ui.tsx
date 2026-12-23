@@ -210,7 +210,7 @@ export function TrafficCard({direction,rate,scheme="light"}:{direction:Direction
   const [amount,unit]=valid?fmtSpeed(rate).split(" "):["--",""]
   const n=Number(amount)
   return <VStack alignment="leading" spacing={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-    <HStack spacing={4} {...(scheme==="light"?{padding:{horizontal:6,vertical:2},background:<RoundedRectangle cornerRadius={6} fill="#334155"/>}:{})}>
+    <HStack spacing={4}>
       <Image systemName={download?"arrow.down":"arrow.up"} font={13} fontWeight="semibold" foregroundStyle={color}/>
       <Text font={12} fontWeight="medium" foregroundStyle={color}>{download?"下载":"上传"}</Text>
     </HStack>

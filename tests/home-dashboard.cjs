@@ -111,7 +111,10 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
        const legend=rate.props.children[0],arrow=nodes(legend,'Image')[0],tone=direction==='down'?grid.tone:grid.secondaryTone
        assert.equal(arrow.props.systemName,'arrow.'+direction);assert.equal(arrow.props.foregroundStyle,tone)
        assert.equal(labels[0].props.foregroundStyle,tone);assert.equal(tone,single.tone)
-       readable(tone,legend.props.background?.props.fill??bg)
+       for(const item of [legend,arrow,labels[0]]){
+         assert.equal(item.props.background,undefined);assert.equal(item.props.padding,undefined);assert.equal(item.props.border,undefined)
+       }
+       if(mode==='dark')readable(tone,bg)
        for(const label of labels.slice(1))readable(label.props.foregroundStyle,bg)
      }
      assert.equal(nodes(card,'Button').length,0);assert.doesNotMatch(text(card),/采样|近 (30|60) 点/)
