@@ -73,7 +73,7 @@ const props=active=>({active,version:0,selected:true})
    assert.equal(method('PUT').length,1);assert.equal(method('DELETE').length,0);assert.equal(calls.filter(x=>x.url.endsWith('/proxies')&&!x.url.includes('/providers/')).length,2)
    assert.equal(cached.now,fail?'':'B');assert.equal(item(t,'A').props.disabled,!!fail)
    if(fail){assert.ok(text(t).includes('未确认'));assert.ok(cached.selectionUnknown);tap();item(t,'A').props.action();await settle();assert.equal(method('PUT').length,1)}
-   else assert.equal(nodes(item(t,'B'),'VStack')[0].props.background.props.fill.light,'#f1f6fe')
+   else assert.equal(nodes(item(t,'B'),'VStack')[0].props.background.props.fill.light,'rgba(52,133,235,0.11)')
    card.close();page.close()
   }
  })
@@ -103,7 +103,7 @@ const props=active=>({active,version:0,selected:true})
    assert.match(text(page.render()),/快照已过期/);assert.doesNotMatch(text(page.render()),/B\/s/)
   }
   assert.match(text(page.render()),/last.invalid/);assert.equal(model.historyFor(c).active.length,0)
-  const view=v=>nodes(page.render(),'Button').find(p=>p.props.key===v).props.action()
+  const view=v=>nodes(page.render(),'Picker').find(p=>p.props.title==='连接视图').props.onChanged(v)
   for(const v of ['group','rank','path','list']){view(v);assert.doesNotMatch(text(page.render()),/B\/s/)}
   button(page.render(),'查看连接详情').props.action();const detail=page.render().props.navigationDestination
   const preview=owner(pages.ConnectionDetailPage),words=text(preview.render(detail.content.props));assert.match(words,/快照已过期/);assert.doesNotMatch(words,/B\/s/);preview.close()

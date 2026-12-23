@@ -9,7 +9,7 @@ async function settle(){for(let i=0;i<100;i++)await Promise.resolve()}
 for(const name of ['prefetchProxies','prefetchRules','prefetchConnections','prefetchMoreVersions'])pages[name]=()=>{}
 const stack=t=>nodes(t,'NavigationStack').find(n=>n.props.key==='connections-stack')
 function declaration(t){const children=stack(t).props.children.filter(Boolean);assert.equal(children.length,1,'connections must exist before native selection/JS reconciliation');assert.equal(children[0].type,pages.ConnectionsPage);return children[0]}
-function shell(t,name){assert.equal(t.type,'ScrollView');assert.equal(t.props.navigationTitle,name);assert.ok(t.props.toolbar.topBarLeading);assert.ok(t.props.toolbar.topBarTrailing);assert.ok(text(t).includes('活动连接'));assert.ok(text(t).includes('已关闭'));assert.ok(nodes(t,'LazyVStack').length)}
+function shell(t,name){assert.equal(t.type,'ScrollView');assert.equal(t.props.navigationTitle,name);assert.ok(t.props.toolbar.topBarLeading);assert.ok(t.props.toolbar.topBarTrailing);assert.ok(text(t).includes('活动中'));assert.ok(text(t).includes('已关闭'));assert.ok(nodes(t,'LazyVStack').length)}
 const device={id:'first-frame',kind:'clash',name:'First frame',url:'http://first-frame.invalid'}
 const conn={id:'first-frame-conn',host:'cached-first-frame.invalid',src:'192.0.2.1:1',dst:'192.0.2.2:443',network:'tcp',rule:'MATCH',chain:'DIRECT',chains:['DIRECT'],up:1,down:2,start:now}
 let reads=0,pending=[]

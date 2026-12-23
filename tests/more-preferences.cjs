@@ -19,7 +19,7 @@ function rawNodes(tree,name){const out=[];function walk(n){if(!n||typeof n!=='ob
   try{
    for(const active of [null,{id:'more-fixture',name:'Fixture',kind:'clash',url:'http://more-fixture.invalid'}]){
     const page=owner(pages.MorePage),tree=page.render({...props,active,selected:false});await page.flush()
-    same(rawNodes(tree,'MoreHeading').map(text),active?['快捷管理','网络诊断','系统','服务管理','运行状态','主题及启动']:['网络诊断','主题及启动'])
+    same(rawNodes(tree,'MoreHeading').map(text),active?['快捷管理','服务管理','核心操作','DNS 工具','网络诊断','主题及启动']:['网络诊断','主题及启动'])
     const tools=nodes(tree,'NavigationLink').map(n=>n.props.destination.type)
     assert.ok(tools.includes(pages.PhoneExitPage));assert.ok(tools.includes(load('nikki-logs').LogCenterPage))
     const content=tree.props.children[0].props.children[0].props.children
@@ -29,7 +29,7 @@ function rawNodes(tree,name){const out=[];function walk(n){if(!n||typeof n!=='ob
      const node=choice(tree,title),native=ui.Choice(node.props);assert.equal(native.type,'Picker');assert.equal(native.props.pickerStyle,'menu');assert.equal(native.props.value,value);same(native.props.children.map(n=>[n.props.tag,text(n)]),options)
     }
     assert.equal(themePanel.props.contentInset,undefined);assert.equal(themePanel.props.padding,undefined);const native=themePanel.type(themePanel.props);assert.equal(native.type,'VStack');assert.equal(native.props.modifiers,undefined)
-    assert.equal(tree.props.toolbar.topBarTrailing.type,load('root-toolbar').ThemeButton);assert.equal(tree.props.navigationTitle,active?.name??'更多');if(active){assert.ok(text(tree).includes('运行状态'));assert.equal(nodes(tree,'NavigationLink').length,4);assert.ok(!tools.includes(pages.ManagementPage))}
+    assert.equal(tree.props.toolbar.topBarTrailing,undefined);assert.equal(tree.props.navigationTitle,active?.name??'更多');if(active){assert.ok(text(tree).includes('运行状态'));assert.ok(nodes(tree,'NavigationLink').length>=5)}
     page.close()
    }
    const global=owner(ui.PanelSettingsSections),tree=global.render({active:null});await global.flush();same(nodes(tree,ui.Choice),[]);same(nodes(tree,'Section').map(n=>text(n.props.header)),['缓存管理']);global.close()

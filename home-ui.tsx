@@ -23,11 +23,10 @@ export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(sh
   useEffect(() => { setResume({ scheme: system }) }, [system])
   return theme === "system" ? resume.scheme : theme
 }
-export const HOME_BG = {light:"#f2f5fa",dark:"#090f1a"} as const
-export const CARD_BG = {light:"#ffffff",dark:"#151f30"} as const
-export const CARD_RADIUS = 21
-export const CARD_STROKE = {shapeStyle:{light:"rgba(20,41,89,0.10)",dark:"rgba(160,196,255,0.12)"},strokeStyle:{lineWidth:0.5}}
-const INK="label",PANEL=CARD_BG
+export const HOME_BG = "systemGroupedBackground"
+export const CARD_BG = "secondarySystemGroupedBackground"
+export const CARD_RADIUS = 18
+export const CARD_STROKE = {shapeStyle:{light:"rgba(60,60,67,0.08)",dark:"rgba(255,255,255,0.09)"},strokeStyle:{lineWidth:0.5}}
 const SYSTEM_HEX:Record<string,string>={
   systemBlue:"#3485eb",systemOrange:"#ff9500",systemGreen:"#22a06b",systemRed:"#ef4444",
   systemPurple:"#9b6be3",systemIndigo:"#5856d6",systemTeal:"#00a8b5",systemGray:"#8e8e93",
@@ -48,14 +47,14 @@ export function IconBadge({icon,color,size=26}:{icon:string;color:string;size?:n
   return <Image systemName={icon} font={Math.round(size*5.2)/10} fontWeight="semibold" foregroundStyle={color as any} frame={{width:size,height:size}} background={<RoundedRectangle cornerRadius={radius} fill={tintSurface(color)}/>}/>
 }
 export function StatusPill({text,color,dot=true}:{text:string;color:string;dot?:boolean}) {
-  return <HStack spacing={5} padding={{horizontal:8,vertical:3}} background={<RoundedRectangle cornerRadius={13} fill={tintSurface(color,0.11,0.22)}/>}>
+  return <HStack spacing={5} padding={{horizontal:8,vertical:3}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface(color,0.11,0.22)}/>}>
     {dot?<Circle fill={color as any} frame={{width:6,height:6}}/>:null}
     <Text font={11} fontWeight="medium" foregroundStyle={color as any} lineLimit={1}>{text}</Text>
   </HStack>
 }
-export function MiniPill({text,color="secondaryLabel"}:{text:string;color?:string}) {
+export function MiniPill({text,color="secondaryLabel",radius=6}:{text:string;color?:string;radius?:number}) {
   const bg=color==="secondaryLabel"?"tertiarySystemFill":tintSurface(color,0.10,0.20)
-  return <Text font={10.5} fontWeight="medium" foregroundStyle={color as any} lineLimit={1} padding={{horizontal:6,vertical:2}} background={<RoundedRectangle cornerRadius={10} fill={bg as any}/>}>{text}</Text>
+  return <Text font={10.5} fontWeight="medium" foregroundStyle={color as any} lineLimit={1} padding={{horizontal:6,vertical:2}} background={<RoundedRectangle cornerRadius={radius} fill={bg as any}/>}>{text}</Text>
 }
 export function BentoStat({label,value,color,icon}:{label:string;value:string;color:string;icon?:string}) {
   return <VStack alignment="leading" spacing={4} modifiers={modifiers().padding({horizontal:10,vertical:10}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
@@ -70,6 +69,12 @@ export function UsageBar({ratio,color="systemBlue"}:{ratio:number;color?:string}
     <RoundedRectangle cornerRadius={4} fill={color as any} frame={{width:Math.max(clamped>0?6:0,proxy.size.width*clamped),height:7}}/>
   </ZStack>}</GeometryReader>
 }
+
+export const OVERVIEW_BG = {light:"#f2f5fa",dark:"#090f1a"} as const
+const PANEL = {light:"#ffffff",dark:"#151f30"} as const
+const OVERVIEW_RADIUS = 21
+const OVERVIEW_STROKE = {shapeStyle:{light:"rgba(20,41,89,0.10)",dark:"rgba(160,196,255,0.12)"},strokeStyle:{lineWidth:0.5}}
+const INK="label"
 declare var Animation: any
 function animationApi(): any {
   try { if (typeof Animation !== "undefined" && Animation) return Animation } catch {}
@@ -94,12 +99,12 @@ export function HomeCard({children,onOpen,fixedHeight}:{children?:any;onOpen?:()
   const sized=fixedHeight!==undefined
     ? modifiers().frame({minWidth:0,maxWidth:"infinity",alignment:"topLeading"}).frame({height:fixedHeight-32,alignment:"topLeading"})
     : modifiers().frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
-  const shell=sized.padding(16).background(<RoundedRectangle cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE}/>)
+  const shell=sized.padding(16).background(<RoundedRectangle cornerRadius={OVERVIEW_RADIUS} fill={PANEL} stroke={OVERVIEW_STROKE}/>)
   // Native hit plane ABOVE the native chart, sized after card padding/background.
   // A clear fill plus explicit contentShape includes chart, numbers and empty space.
   // Only tappable cards get this plane; a tap recognizer does not add a drag handler.
   return <VStack alignment="leading" spacing={fixedHeight!==undefined?0:12} foregroundStyle={INK} font={13}
-    modifiers={onOpen?shell.overlay(<RoundedRectangle cornerRadius={CARD_RADIUS} fill="clear" contentShape="rect" onTapGesture={onOpen}/>):shell}>{children}</VStack>
+    modifiers={onOpen?shell.overlay(<RoundedRectangle cornerRadius={OVERVIEW_RADIUS} fill="clear" contentShape="rect" onTapGesture={onOpen}/>):shell}>{children}</VStack>
 }
 export function MetricNumber({value,unit="",pointSize=16,tone="label",digits=0,running:_running=true}:{running?:boolean;value?:number;unit?:string;pointSize?:number;tone?:any;digits?:number}) {
   const shown=value===undefined||!Number.isFinite(value)?"--":value.toFixed(digits)
@@ -188,7 +193,7 @@ export function TrafficPanel({directions,overview,histories,running,children}:{d
   const first=directions.includes("down")?"down":"up",both=directions.length===2
   const a=histories[first],b=both?histories.up:undefined
   const count=Math.min(short?30:60,Math.max(a.length,b?.length??0))
-  return <VStack spacing={7} alignment="leading" modifiers={modifiers().padding({horizontal:16,vertical:14}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={24} fill={NIGHT} stroke={CARD_STROKE}/>)}>
+  return <VStack spacing={7} alignment="leading" modifiers={modifiers().padding({horizontal:16,vertical:14}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={24} fill={NIGHT} stroke={OVERVIEW_STROKE}/>)}>
     <HStack spacing={8}><Text font={15} fontWeight="semibold" foregroundStyle="#ffffff">实时速率</Text>
       <Text font={11} foregroundStyle="#b4c6e1">{count?`${count} 个采样点`:"等待采样"}</Text><Spacer/>
       <Button buttonStyle="plain" accessibilityLabel="切换曲线范围" action={()=>setShort(v=>!v)}>
@@ -243,7 +248,7 @@ export function RamCard({w}:{w?:WrtInfo}) {
   const total=w?.memTotal&&w.memTotal>0?w.memTotal:undefined,used=total===undefined||w?.memFree===undefined?undefined:Math.max(0,total-w.memFree),fraction=total&&used!==undefined?used/total:undefined
   const tone=usageTone(fraction,"#9b6be3")
   const percent=(fraction??NaN)*100
-  return <CompactMetricCard heading="内存" icon="memorychip" iconColor="#9b6be3" trailing={<MiniPill text={`${Number.isFinite(percent)?percent.toFixed(0):'--'}%`} color={tone}/>}
+  return <CompactMetricCard heading="内存" icon="memorychip" iconColor="#9b6be3" trailing={<MiniPill radius={10} text={`${Number.isFinite(percent)?percent.toFixed(0):'--'}%`} color={tone}/>}
     bars={<CapacityBars fraction={fraction} tone={tone}/>}
     footer={<HStack spacing={8} alignment="top"><MetricFooterValue value={used===undefined?'--':fmtBytes(used)} caption="已用" valueEdge="leading"/><MetricFooterValue value={total===undefined?'--':fmtBytes(total)} caption="总计" valueEdge="trailing"/></HStack>}/>
 }
@@ -255,7 +260,7 @@ export function LoadCard({w}:{w?:WrtInfo}) {
   const cores=w?.cpus?.filter(c=>c.id!=='cpu').length
   const values=[0,1,2].map(i=>w?.load[i]),tones=LOAD_TONES[scheme]
   return <CompactMetricCard heading="负载" icon="speedometer" iconColor="#d97706"
-    trailing={cores?<MiniPill text={`${cores}核`} color="systemOrange"/>:null}
+    trailing={cores?<MiniPill radius={10} text={`${cores}核`} color="systemOrange"/>:null}
     bars={<HStack spacing={8}>{values.map((value,i)=><LoadBars key={String(i)} fraction={cores&&value!==undefined?value/cores:undefined} tone={tones[i]}/>)}</HStack>}
     footer={<HStack spacing={8} alignment="top">{values.map((value,i)=><MetricFooterValue key={String(i)} value={value===undefined||!Number.isFinite(value)?'--':value.toFixed(2)} caption={`${[1,5,15][i]}分钟`}/>)}</HStack>}/>
 }
@@ -331,7 +336,7 @@ export function HomeDashboard({ overview, histories, running, cpuFlipped = false
     }
     if(device(row)&&device(rows[i-1]?.row))return null
     const visible=device(row)&&device(rows[i+1]?.row)?[...ids,...rows[i+1].ids]:ids
-    const backing=<HStack spacing={12}>{visible.map(id=><RoundedRectangle key={id} cornerRadius={CARD_RADIUS} fill={PANEL} stroke={CARD_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>)}</HStack>
+    const backing=<HStack spacing={12}>{visible.map(id=><RoundedRectangle key={id} cornerRadius={OVERVIEW_RADIUS} fill={PANEL} stroke={OVERVIEW_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>)}</HStack>
     return <HStack key={row} spacing={12} alignment="top" background={backing}>{visible.map(card)}</HStack>
   })
   if(at>=0)content.splice(at,0,title)

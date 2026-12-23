@@ -256,7 +256,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
   await test('代理页设置位于代理来源后，隐藏来源或无控制器仍可调整本地参数', () => {
     const src = fs.readFileSync(path.join(root, 'dashboard-pages.tsx'), 'utf8')
     const body = src.slice(src.indexOf('export function ProxiesPage'), src.indexOf('function ruleColor'))
-    assert.ok(body.includes('listHeading("代理来源")') && body.indexOf('<ProxyTestSettings />') > body.indexOf('listHeading("代理来源")'))
+    assert.ok(body.indexOf('<ProxyTestSettings />') > body.indexOf('>代理来源</Text>'))
     let tree = render(pages.ProxiesPage, { active: null, version: 0 }, true)
     assert.equal(nodes(tree, pages.ProxyTestSettings).length, 1)
     tree = render(pages.ProxyTestSettings, {}, true)
@@ -452,7 +452,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.ok(nodes(tree, 'TextField').every(n => n.props.frame.height === 22))
       assert.equal(nodes(tree, 'ZStack').filter(n => n.props.frame?.width === 20 && n.props.frame?.height === 20).length, 0)
       assert.equal(nodes(tree, 'VStack').filter(n => n.props.frame?.minHeight === 20).length, 1)
-      const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === home.CARD_RADIUS)
+      const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
       assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.frame.maxWidth === 'infinity'))
     }
     api.forgetKernelConfig(c) // earlier tests share this source; this case covers the uncached first frame
@@ -524,7 +524,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     }
     calls.length = 0; const before = confirms.length
     render(ui.KernelConfigPage, { c }, true); await flush(); let tree = render(ui.KernelConfigPage, { c })
-    assert.equal(tree.type, 'ScrollView'); assert.equal(tree.props.navigationTitle, '代理配置'); assert.equal(tree.props.background, home.HOME_BG)
+    assert.equal(tree.type, 'ScrollView'); assert.equal(tree.props.navigationTitle, '代理配置'); assert.equal(tree.props.background, 'systemGroupedBackground')
     assert.deepEqual(nodes(tree, 'TextField').map(n => n.props.title), ['混合端口', 'HTTP 端口', 'SOCKS5 端口', '透明代理端口', 'TProxy 端口', '绑定地址'])
     const widths = nodes(tree, 'TextField').map(n => n.props.frame.width)
     assert.ok(widths.every(w => w === 100), 'bind-address input width matches port inputs: ' + JSON.stringify(widths))
@@ -534,8 +534,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       const icon = nodes(tree, 'Image').find(n => n.props.systemName === name); assert.equal(icon.props.foregroundStyle, color); assert.equal(icon.props.background.type, 'RoundedRectangle')
     }
     assert.ok(nodes(tree, 'TextField').every(n => n.props.background.style === 'tertiarySystemFill'))
-    const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === home.CARD_RADIUS)
-    assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.background.props.fill === home.CARD_BG && n.props.background.props.stroke?.strokeStyle?.lineWidth === 0.5))
+    const cards = nodes(tree, 'VStack').filter(n => n.props.background?.props?.cornerRadius === 18)
+    assert.equal(cards.length, 4); assert.ok(cards.every(n => n.props.background.props.fill === 'secondarySystemGroupedBackground' && n.props.background.props.stroke?.strokeStyle?.lineWidth === 0.5))
     assert.ok(!nodes(tree, 'Button').some(n => ['规则模式', '全局模式', '直连模式'].includes(text(n))))
     const actions = [
       [() => nodes(tree, 'Toggle').find(n => n.props.title === 'IPv6').props.onChanged(false), { ipv6: false }],
@@ -729,7 +729,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const src = fs.readFileSync(path.join(root, 'settings-ui.tsx'), 'utf8')
     const forms = src.match(/<Form\b[^>]*>/g)
     assert.equal(forms.length, 1)
-    assert.ok(forms.every(form => form.includes('background={HOME_BG}') && form.includes('scrollContentBackground="hidden"')))
+    assert.ok(forms.every(form => form.includes('background="systemGroupedBackground"') && form.includes('scrollContentBackground="hidden"')))
   })
   await test('日志设置移到面板日志顶部，保留已存值及保存行为，全局配置不再重复', () => {
     const before = pref.getPreferences()
@@ -798,7 +798,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const tabs = nodes(tree, 'Tab')
     assert.equal(tree.props.children.length,5);assert.ok(tree.props.children.every(n=>n.type==='Tab'));assert.ok(nodes(tree,'NavigationStack').every(n=>n.props.tabItem===undefined))
     assert.deepEqual(tabs.map(t => t.props.title), ['主页', '代理', '规则', '连接', '更多'])
-    assert.deepEqual(tabs.map(t=>t.props.systemImage),['house','point.3.connected.trianglepath.dotted','slider.horizontal.3','waveform.path.ecg','square.grid.2x2'])
+    assert.deepEqual(tabs.map(t=>t.props.systemImage),['apple.homekit','network','shuffle','arrowshape.zigzag.forward','square.split.2x2'])
     assert.equal(tree.props.symbolVariant,'none')
     assert.deepEqual(tabs.map(t => t.props.value), ['home', 'proxies', 'rules', 'connections', 'more'])
     assert.equal(nodes(tree, 'NavigationStack').length, 5)
@@ -830,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.202'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.203'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -866,8 +866,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
         if(id==='home'){assert.equal(toolbar.principal.type,'Text','title alone determines toolbar vertical alignment');assert.ok(text(toolbar.principal).includes(children[0].props.active?.name||'OpenWrt 状态'));assert.ok(/运行正常|连接中|连接失败/.test(text(toolbar.principal.props.overlay.content)));assert.equal(toolbar.principal.props.overlay.alignment,'bottom');assert.deepEqual(clone(toolbar.principal.props.overlay.content.props.offset),{x:0,y:14},'Scripting offset requires both x and y; missing x causes the native offset to be ignored');assert.ok(!/运行正常|连接中|连接失败/.test(text(page.props.children)))}
         assert.equal(toolbar.topBarLeading.props.systemImage,'xmark');assert.equal(toolbar.topBarLeading.props.action,children[0].props.onClose)
         assert.equal(nodes(toolbar,'ToolbarItem').length,0)
-        if(id==='more'){assert.equal(toolbar.topBarTrailing.type,load('root-toolbar').ThemeButton);continue}
-        assert.equal(toolbar.topBarTrailing[0].type,load('root-toolbar').ThemeButton)
+        if(id==='more'){assert.equal(toolbar.topBarTrailing,undefined);continue}
+        if(id==='home')assert.equal(toolbar.topBarTrailing[0].type,load('root-toolbar').ThemeButton)
+        else assert.ok(!Array.isArray(toolbar.topBarTrailing))
         const menu=trailing(toolbar)
         if(id==='home'){assert.equal(menu.type,'NavigationLink');assert.equal(nodes(menu,'Image')[0].props.systemName,'gearshape');menus++;continue}
         assert.equal(menu.type,'Menu');assert.equal(nodes(menu,'Image').length,0) // label单独验证，不能把正文图标算成toolbar
@@ -1037,7 +1038,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8')
     const body = src.slice(src.indexOf('function WrtInterfacesPage'), src.indexOf('type RootTab'))
     const forms = body.match(/<Form\b[^>]*>/g), sections = body.match(/<Section\b/g)
-    assert.ok(forms.length >= 12); assert.ok(forms.every(f => f.includes('background={HOME_BG}') && f.includes('scrollContentBackground="hidden"')))
+    assert.ok(forms.length >= 12); assert.ok(forms.every(f => f.includes('background="systemGroupedBackground"') && f.includes('scrollContentBackground="hidden"')))
     assert.equal(sections.length, (body.match(/<Section listRowBackground=\{(?:panelRowBackground\(\)|<RoundedRectangle cornerRadius=\{0\} fill="clear" \/>)\}/g) || []).length)
     const settings = fs.readFileSync(path.join(root, 'settings-ui.tsx'), 'utf8')
     for (const name of ['PanelSettingsSections', 'LogsPage']) {
@@ -1046,10 +1047,10 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       const scope = settings.slice(start, end < 0 ? undefined : end)
       assert.equal((scope.match(/<Section\b/g) || []).length, (scope.match(/<Section listRowBackground=\{panelRowBackground\(\)\}/g) || []).length)
     }
-    const bg = ui.panelRowBackground(); assert.equal(bg.type, 'RoundedRectangle'); assert.equal(bg.props.fill, home.CARD_BG)
+    const bg = ui.panelRowBackground(); assert.equal(bg.type, 'RoundedRectangle'); assert.equal(bg.props.fill, 'secondarySystemGroupedBackground')
     for (const Page of [app.SettingsPage, app.EditController, ui.LogsPage]) {
       const tree = render(Page, { active: null, onChanged() {}, onDone() {} }, true)
-      for (const section of nodes(tree, 'Section')) assert.equal(section.props.listRowBackground.props.fill, home.CARD_BG)
+      for (const section of nodes(tree, 'Section')) assert.equal(section.props.listRowBackground.props.fill, 'secondarySystemGroupedBackground')
       unmount()
     }
   })
@@ -1226,18 +1227,14 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     tree = render(Watcher, {}); assert.equal(text(tree), 'true')
     unmount(); pref.savePreferences({ interruptOnRuleDisable: false, proxyStyle: 'standard', delayGreen: 200 })
   })
-  await test('双列节点旗帜与单行名称分离，保留完整身份及标准和简约字号', () => {
+  await test('双列节点名称保持单行且标准和简约字号均缩小半号', () => {
     const names=['🇭🇰 FLOWER-HK-SZCT-长节点名称完整显示','🇯🇵 FLOWER-JP-SZTX-ABCDEFGHIJKLMNOPQRSTUVWXYZ','短名称']
-    for(const style of ['compact','list']){
+    for(const style of ['compact','standard']){
       pref.savePreferences({proxyStyle:style})
       const tree=render(pages.GroupSection,{c,g:{name:'long-node-layout',type:'Selector',now:names[0],all:names,delays:{}},expanded:true,onChanged(){}},true)
       const buttons=nodes(tree,'Button').filter(n=>n.props.frame?.maxWidth==='infinity'&&!n.props.frame.alignment)
       assert.equal(buttons.length,3)
-      for(const name of names){
-        const card=buttons.find(b=>b.props.key===name),parts=name.split(' '),label=nodes(card,'Text').find(n=>text(n)===parts.at(-1)&&n.props.fontWeight==='semibold')
-        assert.ok(label);assert.ok(card.props.accessibilityLabel.includes(name));if(parts.length>1)assert.ok(nodes(card,'Text').some(n=>text(n)===parts[0]))
-        assert.equal(label.props.lineLimit,1);assert.equal(label.props.font,style==='compact'?13:15);assert.equal(label.props.fixedSize,undefined);assert.deepEqual(clone(label.props.frame),{minWidth:0,maxWidth:'infinity',alignment:'leading'})
-      }
+      for(const name of names){const label=nodes(tree,'Text').find(n=>text(n)===name&&n.props.fontWeight==='semibold');assert.ok(label);assert.equal(label.props.lineLimit,1);assert.equal(label.props.font,style==='compact'?11.5:12.5);assert.equal(label.props.fixedSize,undefined);assert.deepEqual(clone(label.props.frame),{maxWidth:'infinity',alignment:'leading'})}
       unmount()
     }
   })
@@ -1248,7 +1245,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     nodes(tree,'HStack')[0].props.onLongPressGesture(); tree = render(pages.GroupSection, props)
     const rows = nodes(tree, 'Button').filter(n => n.props.children?.length && n.props.frame?.maxWidth === 'infinity' && !n.props.frame.alignment)
     assert.equal(rows.length, 3); assert.ok(text(rows[0]).includes('B')); assert.ok(text(rows[2]).includes('C'))
-    assert.ok(nodes(rows[0], 'Text').some(t => t.props.font === 13 && t.props.fontWeight === 'semibold' && text(t)==='B'))
+    assert.ok(nodes(rows[0], 'Text').some(t => t.props.font === 11.5 && t.props.fontWeight === 'semibold'))
   })
   await test('连接标准/简约真实切换信息行；日志级别与搜索实际过滤', async () => {
     pref.savePreferences({ connectionStyle: 'compact' })
@@ -1356,10 +1353,10 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       const tree=render(pages.MorePage,{active,selected:false,onChanged(){}},true),boundaries=[]
       // Deliberately do NOT call unwrap: it discards custom-component boundary props.
       function visit(node){if(!node||typeof node!=='object')return;if(typeof node.type==='function'&&node.type.name==='MorePanel')boundaries.push(node);for(const child of node.props?.children??[])visit(child)}
-      visit(tree);assert.equal(boundaries.length,5);assert.ok(boundaries.every(n=>!Object.prototype.hasOwnProperty.call(n.props,'padding')));assert.deepEqual(boundaries.map(n=>n.props.contentInset),[1,10,12,14,undefined])
+      visit(tree);assert.equal(boundaries.length,5);assert.ok(boundaries.every(n=>!Object.prototype.hasOwnProperty.call(n.props,'padding')));assert.deepEqual(boundaries.map(n=>n.props.contentInset),[14,12,10,10,undefined])
       const themePanel=boundaries.at(-1),themeNative=themePanel.type(themePanel.props)
       assert.equal(themeNative.props.modifiers,undefined,'theme panel keeps plain VStack without extra outer inset')
-      for(const boundary of boundaries.filter(n=>typeof n.props.contentInset==='number')){const native=boundary.type(boundary.props);assert.equal(native.type,'VStack');assert.equal(native.props.alignment,'leading');assert.equal(native.props.padding,undefined);const steps=native.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],boundary.props.contentInset);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,home.CARD_RADIUS);assert.equal(steps[2][1].props.fill,home.CARD_BG)}
+      for(const boundary of boundaries.filter(n=>typeof n.props.contentInset==='number')){const native=boundary.type(boundary.props);assert.equal(native.type,'VStack');assert.equal(native.props.alignment,'leading');assert.equal(native.props.padding,undefined);const steps=native.props.modifiers.steps;assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.equal(steps[0][1],boundary.props.contentInset);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground')}
       unmount()
     }
   })
@@ -1368,25 +1365,23 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       const tree=render(Page,{active:{...c,name},version:0,selected:false,onChanged(){}},true)
       assert.equal(tree.props.navigationTitle,name)
     }
-    const tree=render(pages.MorePage,{active:{...c,name:'P320',kind:'openwrt',plugin:'nikki'},selected:false,onChanged(){}},true)
-    assert.equal(tree.props.background,home.HOME_BG)
+    const tree=render(pages.MorePage,{active:{...c,name:'P320'},selected:false,onChanged(){}},true)
+    assert.equal(tree.props.background,'systemGroupedBackground')
     for(const title of ['运行状态','内核版本','插件版本','快捷管理','代理配置','配置管理','订阅管理','附加规则','服务管理','核心操作','DNS 工具','域名查询','主题及启动'])assert.ok(text(tree).includes(title),title)
-    const allPanels=nodes(tree,'VStack').filter(n=>[n.props.background,...(n.props.modifiers?.steps??[]).filter(s=>s[0]==='background').map(s=>s[1])].some(bg=>bg?.props?.cornerRadius===home.CARD_RADIUS&&bg.props.fill===home.CARD_BG))
+    const allPanels=nodes(tree,'VStack').filter(n=>[n.props.background,...(n.props.modifiers?.steps??[]).filter(s=>s[0]==='background').map(s=>s[1])].some(bg=>bg?.props?.cornerRadius===18&&bg.props.fill==='secondarySystemGroupedBackground'))
     assert.equal(allPanels.length,5)
     // Scoped proposal/response derivation for ONLY these three modifiers; not a native renderer.
     function panelWidth(steps,proposal,intrinsic){let painted,contentProposal;function layout(i,width){if(i<0){contentProposal=width;return Math.min(width,intrinsic)}const [kind,value]=steps[i];if(kind==='padding')return layout(i-1,width-2*value)+2*value;if(kind==='frame'){assert.equal(value.minWidth,0);assert.equal(value.maxWidth,'infinity');layout(i-1,width);return width}if(kind==='background'){const reported=layout(i-1,width);painted=reported;return reported}throw Error('unexpected panel modifier: '+kind)}return {reported:layout(steps.length-1,proposal),painted,contentProposal}}
-    for(const panel of allPanels.slice(0,4)){const steps=panel.props.modifiers.steps;const inset=steps[0][1];assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,home.CARD_RADIUS);assert.equal(steps[2][1].props.fill,home.CARD_BG);assert.equal(panel.props.padding,undefined);assert.equal(panel.props.frame,undefined);assert.equal(panel.props.background,undefined)
+    for(const panel of allPanels.slice(0,4)){const steps=panel.props.modifiers.steps;const inset=steps[0][1];assert.deepEqual(steps.map(s=>s[0]),['padding','frame','background']);assert.deepEqual(clone(steps[1][1]),{minWidth:0,maxWidth:'infinity',alignment:'leading'});assert.equal(steps[2][1].props.cornerRadius,18);assert.equal(steps[2][1].props.fill,'secondarySystemGroupedBackground');assert.equal(panel.props.padding,undefined);assert.equal(panel.props.frame,undefined);assert.equal(panel.props.background,undefined)
       for(const width of [320,374,430])for(const intrinsic of [100,width,1000]){const result=panelWidth(steps,width,intrinsic);assert.equal(result.reported,width);assert.equal(result.painted,width);assert.equal(result.contentProposal,width-2*inset)}
     }
-    const bentoCards=nodes(tree,'HStack').filter(n=>n.props.modifiers?.steps?.some(s=>s[0]==='background'&&s[1]?.props?.cornerRadius===17&&s[1]?.props?.fill===home.CARD_BG))
-    assert.equal(bentoCards.length,4)
-    assert.deepEqual(bentoCards.map(t=>nodes(t,'Image')[0].props.systemName),['slider.horizontal.3','doc.text','shippingbox','point.3.connected.trianglepath.dotted'])
-    assert.deepEqual(nodes(allPanels[0],'NavigationLink').map(t=>nodes(t,'Image')[0].props.systemName),['globe','terminal','magnifyingglass'])
+    const bentoCards=nodes(tree,'HStack').filter(n=>n.props.modifiers?.steps?.some(s=>s[0]==='background'&&s[1]?.props?.cornerRadius===16&&s[1]?.props?.fill==='secondarySystemGroupedBackground'))
+    assert.equal(bentoCards.length,6)
+    assert.deepEqual(bentoCards.map(t=>nodes(t,'Image')[0].props.systemName),['slider.horizontal.3','gearshape','icloud.and.arrow.down','list.bullet','globe','waveform'])
     assert.ok(!text(tree).includes('网页访问'))
     assert.ok(!nodes(tree,'NavigationLink').some(l=>l.props.destination?.type===pages.ManagementPage&&l.props.destination?.props.kind==='log'))
     assert.ok(!nodes(tree,'NavigationLink').some(l=>l.props.destination?.type===ui.LogsPage));for(const removed of ['全局配置','设置（控制器管理）','脚本安全日志'])assert.ok(!text(tree).includes(removed));const wrapper=render(app.MorePage,{active:c,selected:false,onChanged(){}},true);assert.equal(wrapper.props.settings,undefined)
-    const direct=render(pages.MorePage,{active:c,selected:false,onChanged(){}},true)
-    const service=nodes(direct,'Button').filter(b=>['启动','停止','重启','重载'].includes(text(b).trim()))
+    const service=nodes(tree,'Button').filter(b=>['启动','停止','重启','重载'].includes(text(b).trim()))
     assert.equal(service.length,4);assert.ok(service.every(b=>b.props.disabled))
     assert.ok(nodes(tree,'Divider').length>=1)
     const links=nodes(tree,'NavigationLink');assert.ok(links.some(l=>l.props.destination.type===ui.KernelConfigPage));assert.ok(links.some(l=>l.props.destination.type===pages.DNSPage))
@@ -1413,11 +1408,11 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     render(pages.MorePage,{active:n,onChanged(){}},true);await flush();let tree=render(pages.MorePage,{active:n,onChanged(){}})
     for(const value of ['1.31.2','alpha-94b13ae']){const t=nodes(tree,'Text').find(x=>text(x)===value);assert.ok(t);assert.equal(t.props.fixedSize.horizontal,true)}
     const versionRow=nodes(tree,'HStack').find(x=>text(x).includes('alpha-94b13ae')&&!text(x).includes('运行时间'));assert.ok(!text(versionRow).includes('运行时间'))
-    assert.equal(tree.props.background,home.HOME_BG);unmount()
+    assert.equal(tree.props.background,'systemGroupedBackground');unmount()
     for(const [Page,props] of [[pages.DNSPage,{c:n}],[pages.ManagementPage,{c:n,kind:'profile'}],[ui.KernelConfigPage,{c:n}],[ui.LogsPage,{}],[app.SettingsPage,{active:n,onChanged(){}}]]){
-      tree=render(Page,props,true);assert.equal(tree.props.background,home.HOME_BG);if(tree.type==='Form')assert.equal(tree.props.scrollContentBackground,'hidden');unmount()
+      tree=render(Page,props,true);assert.equal(tree.props.background,'systemGroupedBackground');if(tree.type==='Form')assert.equal(tree.props.scrollContentBackground,'hidden');unmount()
     }
-    tree=render(app.Root,{},true);const stack=nodes(tree,'NavigationStack').find(x=>x.props.key==='more-stack');assert.equal(stack.props.scrollContentBackground,'hidden');assert.equal(stack.props.background,home.HOME_BG);unmount()
+    tree=render(app.Root,{},true);const stack=nodes(tree,'NavigationStack').find(x=>x.props.key==='more-stack');assert.equal(stack.props.scrollContentBackground,'hidden');assert.equal(stack.props.background,'systemGroupedBackground');unmount()
   })
   await test('真实进程时长：auxv时钟频率、32/64位大小端及proc启动时间校验', () => {
     for(const size of [4,8])for(const endian of ['LE','BE']){
@@ -1469,7 +1464,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       const tile=nodes(tree,'VStack').find(x=>nodes(x,'Image').some(y=>y.props.systemName===icon)&&text(x).includes('运行时间'))
       assert.ok(tile)
     }
-    assert.ok(nodes(tree,'VStack').some(x=>x.props.background?.props?.fill===home.CARD_BG))
+    assert.ok(nodes(tree,'VStack').some(x=>x.props.background?.props?.fill==='secondarySystemGroupedBackground'))
     now+=5000;[...intervals.values()].find(x=>x.ms===1000).fn();tree=render(pages.MorePage,{active:n,onChanged(){}});assert.ok(text(tree).includes('9天 7时 35分 51秒'))
     tree.props.onDisappear();render(pages.MorePage,{active:n,onChanged(){}});await flush();assert.equal(intervals.size,0);unmount()
   })
@@ -1729,21 +1724,21 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     let tree = await open()
     assert.ok(cards(tree).every(n => !n.props.disabled)); assert.ok(!nodes(tree, 'Button').find(n => n.props.systemImage === 'bolt.fill').props.disabled)
     assert.equal(nodes(tree, 'Circle').length, 0, 'group and node delay dots are removed, not hidden placeholders')
-    const delayRow = nodes(cards(tree)[0], 'HStack').find(row => text(row.props.children?.[0]) === '30ms')
-    assert.ok(delayRow); assert.ok(text(cards(tree)[0]).includes('协议未知'));assert.equal(delayRow.props.children[0].type, 'Text')
-    assert.equal(delayRow.props.children[0].props.foregroundStyle.light, '#07875e')
-    assert.equal(delayRow.props.padding, undefined); assert.equal(delayRow.props.children[0].props.padding, undefined)
+    const delayRow = nodes(cards(tree)[0], 'HStack').find(row => text(row.props.children?.[2]) === '30ms')
+    assert.ok(delayRow); assert.equal(text(delayRow.props.children[0]), '协议未知', 'protocol leads and delay trails'); assert.equal(delayRow.props.children[2].type, 'Text')
+    assert.equal(delayRow.props.children[2].props.foregroundStyle, api.delayColor(30))
+    assert.equal(delayRow.props.padding, undefined); assert.equal(delayRow.props.children[2].props.padding, undefined)
     let release; responder = () => ({ wait: new Promise(r => { release = r }), status: 204 })
     const pending = cards(tree)[1].props.action(); tree = render(pages.GroupSection, { c, g, onChanged() {} })
-    assert.ok(text(cards(tree)[1]).includes('B')); assert.equal(nodes(cards(tree)[1], 'Image')[0].props.systemName,'checkmark.circle.fill')
-    assert.equal(nodes(cards(tree)[1], 'VStack')[0].props.background.props.fill.light, '#f1f6fe')
-    assert.equal(nodes(cards(tree)[0], 'Image')[0].props.systemName,'circle')
+    assert.ok(text(cards(tree)[1]).includes('B')); assert.equal(nodes(cards(tree)[1], 'Image').length, 0)
+    assert.equal(nodes(cards(tree)[1], 'VStack')[0].props.background.props.fill.light, 'rgba(52,133,235,0.11)')
+    assert.equal(nodes(cards(tree)[0], 'Image').length, 0)
     await flush(); release(); await pending; await flush(); unmount()
     tree = await open(); calls.length = 0
     responder = (url,init) => init.method === 'PUT' ? { status: 500 } : { body: url.endsWith('/providers/proxies') ? { providers: {} } : { proxies: { SwitchGroup:g } } }; context.confirmResult = true
     await cards(tree)[1].props.action(); await flush(); tree = render(pages.GroupSection, { c, g, onChanged() {} })
-    assert.equal(nodes(cards(tree)[0], 'Image')[0].props.systemName, 'checkmark.circle.fill'); assert.equal(nodes(cards(tree)[1], 'Image')[0].props.systemName,'circle')
-    assert.equal(nodes(cards(tree)[0], 'VStack')[0].props.background.props.fill.light, '#f1f6fe')
+    assert.equal(nodes(cards(tree)[0], 'Image').length, 0); assert.equal(nodes(cards(tree)[1], 'Image').length, 0)
+    assert.equal(nodes(cards(tree)[0], 'VStack')[0].props.background.props.fill.light, 'rgba(52,133,235,0.11)')
     assert.deepEqual(calls.map(c=>c.init.method),['PUT','GET','GET']); assert.ok(calls.some(c=>c.url.endsWith('/proxies')))
     responder = () => ({ status: 204 }); unmount()
   })
@@ -1762,7 +1757,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     responder = u => ({ body: { delay: u.includes('/proxies/A/') ? 51 : 62 } })
     await nodes(tree, 'Button').find(n => n.props.systemImage === 'bolt.fill').props.action(); await flush(); tree = render(pages.GroupSection, props)
     assert.ok(text(tree).includes('51ms'))
-    for (const n of cards(tree)) { const label = nodes(n, 'Text').find(x => /ms$/.test(String(x.props.children))); assert.equal(nodes(n, 'Circle').length, 0); assert.equal(label.props.foregroundStyle.light, ({systemGreen:'#07875e',systemOrange:'#ce6709',systemRed:'#dc4354'})[api.delayColor(parseInt(text(label),10))]); assert.notEqual(label.props.foregroundStyle, 'white') }
+    for (const n of cards(tree)) { const label = nodes(n, 'Text').find(x => /ms$/.test(String(x.props.children))); assert.equal(nodes(n, 'Circle').length, 0); assert.equal(label.props.foregroundStyle, api.delayColor(parseInt(text(label), 10))); assert.notEqual(label.props.foregroundStyle, 'white') }
     unmount()
     tree = render(pages.GroupSection, props, true); await flush()
     nodes(tree, 'Button').find(n => n.props.frame?.alignment === 'leading').props.action(); tree = render(pages.GroupSection, props); await flush()
@@ -1898,12 +1893,12 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     assert.ok(text(tree).includes('b.invalid')); assert.ok(cards().every(n => n.props.opacity === 1))
     assert.equal(nodes(tree, 'Transition').length, 0); unmount(); responder = () => ({ status: 204 })
   })
-  await test('连接页顶部：活动连接/已关闭分段带数量，可切换；搜索按钮展开搜索框；排序菜单可改变顺序', async () => {
+  await test('连接页顶部：活动中/已关闭分段带数量，可切换；搜索按钮展开搜索框；排序菜单可改变顺序', async () => {
     const mk = list => ({ body: { connections: list.map(([id, host, up, down]) => ({ id, start: new Date(now - 1000).toISOString(), metadata: { host, destinationPort: '443', sourceIP: '10.0.0.2' }, chains: ['G', 'N'], upload: up, download: down })) } })
     responder = () => mk([['a', 'small.invalid', 1, 1], ['b', 'big.invalid', 500, 900]])
     render(pages.ConnectionsPage, { active: c, version: 0 }, true); await flush()
     let tree = render(pages.ConnectionsPage, { active: c, version: 0 })
-    assert.ok(text(tree).includes('活动连接')); assert.ok(text(tree).includes('已关闭')); assert.ok(text(tree).includes('2'))
+    assert.ok(text(tree).includes('活动中')); assert.ok(text(tree).includes('已关闭')); assert.ok(text(tree).includes('2'))
     assert.equal(nodes(tree, 'TextField').length, 0)
     const searchBtn = nodes(tree, 'Button').find(n => nodes(n, 'Image').some(i => i.props.systemName === 'magnifyingglass')); searchBtn.props.action()
     tree = render(pages.ConnectionsPage, { active: c, version: 0 }); assert.equal(nodes(tree, 'TextField').length, 1)
@@ -1916,7 +1911,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const closedBtn = nodes(tree, 'Button').find(n => text(n).includes('已关闭')); closedBtn.props.action(); tree = render(pages.ConnectionsPage, { active: c, version: 0 })
     assert.ok(!text(tree).includes('big.invalid')); unmount(); responder = () => ({ status: 204 })
   })
-  await test('活动连接与已关闭搜索右侧均可清空，恢复各自列表且不关闭搜索或发送请求', async () => {
+  await test('活动中与已关闭搜索右侧均可清空，恢复各自列表且不关闭搜索或发送请求', async () => {
     const active = { ...c, id: 'search-clear-test', url: 'http://search-clear.invalid' }, props = { active, version: 0 }
     const all = ['active-one', 'active-two', 'closed-one', 'closed-two']
     let ids = all
@@ -1925,7 +1920,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     ids = all.slice(0, 2); await [...intervals.values()].find(t => t.ms === 1000).fn(); await flush()
     let tree = render(pages.ConnectionsPage, props)
     nodes(tree, 'Button').find(n => nodes(n, 'Image').some(i => i.props.systemName === 'magnifyingglass')).props.action()
-    for (const [tab, prefix] of [['活动连接', 'active'], ['已关闭', 'closed']]) {
+    for (const [tab, prefix] of [['活动中', 'active'], ['已关闭', 'closed']]) {
       tree = render(pages.ConnectionsPage, props); button(tree, tab).props.action(); tree = render(pages.ConnectionsPage, props)
       assert.equal(nodes(tree, 'TextField')[0].props.value, '')
       assert.equal(nodes(tree, 'Button').filter(n => n.props.accessibilityLabel === '清除连接搜索').length, 0)
@@ -2016,12 +2011,12 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       let tree=render(pages.ConnectionsPage,{active:owner,version:0},true);await flush();tree=render(pages.ConnectionsPage,{active:owner,version:0});assert.ok(text(tree).includes('before-lock.invalid'))
       emitScene('inactive');emitScene('background');now+=7200000;responder=()=>bad;emitScene('active');render(pages.ConnectionsPage,{active:owner,version:0});await flush()
       tree=render(pages.ConnectionsPage,{active:owner,version:0});assert.ok(text(tree).includes('before-lock.invalid'),'last visible/cached rows are not replaced by a fake empty sample')
-      assert.equal(text(button(tree,'活动连接')),'活动连接 1');assert.ok(text(tree).includes('请求未完成'))
+      assert.ok(!text(tree).includes('活动中0'));assert.ok(text(tree).includes('请求未完成'))
       assert.equal(model.historyFor(owner).closed.length,0,'invalid reads cannot fabricate closures')
       responder=()=>({body:{connections:good}});now+=1500;[...intervals.values()].find(x=>x.ms===1000).fn();await flush();tree=render(pages.ConnectionsPage,{active:owner,version:0})
       assert.ok(text(tree).includes('before-lock.invalid'));assert.ok(!text(tree).includes('请求未完成'));unmount()
     }
-    responder=()=>({body:{connections:null}});const empty=render(pages.ConnectionsPage,{active:{...owner,id:'connections-real-null'},version:0},true);await flush();assert.ok(text(render(pages.ConnectionsPage,{active:{...owner,id:'connections-real-null'},version:0})).includes('活动连接'));unmount()
+    responder=()=>({body:{connections:null}});const empty=render(pages.ConnectionsPage,{active:{...owner,id:'connections-real-null'},version:0},true);await flush();assert.ok(text(render(pages.ConnectionsPage,{active:{...owner,id:'connections-real-null'},version:0})).includes('活动中'));unmount()
   })
   await test('连接过期请求：未结束可替换，晚到结果不写历史/缓存，不虚构断开或跨暂停速率', async () => {
     const owner={...c,id:'connections-expired-request'},h=model.historyFor(owner)

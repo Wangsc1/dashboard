@@ -29,7 +29,7 @@ function respond(url,init){
  })
  await test('all three log pages keep a unified grouped page background and adaptive grouped rows',()=>{
   for(const kind of ['app','core','debug']){
-   const t=render(logs.NikkiLogPage,{c,kind},true);assert.equal(t.props.background,home.HOME_BG);assert.equal(t.props.scrollContentBackground,'hidden');const sections=nodes(t,'Section');assert.equal(sections.length,2);assert.ok(sections.every(s=>s.props.listRowBackground.type==='RoundedRectangle'&&s.props.listRowBackground.props.fill===home.CARD_BG));unmount()
+   const t=render(logs.NikkiLogPage,{c,kind},true);assert.equal(t.props.background,'systemGroupedBackground');assert.equal(t.props.scrollContentBackground,'hidden');const sections=nodes(t,'Section');assert.equal(sections.length,2);assert.ok(sections.every(s=>s.props.listRowBackground.type==='RoundedRectangle'&&s.props.listRowBackground.props.fill==='secondarySystemGroupedBackground'));unmount()
   }
  })
  await test('日志中心统一入口：面板日志始终可用，实时与文件日志按控制器显示',async()=>{
@@ -50,41 +50,32 @@ function respond(url,init){
    const dest=entries.find(d=>d.type===logs.LogCenterPage)
    const center=render(dest.type,dest.props,true);await flush()
    assert.equal(center.props.navigationTitle,'日志中心');assert.equal(calls.length,before)
-   assert.deepEqual(nodes(center,'Text').filter(n=>n.props.font===17).map(text),source===c?['日志查看','Nikki 日志文件','内核设置']:source?['日志查看','内核设置']:['日志查看'])
+   assert.deepEqual(nodes(center,'Section').map(n=>text(n.props.header)),source===c?['内核设置','实时日志','Nikki 日志文件','面板日志']:source?['内核设置','实时日志','面板日志']:['面板日志'])
    assert.equal(nodes(center,ui.KernelLogLevel).length,source?1:0)
    if(source){
     const link=nodes(more,'NavigationLink').find(n=>n.props.destination?.type===ui.KernelConfigPage)
-    assert.ok(link.props.accessibilityLabel.includes('端口 · TUN'));assert.equal(text(link).trim(),'代理配置');assert.ok(!text(link).includes('日志'))
+    assert.ok(text(link).includes('端口 · TUN'));assert.ok(!text(link).includes('日志'))
     assert.equal(nodes(center,ui.KernelLogLevel)[0].props.c,source)
    }
    const links=nodes(center,'NavigationLink').map(n=>n.props.destination)
-   const panel=links[source?1:0]
-   assert.equal(panel.type,ui.LogsPage);assert.equal(links.filter(n=>n.type===ui.LogsPage).length,1)
+   assert.equal(links.at(-1).type,ui.LogsPage);assert.equal(links.filter(n=>n.type===ui.LogsPage).length,1)
    assert.ok(text(center).includes('面板日志'));assert.equal(links.length,source===c?5:source?2:1)
    if(source)assert.equal(links[0].type,logs.LiveLogsPage)
-   assert.ok(links.filter(d=>d!==panel).every(n=>n.props.c===source))
-   assert.deepEqual(links.slice(2).map(n=>n.props.kind),source===c?['app','core','debug']:[])
-   assert.ok(links.slice(2).every(n=>n.type===logs.NikkiLogPage))
-   const local=render(panel.type,{},true);await flush();assert.equal(local.props.navigationTitle,'面板日志');assert.equal(calls.length,before);unmount()
+   assert.ok(links.slice(0,-1).every(n=>n.props.c===source))
+   assert.deepEqual(links.slice(1,-1).map(n=>n.props.kind),source===c?['app','core','debug']:[])
+   assert.ok(links.slice(1,-1).every(n=>n.type===logs.NikkiLogPage))
+   const local=render(links.at(-1).type,{},true);await flush();assert.equal(local.props.navigationTitle,'面板日志');assert.equal(calls.length,before);unmount()
   }
  })
- await test('日志分组保留实时日志蓝色心电图标，文件来源受限，分段跳转不提前实例化',()=>{
+ await test('实时日志入口和详情均使用蓝色心电图标，保留各自尺寸',()=>{
   const center=render(logs.LogCenterPage,{c},true)
   const entry=nodes(center,'NavigationLink').find(n=>n.props.destination.type===logs.LiveLogsPage)
-  const badge=nodes(entry,'Image')[0].props
-  assert.deepEqual([badge.systemName,badge.foregroundStyle,badge.frame.width,badge.frame.height],['waveform.path.ecg','systemBlue',36,36])
-  assert.deepEqual(badge.background.props.fill,home.tintSurface('systemBlue'))
-  const detail=(controller=c)=>render(logs.LiveLogsPage,{c:controller}),first=detail()
-  const tabs=nodes(first,'Picker')[0]
-  assert.deepEqual(nodes(tabs,'Text').map(text),['实时日志','面板日志','核心日志'])
-  assert.equal(first.props.navigationDestination.isPresented,false);assert.equal(first.props.navigationDestination.content.type,'Text')
-  tabs.props.onChanged('panel');assert.equal(detail().props.navigationDestination.content.type,ui.LogsPage)
-  detail().props.navigationDestination.onChanged(false);assert.equal(nodes(detail(),'Picker')[0].props.value,'live')
-  tabs.props.onChanged('core');const file=detail().props.navigationDestination.content
-  assert.equal(file.type,logs.NikkiLogPage);assert.equal(file.props.c,c);assert.equal(file.props.kind,'core')
-  const other={...c,plugin:'openclash'},restricted=detail(other)
-  assert.deepEqual(nodes(nodes(restricted,'Picker')[0],'Text').map(text),['实时日志','面板日志'])
-  tabs.props.onChanged('core');nodes(restricted,'Picker')[0].props.onChanged('core');assert.equal(detail(other).props.navigationDestination.isPresented,false)
+  const detail=render(logs.LiveLogsPage,{c},true)
+  for(const [tree,size] of [[entry,30],[detail,32]]){
+   const badge=nodes(tree,'Image')[0].props
+   assert.deepEqual([badge.systemName,badge.foregroundStyle,badge.frame.width,badge.frame.height],['waveform.path.ecg','systemBlue',size,size])
+   assert.deepEqual(badge.background.props.fill,home.tintSurface('systemBlue'))
+  }
   unmount()
  })
  await test('日志中心内核级别：中文显示，只写 log-level，失败重试，切源旧回调不写，缺失不能写',async()=>{

@@ -35,7 +35,10 @@ function contrast(a,b){return (Math.max(lum(a),lum(b))+0.05)/(Math.min(lum(a),lu
  })
  await test('负载日夜对应三色对比提高且不篡改高度，灰卡取样对比>=3',()=>{
    const old=['#77c59a','#dcaf7d','#79aee3'],results=[]
-   for(const theme of ['light','dark']){mockColorScheme=theme;const c=home.LoadCard({w:{load:[0.09,0.06,0.02],cpus:[{id:'cpu0'},{id:'cpu1'}]}}),bars=nodes(c.props.bars,home.LoadBars),bg=home.CARD_BG[theme];assert.equal(new Set(bars.map(n=>n.props.tone)).size,3)
+   const dashboard=home.HomeDashboard({overview:null,histories:metrics.newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}})
+   const row=dashboard.props.children.find(n=>nodes(n,home.LoadCard).length)
+   const surface=row.props.background.props.children.find(n=>n.props.key==='load').props.fill
+   for(const theme of ['light','dark']){mockColorScheme=theme;const c=home.LoadCard({w:{load:[0.09,0.06,0.02],cpus:[{id:'cpu0'},{id:'cpu1'}]}}),bars=nodes(c.props.bars,home.LoadBars),bg=surface[theme];assert.equal(new Set(bars.map(n=>n.props.tone)).size,3)
      bars.forEach((b,i)=>{const ratio=contrast(b.props.tone,bg);assert.ok(ratio>=3);if(theme==='light')assert.ok(ratio>contrast(old[i],bg));const f=nodes(home.LoadBars(b.props).props.children[0].props.children[0]({size:{width:43}}),'RoundedRectangle').find(n=>n.props.fill.opacity===undefined);assert.ok(Math.abs(f.props.frame.height-24*[0.09,0.06,0.02][i]/2)<1e-12);results.push({theme,color:b.props.tone,contrast:Number(ratio.toFixed(2))})})
    }mockColorScheme='light';console.log(JSON.stringify(results))
  })

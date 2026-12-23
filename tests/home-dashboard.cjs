@@ -72,13 +72,16 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    let h=newHistory();for(let i=0;i<80;i++)h=appendHistory(h,i,i,[{id:'cpu',usage:i},{id:'cpu2',usage:10}]);assert.equal(h.up.length,60);assert.equal(h.cpu.cpu.length,60)
    h=appendHistory(h,1,1,[{id:'cpu'},{id:'cpu12',usage:30}]);assert.equal(h.cpu.cpu.length,0);assert.equal(h.cpu.cpu2,undefined);deep(h.cpu.cpu12,[30]);assert.equal(newHistory().up.length,0)
  })
- await test('Fiber: theme control, panel picker and setting persistence share one preference',()=>{
+ await test('Fiber: overview alone has the quick theme button; panel settings use the original card section',()=>{
    const before=pref.getPreferences(),settings=render(app.SettingsPage,{active:null,onChanged(){}},true)
-   const appearance=nodes(settings,'Section').find(n=>text(n.props.header)==='卡片设置').props.children[1]
-   const toggle=owner(load('root-toolbar').ThemeButton),picker=owner(appearance.type)
+   const cards=nodes(settings,'Section').find(n=>text(n.props.header)==='卡片设置')
+   assert.equal(settings.props.background,'systemGroupedBackground');assert.equal(cards.props.children.length,1);assert.equal(cards.props.children[0].type,'NavigationLink')
+   const page=render(app.OverviewPage,{active:null,onSwitch(){},version:0},true)
+   assert.equal(page.props.background,home.OVERVIEW_BG);const [quick,gear]=page.props.toolbar.topBarTrailing
+   assert.equal(quick.type,load('root-toolbar').ThemeButton);assert.equal(gear.type,'NavigationLink')
+   const toggle=owner(quick.type)
    toggle.render().props.action();assert.equal(pref.getPreferences().theme,'dark');assert.equal(toggle.render().props.systemImage,'sun.max')
-   const choice=nodes(picker.render(),'Picker')[0];assert.equal(choice.props.value,'dark');choice.props.onChanged('system');assert.equal(pref.getPreferences().theme,'system')
-   toggle.close();picker.close();unmount();pref.savePreferences(before)
+   toggle.render().props.action();assert.equal(pref.getPreferences().theme,'light');toggle.close();unmount();pref.savePreferences(before)
  })
  await test('主页设计元素和最新RAM/负载/磁盘布局：无Swap或重复全宽负载',()=>{
    const view=render(home.HomeDashboard,{overview:null,histories:newHistory(),running:true,cpuFlipped:false,onToggleCpu(){}},true)
@@ -217,7 +220,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
  await test('内存百分比和负载核数共用胶囊，保留各自的颜色与内存告警阈值',()=>{
    const load=render(home.LoadCard,{w:{load:[0,0.02,0],cpus:[{id:'cpu'},...Array.from({length:16},(_,i)=>({id:'cpu'+i}))]}},true).props.trailing
    assert.equal(load.type,home.MiniPill);assert.equal(load.props.text,'16核');assert.equal(load.props.color,'systemOrange');unmount()
-   const loadPill=home.MiniPill(load.props)
+   const loadPill=home.MiniPill(load.props);assert.equal(loadPill.props.background.props.cornerRadius,10);assert.equal(home.MiniPill({text:'x'}).props.background.props.cornerRadius,6)
    for(const [w,label,color] of [[{memTotal:1000,memFree:960},'4%','#9b6be3'],[{memTotal:100,memFree:20},'80%','#f59e0b'],[{memTotal:100,memFree:8},'92%','#ef4444'],[undefined,'--%','#9b6be3']]){
      const ram=home.RamCard({w}).props.trailing
      assert.equal(ram.type,home.MiniPill);assert.equal(ram.props.text,label);assert.equal(ram.props.color,color)
@@ -230,7 +233,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    const row=home.HomeDashboard({overview:null,histories:newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[3]
    assert.equal(row.props.fixedSize,undefined);assert.equal(row.props.spacing,12)
    const backgrounds=row.props.background.props.children;assert.equal(backgrounds.length,2);assert.equal(row.props.background.props.spacing,12)
-   for(const bg of backgrounds){assert.equal(bg.type,'RoundedRectangle');assert.equal(bg.props.fill,home.CARD_BG);assert.equal(bg.props.cornerRadius,21);assert.ok(bg.props.stroke?.strokeStyle?.lineWidth===0.5);deep(bg.props.frame,{minWidth:0,maxWidth:'infinity'})}
+   for(const bg of backgrounds){assert.equal(bg.type,'RoundedRectangle');deep(bg.props.fill,{light:'#ffffff',dark:'#151f30'});assert.equal(bg.props.cornerRadius,21);assert.ok(bg.props.stroke?.strokeStyle?.lineWidth===0.5);deep(bg.props.frame,{minWidth:0,maxWidth:'infinity'})}
    const ram=home.RamCard({w:{memTotal:16*1024**3,memFree:15*1024**3}}),load=home.LoadCard({w:{load:[0.09,0.06,0.02]}})
    for(const card of [ram,load]){
      assert.equal(card.type,home.CompactMetricCard)
@@ -283,7 +286,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    assert.ok(!home.HomeCard({children:[]}).props.modifiers.steps.some(s=>s[0]==='overlay'))
  })
  await test('主页使用精致iOS原生分组底色与统一21圆角细描边卡片，含活动连接卡片与徽章，已移除CPU详情页',()=>{
-   deep(home.HOME_BG,{light:'#f2f5fa',dark:'#090f1a'});deep(home.CARD_BG,{light:'#ffffff',dark:'#151f30'});const card=home.HomeCard({children:[]}),bg=card.props.modifiers.steps.find(s=>s[0]==='background')[1];assert.equal(bg.props.fill,home.CARD_BG);assert.equal(bg.props.cornerRadius,21);assert.equal(bg.props.stroke.strokeStyle.lineWidth,0.5);assert.equal(card.props.foregroundStyle,'label');assert.equal(card.props.shadow,undefined)
+   deep(home.OVERVIEW_BG,{light:'#f2f5fa',dark:'#090f1a'});assert.equal(home.CARD_BG,'secondarySystemGroupedBackground');const card=home.HomeCard({children:[]}),bg=card.props.modifiers.steps.find(s=>s[0]==='background')[1];deep(bg.props.fill,{light:'#ffffff',dark:'#151f30'});assert.equal(bg.props.cornerRadius,21);assert.equal(bg.props.stroke.strokeStyle.lineWidth,0.5);assert.equal(card.props.foregroundStyle,'label');assert.equal(card.props.shadow,undefined)
    const conn=home.HomeConnectionsCard({count:42,onOpen(){}});assert.equal(conn.type,'Button');assert.ok(typeof conn.props.action==='function');assert.ok(text(conn).includes('活动连接'));assert.equal(nodes(conn,home.MetricNumber)[0].props.value,42);assert.equal(nodes(conn,home.HomeBadge)[0].props.color,'#1263ea');assert.ok(nodes(conn,'Image').some(i=>i.props.systemName==='chevron.right'))
    assert.equal(home.usageTone(0.5,'#9b6be3'),'#9b6be3');assert.equal(home.usageTone(0.85,'#9b6be3'),'#f59e0b');assert.equal(home.usageTone(0.95,'#9b6be3'),'#ef4444')
    const num=render(home.MetricNumber,{value:12.3,unit:'%',digits:1,running:false},true);assert.equal(num.props.monospacedDigit,true);unmount()

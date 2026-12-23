@@ -8,7 +8,7 @@ function owner(fn){const state={hooks:[],cleanups:new Map()};let props
  return {render(p){props=p??props;const saved={hooks,cleanups,effects,hookIndex};hooks=state.hooks;cleanups=state.cleanups;effects=[];hookIndex=0;const tree=expandDetail(fn(props)),queued=effects;hooks=saved.hooks;cleanups=saved.cleanups;effects=saved.effects;hookIndex=saved.hookIndex;for(const f of queued){const old=cleanups;cleanups=state.cleanups;f();cleanups=old}return tree},close(){for(const f of state.cleanups.values())f();state.cleanups.clear()},state}}
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
 async function settle(){for(let i=0;i<100;i++)await Promise.resolve()}
-function menu(t,n){const card=nodes(t,'VStack').find(v=>v.props.contextMenu&&nodes(v,'Button').some(b=>b.props.key===n&&b.props.accessibilityLabel.includes(n)));assert.ok(card);return card.props.contextMenu.menuItems}
+function menu(t,n){const card=nodes(t,'VStack').find(v=>v.props.contextMenu&&text(v).includes(n));assert.ok(card);return card.props.contextMenu.menuItems}
 function action(t,n,title){return nodes(menu(t,n),'Button').find(b=>b.props.systemImage===title).props.action()}
 const device={id:'node-action-test',kind:'clash',name:'Synthetic',url:'http://node-action.invalid'},name='香港 / A?#'
 const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:name,delays:{[name]:30,other:40},types:{[name]:'Shadowsocks',other:'VMess'}})
@@ -34,9 +34,8 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
   try{
    let state=host.render({c:device}),t=a.render({c:device,g,expanded:true,nodeActions:state,onChanged(){throw Error('must not refresh group')}})
    b.render({c:device,g:h,expanded:true,onChanged(){}})
-   const selected=nodes(t,'Button').find(n=>n.props.key===name),protocol=nodes(selected,'Text').find(n=>text(n)==='Shadowsocks'),ms=nodes(selected,'Text').find(n=>text(n)==='30ms')
-   assert.equal(protocol.props.foregroundStyle.light,'#1263ea');assert.equal(ms.props.foregroundStyle.light,'#07875e');assert.equal(ms.props.foregroundStyle.dark,'#47d9a8')
-   assert.equal(nodes(selected,'Image').filter(n=>n.props.systemName==='checkmark.circle.fill').length,1)
+   const bottom=nodes(t,'HStack').find(x=>text(x.props.children[0])==='Shadowsocks');assert.ok(bottom);assert.equal(text(bottom.props.children.at(-1)),'30ms');assert.equal(bottom.props.children[0].props.foregroundStyle.light,'#3485eb');assert.equal(bottom.props.children.at(-1).props.foregroundStyle,api.delayColor(30))
+   assert.equal(nodes(t,'Image').filter(n=>n.props.systemName==='checkmark').length,0)
    assert.equal(t.props.navigationDestination,undefined);assert.equal(t.props.onDisappear,undefined,'lazy card does not own action visibility')
    const frozenMenu=menu(t,name);a.close() // native preview/original lazy subtree is disposed before action delivery
    button(frozenMenu,'详细信息').props.action();state=host.render();assert.equal(state.destination.isPresented,true);assert.equal(state.destination.content.type,pages.ProxyNodeDetailPage);assert.equal(calls.length,0)
@@ -164,8 +163,8 @@ const group=(title='test')=>({name:title,type:'Selector',all:[name,'other'],now:
  await test('native detail unknown fields, HTTP error and late completion safety',async()=>{
   const a=owner(pages.ProxyNodeDetailPage);responder=()=>({body:{type:'VMess',udp:true,alive:false}})
   let t=a.render({c:device,name});await settle();t=a.render();assert.equal(t.props.navigationTitle,name);assert.ok(text(t).includes('UDP 转发'));assert.ok(text(t).includes('支持'));assert.ok(text(t).includes('最近探测状态'));assert.ok(text(t).includes('未存活'));assert.ok(text(t).includes('内核未提供探测记录'));assert.ok(!/最高|最近错误/.test(text(t)))
-  assert.equal(t.type,'ScrollView');assert.equal(t.props.background,home.HOME_BG);assert.ok(['light','dark'].includes(t.props.preferredColorScheme))
-  const box=nodes(t,'VStack').find(n=>n.props.background?.type==='RoundedRectangle'&&text(n).includes('代理类型'));assert.ok(box);assert.equal(box.props.background.props.fill,home.CARD_BG);assert.equal(box.props.background.props.cornerRadius,home.CARD_RADIUS)
+  assert.equal(t.type,'ScrollView');assert.equal(t.props.background,'systemGroupedBackground');assert.ok(['light','dark'].includes(t.props.preferredColorScheme))
+  const box=nodes(t,'VStack').find(n=>n.props.background?.type==='RoundedRectangle'&&text(n).includes('代理类型'));assert.ok(box);assert.equal(box.props.background.props.fill,'secondarySystemGroupedBackground');assert.equal(box.props.background.props.cornerRadius,18)
   assert.equal(nodes(box,'Divider').length,2);assert.equal(nodes(box,'HStack').length,3)
   const rows=nodes(box,'HStack');assert.equal(text(rows[0].props.children[0]),'代理类型');assert.equal(text(rows[0].props.children.at(-1)),'VMess');assert.equal(rows[0].props.children.at(-1).props.foregroundStyle,'secondaryLabel')
   assert.equal(text(rows[1].props.children[0]),'UDP 转发');assert.equal(text(rows[1].props.children.at(-1)),'支持');assert.equal(rows[1].props.children.at(-1).props.foregroundStyle,'secondaryLabel')

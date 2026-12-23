@@ -82,7 +82,7 @@ function slot(n,height){
      const row=home.HomeDashboard({overview:w?{wrt:w,traffic:{}}:null,histories:metrics.newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[3]
      assert.equal(row.props.fixedSize,undefined);assert.equal(row.props.frame,undefined);assert.equal(row.props.alignment,'top')
      const bg=row.props.background;assert.equal(bg.type,'HStack');assert.equal(bg.props.children.length,2);assert.equal(bg.props.spacing,row.props.spacing)
-     for(const shape of bg.props.children){assert.equal(shape.type,'RoundedRectangle');deep(shape.props.frame,{minWidth:0,maxWidth:'infinity'});assert.equal(shape.props.fill,home.CARD_BG);assert.equal(shape.props.cornerRadius,21)}
+     for(const shape of bg.props.children){assert.equal(shape.type,'RoundedRectangle');deep(shape.props.frame,{minWidth:0,maxWidth:'infinity'});deep(shape.props.fill,{light:'#ffffff',dark:'#151f30'});assert.equal(shape.props.cornerRadius,21)}
      for(const cardNode of row.props.children){
        const card=cardNode.type(cardNode.props),content=card.type(card.props)
        assert.equal(content.type,'VStack');assert.equal(content.props.spacing,8);assert.equal(content.props.fixedSize,undefined)

@@ -90,19 +90,7 @@ export function ProviderCard({c,p,kind,onChanged}:{c:Controller;p:Provider;kind:
     <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
     {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
   </Card>
-  return <Card>
-    <HStack spacing={9}>
-      <IconBadge icon="shippingbox" color="#1263ea" size={36}/>
-      <VStack alignment="leading" spacing={4} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-        <Text font={14} fontWeight="semibold" foregroundStyle={listInk}>{p.name}</Text>
-        <HStack spacing={8} foregroundStyle={listMuted} font={12}><Text>{label}</Text><Text>{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack>
-      </VStack>
-      <Button accessibilityLabel="更新代理来源" disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button>
-    </HStack>
-    {quotaPanel(p.quota)}
-    <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
-    {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
-  </Card>
+  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><Text font={16} fontWeight="semibold">{p.name}</Text><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{quotaPanel(p.quota)}{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
 }
 function setBounded<K,V>(map:Map<K,V>,key:K,value:V,max:number){if(!map.has(key)&&map.size>=max)map.delete(map.keys().next().value!);map.set(key,value)}
 // A source can itself extend another source with a |user: or |#auth- suffix.
@@ -269,49 +257,6 @@ export function useProxyNodeActions(c:Controller|null,enabled:boolean) {
     disappear:()=>{owner.visible=false;owner.epoch++;if(owner.pending)setNotice("");owner.pending=false;setBusy("")}}
 }
 type ProxyNodeActions=ReturnType<typeof useProxyNodeActions>
-const listInk={light:"#122039",dark:"#ecf2ff"},listMuted={light:"#63728b",dark:"#99aac5"}
-const listSoft={light:"#e9eef6",dark:"#1e2c43"},listBlue={light:"#1263ea",dark:"#72a7ff"}
-const listGreen={light:"#07875e",dark:"#47d9a8"},listAmber={light:"#ce6709",dark:"#ffb369"},listRed={light:"#dc4354",dark:"#ff7f8e"},listPurple={light:"#7957df",dark:"#b19aff"}
-function latencyInk(delay?:number) {
-  switch(delayColor(delay)) {
-    case "systemGreen":return listGreen
-    case "systemOrange":return listAmber
-    case "systemRed":return listRed
-    default:return listMuted
-  }
-}
-// Cache geometry for shared group members and repeated progress renders, not
-// views. Histories have request-local identity and are never held by the cache.
-const trendCache=new WeakMap<readonly number[],{color:string;code:string}>()
-function nodeTrend(samples:readonly number[]|undefined,color:string) {
-  if(!Array.isArray(samples)||samples.length<2||samples.length>10)return null
-  let entry=trendCache.get(samples)
-  if(!entry||entry.color!==color){
-    const valid=samples.filter(v=>Number.isFinite(v)&&v>0)
-    if(valid.length<2)return null
-    const low=Math.min(...valid),high=Math.max(...valid),step=72/(samples.length-1)
-    let line="",fill="",segment="",previous=0,start=0
-    for(let i=0;i<samples.length;i++){
-      const v=samples[i]
-      if(!Number.isFinite(v)||v<=0)continue
-      const x=Math.round(1+i*step),y=high===low?10:Math.round(17-14*(v-low)/(high-low))
-      if(!segment){start=x;segment=`M${x} ${y}`}
-      else{
-        const mid=Math.round(x-step/2)
-        segment+=`C${mid} ${previous} ${mid} ${y} ${x} ${y}`
-      }
-      if(!Number.isFinite(samples[i+1])||samples[i+1]<=0){
-        if(x!==start){line+=segment;fill+=`${segment}V22H${start}Z`}
-        segment=""
-      }
-      previous=y
-    }
-    if(!line)return null
-    const code=`<svg xmlns="http://www.w3.org/2000/svg" width="74" height="22" viewBox="0 0 74 22"><defs><linearGradient id="shade" x2="0%" y2="100%"><stop stop-color="${color}" stop-opacity=".2"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs><path d="${fill}" fill="url(#shade)"/><path d="${line}" stroke="${color}" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>`
-    entry={color,code};trendCache.set(samples,entry)
-  }
-  return <SVG code={entry.code} resizable frame={{minWidth:0,maxWidth:74,minHeight:22,maxHeight:22}}/>
-}
 // Native SF Symbols content replacement: no JS timer, rotation modifier,
 // Animation factory or state-update wrapper is required for this transition.
 export function GroupChevron({expanded}:{expanded:boolean}) {
@@ -319,11 +264,11 @@ export function GroupChevron({expanded}:{expanded:boolean}) {
 }
 type DisplayGroup=TimedGroup & {selectionUnknown?:boolean}
 type SelectionOwner={alive:boolean;pending:Set<string>;read:number;unverified:Set<string>;uncertain:(name:string)=>void}
-export function GroupSection({c,g,onChanged,selection,focused,scheme="light",expanded=false,query="",hideTimeouts=false,nodeActions,autoTest=true,autoCurrent,autoEpoch=0}:{c:Controller;g:DisplayGroup;onChanged:()=>void;selection?:SelectionOwner;focused?:boolean;scheme?:"light"|"dark";expanded?:boolean;query?:string;hideTimeouts?:boolean;nodeActions?:ProxyNodeActions;autoTest?:boolean;autoCurrent?:()=>boolean;autoEpoch?:number}) {
+export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hideTimeouts=false,nodeActions,autoTest=true,autoCurrent,autoEpoch=0}:{c:Controller;g:DisplayGroup;onChanged:()=>void;selection?:SelectionOwner;expanded?:boolean;query?:string;hideTimeouts?:boolean;nodeActions?:ProxyNodeActions;autoTest?:boolean;autoCurrent?:()=>boolean;autoEpoch?:number}) {
   const prefs=usePreferences(["nodeSort","collapseGesture","customIcons","proxyStyle","delayGreen","delayRed"]),[busy,setBusy]=useState(false),key=sourceKey(c),prefix=delayPrefix(key),storeKey=prefix+g.name
   const ids=useMemo(()=>Object.fromEntries(g.all.map(n=>[n,delayID(n,g.testTargets?.[n])])),[g.all,g.testTargets])
   const targets=useMemo(()=>new Set(Object.values(ids)),[ids]),signature=useMemo(()=>JSON.stringify(ids),[ids])
-  const [revision,redraw]=useState(0),[open,setOpen]=useState(focused===true),[nodeLimit,setNodeLimit]=useState(40),[now,setNow]=useState(g.now),[failed,setFailed]=useState<Set<string>>(new Set()),[guard]=useState({alive:true,selecting:false,testing:false,ids,storeKey})
+  const [revision,redraw]=useState(0),[open,setOpen]=useState(false),[nodeLimit,setNodeLimit]=useState(40),[now,setNow]=useState(g.now),[failed,setFailed]=useState<Set<string>>(new Set()),[guard]=useState({alive:true,selecting:false,testing:false,ids,storeKey})
   guard.ids=ids;guard.storeKey=storeKey
   useEffect(()=>()=>{guard.alive=false},[])
   const sameSource=()=>guard.alive&&guard.storeKey===storeKey&&sourceKey(c)===key
@@ -359,8 +304,7 @@ export function GroupSection({c,g,onChanged,selection,focused,scheme="light",exp
   },[g.delays,g.delayTimes,storeKey,signature])
   const [unverified,setUnverified]=useState(false),unknown=unverified||!!g.selectionUnknown
   useEffect(()=>{if(!guard.selecting){setNow(g.now);setUnverified(false)}},[g]);const d=unknown?undefined:delays[now]
-  useEffect(()=>{if(focused)setOpen(true)},[focused])
-  const isOpen=expanded||!!query||(focused!==false&&open)
+  const isOpen=expanded||open||!!query
   // Store progress once; finishing a slow sibling must not replay old samples.
   useEffect(()=>{
     const notify=(id:string,sample:DelaySample)=>{
@@ -410,74 +354,13 @@ export function GroupSection({c,g,onChanged,selection,focused,scheme="light",exp
       if(sameSource())await Dialog.alert({title:"切换请求未确认",message:"已尝试重新读取当前节点，未自动断开连接。"})
     }finally{guard.selecting=false;selection?.pending.delete(g.name)}
   }
-  // Keep the existing per-group test/selection owners mounted when switching
-  // chips. Inactive groups skip sorting, row construction and SVG generation.
-  if(focused===false&&!isOpen)return null
-  const compact=prefs.proxyStyle==="compact"
-  const measure=async()=>{
-    if(busy||guard.testing||!sameSource())return
-    guard.testing=true;setBusy(true)
-    try{await attempt(async()=>{const order=++delayOrder;await testGroup(c,g,(k,v)=>record(k,v,order));if(sameSource())onChanged()})}
-    finally{guard.testing=false;if(guard.alive)setBusy(false)}
-  }
-  function nodeCard(n:string){
-    const on=!unknown&&now===n,dn=delays[n],testing=nodeActions?.busyID===ids[n]
-    const color=latencyInk(dn),flag=n.match(/^[\u{1F1E6}-\u{1F1FF}]{2}/u)?.[0]
-    const label=flag?n.replace(flag,"").trim():n
-    const status=testing?"测速中…":dn===undefined?(failed.has(ids[n])?"超时":"未测速"):dn>0?`${dn}ms`:"超时"
-    return <VStack key={n} spacing={0} frame={{minWidth:0,maxWidth:"infinity"}} contextMenu={nodeActions?{menuItems:<>
-      <Button title="详细信息" systemImage="info.circle" action={()=>nodeActions.show(n,g.testTargets?.[n])}/>
-      <Button title={testing?"测速中…":"延迟测试"} systemImage="speedometer" disabled={!!nodeActions.busy} action={()=>nodeActions.test(n,g.testTargets?.[n])}/>
-    </>}:undefined}>
-      <Button key={n} buttonStyle="plain" accessibilityLabel={`${n}，${g.types?.[n]||"协议未知"}，${status}${on?"，已选中":""}`} disabled={unknown||!selectable(g)} frame={{minWidth:0,maxWidth:"infinity"}} action={()=>void select(n)}>
-        <VStack alignment="leading" spacing={compact?5:10} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} padding={compact?10:14} contentShape="rect"
-          background={<RoundedRectangle cornerRadius={18} fill={on?{light:"#f1f6fe",dark:"#1b2c47"}:CARD_BG} stroke={on?{shapeStyle:listBlue,strokeStyle:{lineWidth:1.3}}:CARD_STROKE}/> }>
-          <HStack spacing={6} frame={{height:compact?20:25}}>
-            {flag?<Text font={compact?18:24}>{flag}</Text>:null}
-            <Text font={11} fontWeight="medium" lineLimit={1} minScaleFactor={0.8} foregroundStyle={on?listBlue:listMuted}>{g.types?.[n]||"协议未知"}</Text>
-            <Spacer minLength={0}/>
-            <Image systemName={on?"checkmark.circle.fill":"circle"} font={20} foregroundStyle={on?listBlue:{light:"#dce4ef",dark:"#354765"}}/>
-          </HStack>
-          <Text font={compact?13:15} fontWeight="semibold" lineLimit={1} truncationMode="middle" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} foregroundStyle={listInk}>{label||n}</Text>
-          <HStack spacing={5} frame={{height:22}}>
-            <Text font={compact?12:13} fontWeight="semibold" monospacedDigit lineLimit={1} foregroundStyle={color} fixedSize={{horizontal:true,vertical:false}}>{status}</Text>
-            <Spacer minLength={0}/>{nodeTrend(g.delayHistory?.[n],color[scheme])}
-          </HStack>
-          {nodeActions?.failureID===ids[n]?<Text font={11} foregroundStyle="systemRed" fixedSize={{horizontal:false,vertical:true}}>{nodeActions.notice}</Text>:null}
-        </VStack>
-      </Button>
-    </VStack>
-  }
-  const rows=[]
-  if(isOpen)for(let i=0;i<Math.min(sorted.length,nodeLimit);i+=2){
-    rows.push(<HStack key={sorted[i]} spacing={10} alignment="top">{nodeCard(sorted[i])}{i+1<sorted.length?nodeCard(sorted[i+1]):<Spacer minLength={0} frame={{minWidth:0,maxWidth:"infinity"}}/>}</HStack>)
-  }
-  return <VStack alignment="leading" spacing={10} frame={{maxWidth:"infinity"}}>
-    <HStack spacing={6} onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}>
-      <Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}>
-        <HStack spacing={7} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} contentShape="rect">
-          {prefs.customIcons?<GroupIcon g={g}/>:null}
-          <VStack alignment="leading" spacing={3}>
-            <Text font={17} fontWeight="bold" foregroundStyle={listInk} lineLimit={2}>{g.name}</Text>
-            <HStack spacing={10}>
-              <Text font={12} foregroundStyle={listMuted} lineLimit={2}>{unknown?"当前节点未确认，请重新读取":now||"内核未提供当前节点"}</Text>
-              {d!==undefined?<Text font={12} foregroundStyle={latencyInk(d)}>{d>0?`${d}ms`:"超时"}</Text>:null}
-            </HStack>
-          </VStack>
-        </HStack>
-      </Button>
-      <Button buttonStyle="plain" action={()=>updatePreference({nodeSort:prefs.nodeSort==="delay"?"default":"delay"})}>
-        <HStack spacing={3} foregroundStyle={listBlue}><Image systemName="arrow.up.arrow.down" font={12}/><Text font={13} fontWeight="semibold">{prefs.nodeSort==="delay"?"默认排序":"延迟排序"}</Text></HStack>
-      </Button>
-      <Button title={busy?"测速中":"测速"} systemImage="bolt.fill" font={13} tint={listBlue} action={measure}/>
-      <Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:30,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button>
-    </HStack>
+  return <Card><HStack onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}><Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}><HStack spacing={12} frame={{maxWidth:"infinity",alignment:"leading"}} contentShape="rect">{prefs.customIcons ? <GroupIcon g={g}/> : null}<VStack alignment="leading" spacing={4}><Text font={16} fontWeight="semibold">{g.name}</Text><HStack spacing={10}><Text font={12} foregroundStyle="secondaryLabel">{unknown?"当前节点未确认，请重新读取":now||"内核未提供当前节点"}</Text>{d!==undefined?<><Text font={12} foregroundStyle={delayColor(d) as any}>{d>0?`${d}ms`:"超时"}</Text></>:null}</HStack></VStack><Spacer/></HStack></Button><Button title="" systemImage="bolt.fill" tint="systemOrange" action={async()=>{if(busy||guard.testing||!sameSource())return;guard.testing=true;setBusy(true);try{await attempt(async()=>{const order=++delayOrder;await testGroup(c,g,(k,v)=>record(k,v,order));if(sameSource())onChanged()})}finally{guard.testing=false;if(guard.alive)setBusy(false)}}}/><Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:44,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button></HStack>
     {unknown?<Button title="重新读取代理组" action={onChanged}/>:null}
-    {prefs.collapseGesture?<Button title={open?"收起预览":"展开预览"} action={toggleOpen}/>:null}
-    {isOpen?<>{!sorted.length&&(query||hideTimeouts)?<Hint>暂无匹配节点</Hint>:null}{rows}<Pages hideCount limit={nodeLimit} total={sorted.length} more={()=>setNodeLimit(nodeLimit+40)}/></>:null}
-  </VStack>
+    {prefs.collapseGesture?<Button title={open?"收起预览":"展开预览"} action={()=>setOpen(!open)}/>:null}
+    {isOpen?<>{!sorted.length&&(query||hideTimeouts)?<Hint>暂无匹配节点</Hint>:null}{(()=>{const ns=sorted.slice(0,nodeLimit),rows:string[][]=[];for(let i=0;i<ns.length;i+=2)rows.push(ns.slice(i,i+2));return rows.map(r=><HStack key={r[0]} spacing={8}>{r.map(n=>{const on=!unknown&&now===n,dn=delays[n];return <VStack key={n} spacing={0} frame={{maxWidth:"infinity"}} contextMenu={nodeActions?{menuItems:<><Button title="详细信息" systemImage="info.circle" action={()=>nodeActions.show(n,g.testTargets?.[n])}/><Button title={nodeActions.busyID===ids[n]?"测速中…":"延迟测试"} systemImage="speedometer" disabled={!!nodeActions.busy} action={()=>nodeActions.test(n,g.testTargets?.[n])}/></>}:undefined}><Button key={n} buttonStyle="plain" disabled={unknown||!selectable(g)} frame={{maxWidth:"infinity"}} action={()=>void select(n)}><VStack alignment="leading" spacing={9} frame={{maxWidth:"infinity",alignment:"leading"}} padding={{horizontal:11,vertical:12}} background={<RoundedRectangle cornerRadius={12} fill={on?tintSurface("#3485eb",0.11,0.22):"tertiarySystemGroupedBackground"} stroke={on?{shapeStyle:{light:"rgba(52,133,235,0.52)",dark:"rgba(100,168,255,0.62)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}><Text font={prefs.proxyStyle==="compact"?11.5:12.5} fontWeight="semibold" lineLimit={1} frame={{maxWidth:"infinity",alignment:"leading"}} foregroundStyle={on?{light:"#1d6fd6",dark:"#68aeff"}:"label"}>{n}</Text><HStack spacing={4} frame={{maxWidth:"infinity"}}><Text font={11} lineLimit={1} foregroundStyle={on?{light:"#3485eb",dark:"#8cc0ff"}:"secondaryLabel"}>{g.types?.[n]||"协议未知"}</Text><Spacer/><Text font={11} fontWeight="medium" foregroundStyle={dn!==undefined?delayColor(dn) as any:"secondaryLabel"}>{nodeActions?.busyID===ids[n]?"测速中…":dn===undefined?(failed.has(ids[n])?"超时":"未测速"):dn>0?`${dn}ms`:"超时"}</Text></HStack>{nodeActions?.failureID===ids[n]?<Text font={11} foregroundStyle="systemRed" fixedSize={{horizontal:false,vertical:true}}>{nodeActions.notice}</Text>:null}</VStack></Button></VStack>})}{r.length<2?<Spacer frame={{maxWidth:"infinity"}}/>:null}</HStack>)})()}<Pages hideCount limit={nodeLimit} total={sorted.length} more={()=>setNodeLimit(nodeLimit+40)}/></>:null}
+  </Card>
 }
-const PROXY_MODE_OPTIONS = [["rule","规则"],["direct","直连"],["global","全局"]] as const
+const PROXY_MODE_OPTIONS = [["rule","规则模式"],["direct","直连模式"],["global","全局模式"]] as const
 const PROXY_MODE_NONE="__none__"
 // The last confirmed mode and its device snapshot belong to one source.
 const proxyModeCache=new Map<string,string>()
@@ -567,8 +450,9 @@ export function ProxyModeControl({c,enabled,version,resume=0,onMode}:{c:Controll
     }
   }
   return <VStack alignment="leading" spacing={8} frame={{maxWidth:"infinity"}}>
+    <SectionTitle>代理模式</SectionTitle>
     {/* Always mounted so layout never jumps; unknown mode uses a tag that matches no segment (no highlight) and is disabled. */}
-    <Picker title="代理模式" labelsHidden pickerStyle="segmented" padding={4} background={<RoundedRectangle cornerRadius={14} fill={listSoft}/>} value={session.pending??session.mode??PROXY_MODE_NONE} disabled={!enabled||(session.loading&&!session.mode)||!session.mode} onChanged={change}>{PROXY_MODE_OPTIONS.map(([value,title])=><Text key={value} tag={value}>{title}</Text>)}</Picker>
+    <Picker title="代理模式" pickerStyle="segmented" value={session.pending??session.mode??PROXY_MODE_NONE} disabled={!enabled||(session.loading&&!session.mode)||!session.mode} onChanged={change}>{PROXY_MODE_OPTIONS.map(([value,title])=><Text key={value} tag={value}>{title}</Text>)}</Picker>
     {session.error?<Text font={12} foregroundStyle="systemRed">{session.error}</Text>:null}
     {!session.loading&&!session.busy&&!session.mode?<Button title="重试读取代理模式" disabled={!enabled} action={()=>readMode()}/>:null}
   </VStack>
@@ -596,11 +480,7 @@ function validGroup(g:any){
   return typeof g?.name==="string"&&typeof g.now==="string"&&Array.isArray(g.all)&&g.all.every((n:unknown)=>typeof n==="string")&&g.delays&&typeof g.delays==="object"
 }
 const proxySnap=snapshotStore("dashboard_proxy_snapshot_v1"),proxyCache=new Map<string,{groups:DisplayGroup[];providers:Provider[]}>()
-function setProxyCache(key:string,value:{groups:DisplayGroup[];providers:Provider[]}){
-  setBounded(proxyCache,key,value,16)
-  // Avoid duplicating histories across groups in the persistent first frame.
-  proxySnap.save(key,{...value,groups:value.groups.map(({delayHistory:_trend,...group})=>group)})
-}
+function setProxyCache(key:string,value:{groups:DisplayGroup[];providers:Provider[]}){setBounded(proxyCache,key,value,16);proxySnap.save(key,value)}
 function hydrateProxyCache(key:string){
   const known=proxyCache.get(key);if(known||!key)return known
   const raw=proxySnap.load(key);if(raw&&Array.isArray(raw.groups)&&raw.groups.every(validGroup)){const value={groups:raw.groups as DisplayGroup[],providers:cachedProviders(raw.providers)};proxyCache.set(key,value);return value}
@@ -626,7 +506,6 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   const p=usePreferences(["showHidden","showGlobal","nestedDelay","nodeSort","customIcons","disconnectOnSwitch"]),cacheKey=active?sourceKey(active):"",cached=hydrateProxyCache(cacheKey),[groups,setGroups]=useState<DisplayGroup[]>(cached?.groups??[]),[groupSource,setGroupSource]=useState(cacheKey),[providers,setProviders]=useState<Provider[]>(cached?.providers??[]),[loaded,setLoaded]=useState(!!cached),[providersLoaded,setProvidersLoaded]=useState(!!cached),[err,setErr]=useState(""),[providerErr,setProviderErr]=useState(""),[tick,setTick]=useState(0),[expanded,setExpanded]=useState(false),[showProviders,setShowProviders]=useState(true),[limit,setLimit]=useState(40),[visible,setVisible]=useState(selected),[confirmedMode,setConfirmedMode]=useState<{key:string;mode:string|null}>(()=>({key:cacheKey,mode:proxyModeCache.get(cacheKey)??null})),globalMode=confirmedMode.key===cacheKey&&confirmedMode.mode==="global"
   const {scene,revision}=usePageScene(),autoEpoch=scene.epoch
   const [findOpen,setFindOpen]=useState(false),[searchNodes,setSearchNodes]=useState(""),[hideTimeouts,setHideTimeouts]=useState(false)
-  const scheme=usePageColorScheme(),[focus,setFocus]=useState<{key:string;name:string}|null>(null)
   const needle=searchNodes.trim().toLowerCase()
   const nodeActions=useProxyNodeActions(active,selected&&scene.active)
   const selection=useMemo<SelectionOwner>(()=>({alive:true,pending:new Set<string>(),read:0,unverified:new Set((cached?.groups??[]).filter(g=>g.selectionUnknown).map(g=>g.name)),uncertain(name){
@@ -661,31 +540,13 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   const remote=groupSource===cacheKey?providers.filter(x=>x.vehicleType.toLowerCase()==="http"):[]
   const shownGroups=useMemo(()=>groupSource===cacheKey?groups.filter(g=>(p.showHidden||!g.hidden)&&(g.name!=="GLOBAL"||p.showGlobal||globalMode)&&(!needle||g.name.toLowerCase().includes(needle)||g.all.some(n=>n.toLowerCase().includes(needle)))):[],[groupSource,cacheKey,groups,p.showHidden,p.showGlobal,globalMode,needle])
   const menu=<Menu label={<Image systemName="ellipsis.circle"/>}><Picker title="节点排序" pickerStyle="menu" value={p.nodeSort} onChanged={(v:string)=>updatePreference({nodeSort:v as any})}>{NODE_SORT_OPTIONS.map(([key, label]) => <Text key={key} tag={key}>{label}</Text>)}</Picker><Toggle title="展示全部代理组" value={expanded} onChanged={setExpanded}/><Toggle title="显示代理来源" value={showProviders} onChanged={setShowProviders}/><Toggle title="显示隐藏组" value={p.showHidden} onChanged={(v:boolean)=>updatePreference({showHidden:v})}/><Toggle key="customIcons" title="显示图标" value={p.customIcons} onChanged={(v:boolean)=>updatePreference({customIcons:v})}/><Toggle key="disconnectOnSwitch" title="自动断开旧连接" value={p.disconnectOnSwitch} onChanged={(v:boolean)=>updatePreference({disconnectOnSwitch:v})}/></Menu>
-  const available=shownGroups.slice(0,limit),focusKey=cacheKey+"\0"+String(globalMode)
-  const focused=(focus?.key===focusKey?available.find(g=>g.name===focus.name):undefined)??(globalMode?available.find(g=>g.name==="GLOBAL"):undefined)??available[0]
-  const chips=available.slice(0,3)
-  if(focused&&!chips.includes(focused))chips[2]=focused
-  const focusGroup=(g:DisplayGroup)=>{setFocus({key:focusKey,name:g.name});setExpanded(false)}
-  return Shell({title:active?.name??"代理",toolbar:rootToolbar("proxies",onClose,menu),navigationDestination:nodeActions.destination,onAppear:()=>{nodeActions.appear();scene.vis.appear();setVisible(true)},onDisappear:()=>{nodeActions.disappear();if(scene.vis.disappear(Date.now()))setVisible(false)},children:<>{!active?<Empty/>:<>
-    {listTitle("代理",<Button buttonStyle="plain" accessibilityLabel="隐藏超时节点" action={()=>setHideTimeouts(!hideTimeouts)}>{listControlIcon("line.3.horizontal.decrease.circle",hideTimeouts)}</Button>)}
-    <ProxyModeControl key={JSON.stringify(active)+controllerAuthTag(active)} c={active} enabled={selected&&visible&&scene.active} version={version} resume={revision} onMode={mode=>setConfirmedMode({key:cacheKey,mode})}/>
-    {listSearch("搜索节点或策略组",findOpen,"搜索节点与策略组",()=>{if(findOpen){setSearchNodes("");setLimit(40)}setFindOpen(!findOpen)},searchNodes,v=>{setSearchNodes(v);setLimit(40)},"清除节点搜索")}
-    {confirmedMode.key===cacheKey&&confirmedMode.mode==="direct"?<Hint>当前为直连模式，节点选择不改变直连流量。</Hint>:null}
-    <HStack spacing={7}>
-      {needle?<Text font={13} foregroundStyle={listMuted}>{`匹配 ${shownGroups.length} 个策略组`}</Text>:chips.map(g=>listChip(g.name,g.name,!expanded&&focused===g,()=>focusGroup(g)))}
-      {!needle&&available.length>3?<Menu label={listControlIcon("ellipsis")}>
-        {available.map(g=><Button key={g.name} title={g.name} action={()=>focusGroup(g)}/>)}
-      </Menu>:null}
-      <Spacer minLength={0}/>
-    </HStack>
-    {hideTimeouts?<Hint>已隐藏超时节点，未测速节点仍显示</Hint>:null}
-    {err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}
-    {available.map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} scheme={scheme} focused={focused===g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} selection={selection} onChanged={()=>setTick(t=>t+1)}/>)}
-    <Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>
-    {showProviders?<>{listHeading("代理来源")}{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}
-      {remote.slice(0,limit).map(p=><ProviderCard key={`${cacheKey}|${p.name}`} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}
-      <Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}
-  </>}<ProxyTestSettings /></>})
+  return Shell({title:active?.name??"代理",toolbar:rootToolbar("proxies",onClose,menu),navigationDestination:nodeActions.destination,onAppear:()=>{nodeActions.appear();scene.vis.appear();setVisible(true)},onDisappear:()=>{nodeActions.disappear();if(scene.vis.disappear(Date.now()))setVisible(false)},children:<>{!active?<Empty/>:<><ProxyModeControl key={JSON.stringify(active)+controllerAuthTag(active)} c={active} enabled={selected&&visible&&scene.active} version={version} resume={revision} onMode={mode=>setConfirmedMode({key:cacheKey,mode})}/><HStack spacing={6}><Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{leading:6}}>策略组</Text><Spacer/>
+    <Button buttonStyle="plain" accessibilityLabel="隐藏超时节点" action={()=>setHideTimeouts(!hideTimeouts)}>{listControlIcon("line.3.horizontal.decrease.circle",hideTimeouts)}</Button>
+    <Button buttonStyle="plain" accessibilityLabel="搜索节点与策略组" action={()=>{if(findOpen){setSearchNodes("");setLimit(40)}setFindOpen(!findOpen)}}>{listControlIcon("magnifyingglass",findOpen)}</Button>
+  </HStack>
+  {findOpen?listSearch("搜索节点或策略组...",searchNodes,v=>{setSearchNodes(v);setLimit(40)},"清除节点搜索","standalone"):null}
+  {hideTimeouts?<Hint>已隐藏超时节点，未测速节点仍显示</Hint>:null}
+  {err?<Hint>{err}</Hint>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} selection={selection} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={`${cacheKey}|${p.name}`} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
 }
 function ruleColor(type:string) { return /AND|OR|NOT|MATCH/.test(type)?"systemRed":/PROCESS/i.test(type)?"systemPurple":/IP|GEOIP/i.test(type)?"systemGreen":"systemBlue" }
 const rulesSnap=snapshotStore("dashboard_rules_snapshot_v1"),rulesCache=new Map<string,{rules:Rule[];providers:Provider[]}>()
@@ -723,45 +584,27 @@ export function prefetchConnections(active:Controller|null){
   const baseline=connCache.get(key)
   void loadConnections(active).then(xs=>{if(connCache.get(key)!==baseline||!connPrefetch.has(key)||sourceKey(active)!==key)return;connPrefetched.add(key);setConnCache(key,xs)}).catch(()=>{}).finally(()=>{connPrefetch.delete(key)})
 }
-function listSegment(key:string,title:string,count:number|undefined,selected:boolean,onSelect:()=>void) {
-  return <Button key={key} buttonStyle="plain" action={onSelect} frame={{minWidth:0,maxWidth:"infinity"}}>
-    <HStack spacing={6} frame={{minWidth:0,maxWidth:"infinity",minHeight:33,maxHeight:33}} contentShape="rect" background={<RoundedRectangle cornerRadius={11} fill={selected?CARD_BG:"clear"}/>}>
-      <Text font={13} fontWeight={selected?"semibold":"medium"} foregroundStyle={selected?listInk:listMuted} lineLimit={1} minScaleFactor={0.8}>{title}</Text>
-      {count!==undefined?<Text font={11} monospacedDigit foregroundStyle={selected?listBlue:listMuted}>{String(count)}</Text>:null}
-    </HStack>
-  </Button>
+function listControls(children:any) {
+  return <VStack spacing={8} padding={8} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>{children}</VStack>
 }
-function listSegments(children:any) {
-  return <HStack spacing={2} padding={4} background={<RoundedRectangle cornerRadius={14} fill={listSoft}/>}>{children}</HStack>
-}
-function listChip(key:string,title:string,selected:boolean,onSelect:()=>void) {
-  return <Button key={key} buttonStyle="plain" action={onSelect}>
-    <Text font={13} fontWeight="semibold" lineLimit={1} minScaleFactor={0.8} foregroundStyle={selected?"white":listMuted} padding={{horizontal:12,vertical:8}} background={<RoundedRectangle cornerRadius={12} fill={selected?"#1263ea":CARD_BG}/>}>{title}</Text>
-  </Button>
+function listSegment(key:string,title:string,count:number,selected:boolean,onSelect:()=>void,color="systemBlue",dot?:string) {
+  return <Button key={key} buttonStyle="plain" action={onSelect}><HStack spacing={6} padding={{horizontal:9,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={selected?tintSurface(color,0.10,0.20):"clear"}/>}>
+    {dot?<Circle fill={dot as any} frame={{width:6,height:6}}/>:null}
+    <Text font={13} fontWeight={selected?"semibold":"regular"} foregroundStyle={selected?"label":"secondaryLabel"} lineLimit={1}>{title}</Text>
+    <Text font={11} monospacedDigit foregroundStyle={selected?color as any:"secondaryLabel"} padding={{horizontal:6,vertical:1}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemFill"/>}>{String(count)}</Text>
+  </HStack></Button>
 }
 function listControlIcon(icon:string,active=false) {
-  return <Image systemName={icon} font={16} foregroundStyle={active?listBlue:listMuted} frame={{width:34,height:34}} background={<RoundedRectangle cornerRadius={12} fill={active?tintSurface("#1263ea",0.12,0.22):CARD_BG}/>}/>
+  return <Image systemName={icon} font={14} foregroundStyle={active?"systemBlue":"secondaryLabel"} frame={{width:32,height:32}} background={<RoundedRectangle cornerRadius={10} fill={active?tintSurface("systemBlue",0.12,0.22):"clear"}/>}/>
 }
-// The collapsed bar is a button, not a second text field: only an explicit tap
-// focuses the editor, and collapsing still clears the owner's search state.
-function listSearch(prompt:string,open:boolean,toggleLabel:string,toggle:()=>void,value:string,onChange:(value:string)=>void,clearLabel:string) {
-  const background=<RoundedRectangle cornerRadius={15} fill={CARD_BG} stroke={CARD_STROKE}/>
-  const icon=<Image systemName="magnifyingglass" font={16} foregroundStyle={listMuted} frame={{width:39,height:43}}/>
-  if(!open)return <Button buttonStyle="plain" accessibilityLabel={toggleLabel} action={toggle}>
-    <HStack spacing={0} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={background} contentShape="rect">{icon}<Text font={14} foregroundStyle={listMuted} lineLimit={1}>{prompt}</Text></HStack>
-  </Button>
+function listSearch(prompt:string,value:string,onChange:(value:string)=>void,clearLabel:string,placement:"inset"|"standalone"="inset") {
+  const background=placement==="standalone"
+    ? <RoundedRectangle cornerRadius={10} fill={{light:"#ffffff",dark:"tertiarySystemGroupedBackground"}}/>
+    : <RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>
   return <HStack spacing={0} background={background}>
-    <Button buttonStyle="plain" accessibilityLabel={toggleLabel} action={toggle}>{icon}</Button>
-    <TextField autofocus title={prompt} prompt={prompt} labelsHidden textFieldStyle="plain" axis="horizontal" lineLimit={1} value={value} onChanged={onChange} font={15} frame={{minHeight:43,maxHeight:43,minWidth:0,maxWidth:"infinity"}}/>
-    {value.length>0?<Button buttonStyle="plain" accessibilityLabel={clearLabel} action={()=>onChange("")} padding={{trailing:4}}><Image systemName="xmark.circle.fill" font={16} foregroundStyle={listMuted} frame={{width:32,height:32}}/></Button>:null}
-    <Button buttonStyle="plain" action={toggle}><Text font={13} foregroundStyle={listBlue} padding={{horizontal:10,vertical:10}}>取消</Text></Button>
+    <TextField autofocus title={prompt} prompt={prompt} labelsHidden textFieldStyle="plain" axis="horizontal" lineLimit={1} value={value} onChanged={onChange} font={16} padding={{horizontal:10}} frame={{height:36,maxWidth:"infinity"}}/>
+    {value.length>0?<Button buttonStyle="plain" accessibilityLabel={clearLabel} action={()=>onChange("")} padding={{trailing:4}}><Image systemName="xmark.circle.fill" font={16} foregroundStyle="secondaryLabel" frame={{width:32,height:32}}/></Button>:null}
   </HStack>
-}
-function listTitle(title:string,actions:any){
-  return <HStack spacing={8} padding={{horizontal:3}}><Text font={25} fontWeight="bold" foregroundStyle={listInk}>{title}</Text><Spacer/>{actions}</HStack>
-}
-function listHeading(title:string,detail?:string,action?:any) {
-  return <HStack spacing={7} padding={{horizontal:3,top:2}}><Text font={17} fontWeight="bold" foregroundStyle={listInk}>{title}</Text><Spacer/>{detail?<Text font={12} foregroundStyle={listMuted} monospacedDigit>{detail}</Text>:null}{action}</HStack>
 }
 const defaultRuleFilters={type:"",policy:"",status:"",order:""}
 function rulePicker(title:string,value:string,values:string[][],change:(value:string)=>void) {
@@ -774,26 +617,17 @@ function compareHits(a:Rule,b:Rule,order:string) {
   if(left===undefined||right===undefined)return Number(left===undefined)-Number(right===undefined)
   return order==="least"?left-right:right-left
 }
-function policyColor(policy:string){
-  if(/^(DIRECT|直连|直接连接)$/i.test(policy))return listGreen
-  if(/^(REJECT(?:-DROP)?|拒绝|拦截)$/i.test(policy))return listRed
-  return /流媒体|音视频|media|stream|netflix|youtube/i.test(policy)?listPurple:listBlue
-}
-function ruleListRow(r:Rule&{no:number},state:"checking"|"locked"|"ready",onToggle:(value:boolean)=>void,last:boolean) {
-  const color=policyColor(r.proxy)
-  return <VStack key={String(r.no)} spacing={0}>
-    <HStack spacing={8} padding={{vertical:13}}>
-      <VStack alignment="leading" spacing={4} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-        <Text font={14} fontWeight="semibold" foregroundStyle={listInk} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{r.payload||(/^match$/i.test(r.type)?"其他请求":"—")}</Text>
-        <HStack spacing={6} foregroundStyle={listMuted}><Text font={10.5} fontWeight="semibold" fixedSize={{horizontal:false,vertical:true}}>{r.type}</Text><Text font={10} monospacedDigit>{`#${r.no}`}</Text></HStack>
-      </VStack>
-      {r.proxy?<Text font={11} fontWeight="semibold" foregroundStyle={color} fixedSize={{horizontal:false,vertical:true}} frame={r.proxy.length>7?{maxWidth:94}:undefined} padding={{horizontal:9,vertical:5}} background={<RoundedRectangle cornerRadius={13} fill={tintSurface(color.light,0.10,0.23)}/>}>{r.proxy}</Text>:null}
-      {ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={state==="locked"} tint="#13b981" scaleEffect={0.85} frame={{width:44}}
+function ruleListCard(r:Rule&{no:number},state:"checking"|"locked"|"ready",onToggle:(value:boolean)=>void) {
+  return <Card key={String(r.no)} compact>
+    <HStack spacing={6}>
+      <MiniPill text={`#${r.no}`}/><MiniPill text={r.type} color={ruleColor(r.type)}/><Spacer/>
+      {ruleToggleSupported(r)?<Toggle title="启用规则" labelsHidden value={!r.disabled} disabled={state==="locked"} scaleEffect={0.75} frame={{width:46}}
         overlay={state==="checking"?{alignment:"center",content:<RoundedRectangle cornerRadius={0} fill="clear" contentShape="rect" onTapGesture={()=>{}}/>}:undefined}
         onChanged={onToggle}/>:null}
     </HStack>
-    {last?null:<Divider/>}
-  </VStack>
+    <Text font={14} fontWeight="medium" opacity={r.disabled?0.45:1} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{r.payload||"—"}</Text>
+    <HStack spacing={5} opacity={r.disabled?0.45:1}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemBlue"/><Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{r.proxy}</Text></HStack>
+  </Card>
 }
 // A rule index is meaningful only in the current kernel snapshot.
 function sameRule(a:Rule|undefined,b:Rule):a is Rule {
@@ -923,27 +757,24 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     return matches
   },[rules,qRules,filters])
   const shownProviders=useMemo(()=>{const needle=qProv.toLowerCase();return needle?providers.filter(p=>[p.name,p.type,p.vehicleType].join(" ").toLowerCase().includes(needle)):providers},[providers,qProv])
-  const statusSummary=useMemo(()=>{
-    let enabled=0,unknown=0
-    for(const r of rules){if(r.disabled===false)enabled++;else if(r.disabled!==true)unknown++}
-    return unknown===rules.length?`共 ${rules.length} 条`:`已启用 ${enabled} / ${rules.length}${unknown?` · 未知 ${unknown}`:""}`
-  },[rules])
-  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now()))setVisible(false)},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>updatePreference({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:dataKey!==rulesKey?null:<>
-      {listTitle("规则",<VStack frame={{width:204}}>{listSegments((["rules","providers"] as const).map(k=>listSegment(k,k==="rules"?"规则":"提供者",k==="rules"?rules.length:providers.length,tab===k,()=>{setTab(k);setLimit(80)})))}</VStack>)}
-      {listSearch(tab==="providers"?"搜索提供者":"搜索匹配内容、类型或策略",search,"搜索规则与提供者",()=>{if(search){setQRules("");setQProv("");setLimit(80)}setSearch(!search)},tab==="providers"?qProv:qRules,v=>{if(tab==="providers")setQProv(v);else setQRules(v);setLimit(80)},tab==="providers"?"清除提供者搜索":"清除规则搜索")}
-      {tab==="rules"?listSegments([["","全部"],["on","已启用"],["off","已禁用"]].map(([key,title])=>listSegment(key||"all",title,undefined,filters.status===key,()=>updateFilters({status:key})))):null}
-      {tab==="rules"?listHeading("内核规则",statusSummary,<Button buttonStyle="plain" accessibilityLabel="规则筛选与排序" action={()=>setFilterOpen(!filterOpen)}>{listControlIcon("line.3.horizontal.decrease.circle",filterOpen||filtered)}</Button>):listHeading("规则来源",`${shownProviders.length} 项`)}
+  return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now()))setVisible(false)},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>updatePreference({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:dataKey!==rulesKey?null:<>{listControls(<>
+      <HStack spacing={6}>
+        {(["rules","providers"] as const).map(k=>listSegment(k,k==="rules"?"规则":"提供者",k==="rules"?rules.length:providers.length,tab===k,()=>{setTab(k);setLimit(80)}))}
+        <Spacer/>
+        <Button buttonStyle="plain" accessibilityLabel="搜索规则与提供者" action={()=>{if(search){setQRules("");setQProv("");setLimit(80)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
+        {tab==="rules"?<Button buttonStyle="plain" accessibilityLabel="规则筛选与排序" action={()=>setFilterOpen(!filterOpen)}>{listControlIcon("line.3.horizontal.decrease.circle",filterOpen||filtered)}</Button>:null}
+      </HStack>
+      {search?listSearch(tab==="providers"?"搜索提供者...":"搜索规则...",tab==="providers"?qProv:qRules,v=>{if(tab==="providers")setQProv(v);else setQRules(v);setLimit(80)},tab==="providers"?"清除提供者搜索":"清除规则搜索"):null}
       {tab==="rules"&&filterOpen?<VStack spacing={6}>
         <HStack>{rulePicker("规则类型",filters.type,[["","全部类型"],...options.types.map(x=>[x,x])],type=>updateFilters({type}))}<Spacer/>{rulePicker("目标策略",filters.policy,[["","全部策略"],...options.policies.map(x=>[x,x])],policy=>updateFilters({policy}))}</HStack>
         <HStack>{rulePicker("规则状态",filters.status,[["","全部状态"],["on","已启用"],["off","已禁用"],["never","从未命中"]],status=>updateFilters({status}))}<Spacer/>{rulePicker("规则排序",filters.order,[["","默认顺序"],["most","命中最多"],["least","命中最少"],["recent","最近命中"]],order=>updateFilters({order}))}</HStack>
       </VStack>:null}
       {tab==="rules"&&filtered?<HStack><Hint>{`匹配 ${shown.length} 条`}</Hint><Spacer/><Button title="重置筛选与排序" action={()=>updateFilters(defaultRuleFilters)}/></HStack>:null}
-    {err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={`${rulesKey}|${p.name}`} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>
-    {shown.length?<LazyVStack spacing={0} padding={{horizontal:15}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{shown.slice(0,limit).map((r,i)=>{
+    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={`${rulesKey}|${p.name}`} c={active} p={p} kind="rules" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
       const pending=pendingRules.get(r.index as number)
       const state=pending?"locked":ready&&session.ready?"ready":err?"locked":"checking"
-      return ruleListRow(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,state,v=>toggleRule(r,!v),i===Math.min(limit,shown.length)-1)
-    })}</LazyVStack>:ready?<Hint>暂无匹配规则</Hint>:null}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+80)}/></>}</>}</>})
+      return ruleListCard(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,state,v=>toggleRule(r,!v))
+    })}<Pages hideCount limit={limit} total={shown.length} more={()=>setLimit(limit+80)}/></>}</>}</>})
 }
 const pad2=(n:number)=>String(n).padStart(2,"0")
 const fmtClock=(t:number)=>{const d=new Date(t);return `${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,"0")}`}
@@ -1007,37 +838,23 @@ type ConnectionView="list"|"group"|"rank"|"path"
 const connectionViews={list:"列表",group:"分组",rank:"排行",path:"拓扑"}
 const axes={device:"设备",host:"域名",node:"节点"}
 const rankMetrics={traffic:"总流量",down:"下载流量",up:"上传流量",count:"连接数",downSpeed:"下载速率",upSpeed:"上传速率"}
-function connectionPath(g:ConnectionBucket){
-  // The model supplies [source, ...hops, host]. The final hop is the actual
-  // outbound; retain every intermediate policy and never infer missing ones.
-  const node=g.path[g.path.length-2],policy=g.path.slice(1,-2).join(" › ")
-  const field=(title:string,value:string,alignment:"leading"|"center"|"trailing")=><VStack alignment={alignment} spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment}}>
-    <Text font={12} foregroundStyle={listMuted}>{title}</Text>
-    <Text font={12} fontWeight="semibold" foregroundStyle={alignment==="trailing"?listBlue:listInk} multilineTextAlignment={alignment} fixedSize={{horizontal:false,vertical:true}}>{value||"—"}</Text>
-  </VStack>
-  return <HStack spacing={6} frame={{minHeight:49}}>
-    {field("来源",g.path[0],"leading")}<Image systemName="chevron.right" font={10} foregroundStyle={listBlue}/>
-    {field("策略",policy,"center")}<Image systemName="chevron.right" font={10} foregroundStyle={listBlue}/>
-    {field("节点",node,"trailing")}
-  </HStack>
-}
-function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric,rank:number,total:number,active:boolean,open:boolean,toggle:()=>void){
+function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric,rank:number,active:boolean,open:boolean,toggle:()=>void){
   const n=transferValue(g,metric),value=metric==="count"?`${n} 条`:metric.endsWith("Speed")?fmtSpeed(n):fmtBytes(n)
   return <Button key={`bucket:${g.key}`} buttonStyle="plain" accessibilityLabel={`展开连接分组 ${g.title}`} action={toggle}>
-    <VStack frame={{minWidth:0,maxWidth:"infinity"}} contentShape="rect"><Card>
+    <VStack frame={{minWidth:0,maxWidth:"infinity"}} contentShape="rect"><Card compact>
       <HStack spacing={7}>
         {view==="rank"?<MiniPill text={`#${rank}`} color={rank<=3?"systemOrange":"secondaryLabel"}/>:null}
-        <Text font={14} foregroundStyle={listInk} fontWeight="semibold" fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{g.title}</Text>
-        {view!=="path"||g.items.length>1?<MiniPill text={`${g.items.length} 条`} color="systemBlue"/>:null}
-        <Image systemName={open?"chevron.down":"chevron.right"} font={11} foregroundStyle={listMuted}/>
+        <Text font={14} fontWeight="semibold" lineLimit={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{g.title}</Text>
+        <MiniPill text={`${g.items.length} 条`} color="systemBlue"/>
+        <Image systemName={open?"chevron.up":"chevron.down"} font={11} foregroundStyle="secondaryLabel"/>
       </HStack>
-      {view==="path"?connectionPath(g):null}
-      {view==="rank"?<>
-        <HStack><Hint>{rankMetrics[metric]}</Hint><Spacer/><Text font={14} fontWeight="semibold" foregroundStyle={listBlue} monospacedDigit>{value}</Text></HStack>
-        <UsageBar ratio={total>0?n/total:0} color={["systemBlue","systemTeal","systemPurple","systemGreen"][(rank-1)%4]}/>
-      </>:null}
-      {view==="group"||open?<>{active?connectionTraffic("速率",fmtSpeed(g.downSpeed),fmtSpeed(g.upSpeed)):null}
-        {connectionTraffic("累计",fmtBytes(g.down),fmtBytes(g.up))}</>:null}
+      {view==="path"?g.path.map((part,i)=><HStack key={String(i)} spacing={7}>
+        <Image systemName={i===0?"laptopcomputer":i===g.path.length-1?"globe":"arrow.turn.down.right"} foregroundStyle={i===0?"systemIndigo":i===g.path.length-1?"systemBlue":"systemOrange"} font={11} frame={{width:16}}/>
+        <Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>
+      </HStack>):null}
+      {view==="rank"?<HStack><Hint>{rankMetrics[metric]}</Hint><Spacer/><Text font={15} fontWeight="semibold" foregroundStyle="systemBlue" monospacedDigit>{value}</Text></HStack>:null}
+      {active?connectionTraffic("速率",fmtSpeed(g.downSpeed),fmtSpeed(g.upSpeed)):null}
+      {connectionTraffic("累计",fmtBytes(g.down),fmtBytes(g.up))}
     </Card></VStack>
   </Button>
 }
@@ -1146,7 +963,6 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     const buckets=groupConnections(shown,view==="path"?"path":axis,labels)
     return view==="rank"?rankTransfers(buckets,ranking):buckets
   },[shown,view,axis,labels,ranking])
-  const rankTotal=useMemo(()=>view==="rank"?groups.reduce((sum,g)=>sum+transferValue(g,ranking),0):0,[groups,view,ranking])
   diagnostic.render(conns,shown.length,Object.keys(fresh).length)
   const clients=useMemo(()=>Array.from(new Set([...conns,...closed].map(x=>x.sourceIP??"").filter(Boolean))),[conns,closed])
   async function close(x?:Conn,fromDetail?:typeof detail){
@@ -1173,60 +989,50 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   function openDetail(x:Conn){if(!currentSource())return;scene.detail=true;scene.stop?.();setDetail({key,x})}
   const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage stale={stale&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
   const now=Date.now()
-  function connectionCard(x:Conn,last:boolean){
+  function connectionCard(x:Conn){
       const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
-      const source=labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src
-      const route=[prefs.connectionStyle==="standard"?source:"",chain.join(" › ")].filter(Boolean).join("  ·  ")
       const closeButton=x.closedAt?undefined:<Button title="" accessibilityLabel="关闭此连接" buttonStyle="plain" systemImage="xmark.circle.fill" foregroundStyle="tertiaryLabel" frame={{width:28,height:28}} padding={{top:11,trailing:13}} action={()=>close(x)}/>
       return <VStack spacing={0} frame={{maxWidth:"infinity"}} key={x.id+(x.closedAt??"")} contextMenu={{menuItems:<>{!x.closedAt?<Button title="关闭连接" systemImage="xmark.circle" action={()=>void close(x)}/>:null}<Button title="筛选同源连接" systemImage="laptopcomputer" disabled={!x.sourceIP} action={()=>{if(x.sourceIP){setClient(x.sourceIP);setLimit(60)}}}/><Button title="筛选同域名连接" systemImage="globe" action={()=>{setQuery({text:x.host,exactHost:true});setSearch(true);setLimit(60)}}/><Button title="复制连接信息" systemImage="doc.on.doc" action={()=>{void Pasteboard.setString([dh+dp,x.src,x.network,chain.join(" > "),x.rule].filter(Boolean).join("\n"))}}/></>}} overlay={closeButton?{alignment:"topTrailing",content:closeButton}:undefined}>
         <Button buttonStyle="plain" accessibilityLabel="查看连接详情" contentShape="rect" action={()=>openDetail(x)}>
           <VStack spacing={0} contentShape="rect" frame={{minWidth:0,maxWidth:"infinity"}}>
-            <VStack alignment="leading" spacing={5} modifiers={modifiers().frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).padding({horizontal:15,vertical:12})}>
-              <HStack spacing={5}>
-                <Text font={14} fontWeight="semibold" foregroundStyle={listInk} lineLimit={1} truncationMode="middle">{dh}</Text>
-                {dp?<Text font={11} foregroundStyle={listMuted} fixedSize={{horizontal:true,vertical:false}}>{dp}</Text>:null}
-                <Spacer minLength={0}/><Text font={11} foregroundStyle={listMuted} lineLimit={1}>{x.start?formatAgo(x.start,now):"时间未提供"}</Text>
-                {x.closedAt?<Image systemName="chevron.right" foregroundStyle={listMuted} font={11}/>:<Spacer minLength={0} frame={{width:30,height:23}}/>}
+            <Card compact>
+              <HStack spacing={6} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+                <IconBadge icon="globe" color={x.closedAt?"systemGray":"systemBlue"} size={22}/>
+                <Text font={14} fontWeight="semibold" lineLimit={1} truncationMode="middle">{dh}</Text>
+                {dp?<Text font={11} foregroundStyle="secondaryLabel" fixedSize={{horizontal:true,vertical:false}}>{dp}</Text>:null}
+                {!x.closedAt?<Spacer minLength={0} frame={{width:30,height:28}}/>:null}
               </HStack>
-              <HStack spacing={6}>
-                {route?<Text font={12} foregroundStyle={listMuted} lineLimit={1} truncationMode="middle">{route}</Text>:null}
-                <Spacer minLength={0}/>
-                <Text font={10} foregroundStyle={listGreen} lineLimit={1}>{x.network||"未提供"}</Text>
-                {x.inboundType?<Text font={10} foregroundStyle={listBlue} lineLimit={1}>{x.inboundType}</Text>:null}
-                {x.closedAt&&dur?<Text font={10} foregroundStyle={listMuted} lineLimit={1}>{dur}</Text>:null}
-              </HStack>
-              {!x.closedAt&&!stale?connectionTraffic("速率",fmtSpeed(x.downSpeed??0),fmtSpeed(x.upSpeed??0)):null}
-              {connectionTraffic("累计",fmtBytes(x.down),fmtBytes(x.up))}
-            </VStack>
-            {last?null:<Divider padding={{horizontal:15}}/>}
+              <VStack alignment="leading" spacing={7} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+                {chain.length?<HStack spacing={6}><Image systemName="arrow.triangle.branch" font={11} foregroundStyle="systemOrange"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{chain.join(" > ")}</Text></HStack>:null}
+                <HStack spacing={5}><MiniPill text={x.network||"未提供"} color="systemGreen"/>{x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}<Spacer minLength={0}/><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{x.start?formatAgo(x.start,now):"时间未提供"}</Text>{x.closedAt&&dur?<MiniPill text={dur}/>:null}</HStack>
+                {prefs.connectionStyle==="standard"?<HStack spacing={6}><Image systemName="laptopcomputer" font={11} foregroundStyle="secondaryLabel"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src}</Text></HStack>:null}
+                <VStack alignment="leading" spacing={4} padding={{horizontal:8,vertical:5}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemGroupedBackground"/>}>
+                  {!x.closedAt&&!stale?connectionTraffic("速率",fmtSpeed(x.downSpeed??0),fmtSpeed(x.upSpeed??0)):null}
+                  {connectionTraffic("累计",fmtBytes(x.down),fmtBytes(x.up))}
+                </VStack>
+              </VStack>
+            </Card>
           </VStack>
         </Button>
-      </VStack>
-  }
-  function connectionList(xs:Conn[],count:number){
-    const rows=xs.slice(0,count)
-    return rows.length?<LazyVStack spacing={0} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{rows.map((x,i)=>connectionCard(x,i===rows.length-1))}</LazyVStack>:null
-  }
-  const toggleSearch=()=>{if(search){setQuery({text:"",exactHost:false});setLimit(60)}setSearch(!search)}
-  const heading=view==="path"?"分流路径":view==="group"?`${axes[axis]}分组`:view==="rank"?`${axes[axis]}排行`:"连接快照"
-  return Shell({title:active?.name??"连接",refresh:pullConnections,navigationDestination:destination,onAppear:()=>{diagnostic.add("appear")},onDisappear:()=>{diagnostic.add("disappear")}, toolbar:rootToolbar("connections",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Button title="客户端标签" action={()=>setLabelsOpen(!labelsOpen)}/><Button title="清理已断开连接" action={async()=>{if(active)await confirmed(`${active.name} · 本地历史`,"清理本脚本已观察到的已断开历史，不操作远端连接。",async()=>{if(currentSource()){historyFor(active).clear();setClosed([])}})}}/><Button title="打断全部连接" action={()=>close()}/></Menu>),children:<>{!active?<Empty/>:dataKey!==key?null:<>
-      {listTitle("连接",<>
-        {view!=="list"&&!search?<Button buttonStyle="plain" accessibilityLabel="搜索连接" action={toggleSearch}>{listControlIcon("magnifyingglass")}</Button>:null}
-        <Menu label={listControlIcon("arrow.up.arrow.down",sort!=="new")}><Button title={sort==="new"?"✓ 最新优先":"最新优先"} action={()=>setSort("new")}/><Button title={sort==="old"?"✓ 最早优先":"最早优先"} action={()=>setSort("old")}/><Button title={sort==="down"?"✓ 下载速率":"下载速率"} action={()=>setSort("down")}/><Button title={sort==="up"?"✓ 上传速率":"上传速率"} action={()=>setSort("up")}/><Button title={sort==="traffic"?"✓ 累计流量":"累计流量"} action={()=>setSort("traffic")}/></Menu>
-      </>)}
-      {listSegments((["active","closed"] as const).map(k=>listSegment(k,k==="active"?"活动连接":"已关闭",k==="active"?conns.length:closed.length,tab===k,()=>{setTab(k);resetGroups()})))}
+      </VStack>}
+  return Shell({title:active?.name??"连接",refresh:pullConnections,navigationDestination:destination,onAppear:()=>{diagnostic.add("appear")},onDisappear:()=>{diagnostic.add("disappear")}, toolbar:rootToolbar("connections",onClose,<Menu label={<Image systemName="ellipsis.circle"/>}><Button title="客户端标签" action={()=>setLabelsOpen(!labelsOpen)}/><Button title="清理已断开连接" action={async()=>{if(active)await confirmed(`${active.name} · 本地历史`,"清理本脚本已观察到的已断开历史，不操作远端连接。",async()=>{if(currentSource()){historyFor(active).clear();setClosed([])}})}}/><Button title="打断全部连接" action={()=>close()}/></Menu>),children:<>{!active?<Empty/>:dataKey!==key?null:<>{listControls(<>
       <HStack spacing={6}>
-        {(Object.keys(connectionViews) as ConnectionView[]).map(k=>listChip(k,connectionViews[k],k===view,()=>{setView(k);resetGroups()}))}
+        {(["active","closed"] as const).map(k=>listSegment(k,k==="active"?"活动中":"已关闭",k==="active"?conns.length:closed.length,tab===k,()=>{setTab(k);resetGroups()},k==="active"?"systemGreen":"systemGray",k==="active"&&tab===k?"systemGreen":"tertiaryLabel"))}
         <Spacer minLength={0}/>
+        <Button buttonStyle="plain" accessibilityLabel="搜索连接" action={()=>{if(search){setQuery({text:"",exactHost:false});setLimit(60)}setSearch(!search)}}>{listControlIcon("magnifyingglass",search)}</Button>
+        <Menu label={listControlIcon("arrow.up.arrow.down",sort!=="new")}><Button title={sort==="new"?"✓ 最新优先":"最新优先"} action={()=>setSort("new")}/><Button title={sort==="old"?"✓ 最早优先":"最早优先"} action={()=>setSort("old")}/><Button title={sort==="down"?"✓ 下载速率":"下载速率"} action={()=>setSort("down")}/><Button title={sort==="up"?"✓ 上传速率":"上传速率"} action={()=>setSort("up")}/><Button title={sort==="traffic"?"✓ 累计流量":"累计流量"} action={()=>setSort("traffic")}/></Menu>
       </HStack>
-      {search||view==="list"?listSearch("搜索域名、设备或节点",search,"搜索连接",toggleSearch,query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
+      <Picker title="连接视图" labelsHidden pickerStyle="segmented" value={view} onChanged={(v:ConnectionView)=>{setView(v);resetGroups()}}>
+        {Object.entries(connectionViews).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
+      </Picker>
       {view==="group"||view==="rank"?<HStack spacing={8}>
         <Picker title="分组依据" pickerStyle="menu" value={axis} onChanged={(v:typeof axis)=>{setAxis(v);resetGroups()}}>{Object.entries(axes).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}</Picker>
         <Spacer/>
         {view==="rank"?<Picker title="排行指标" pickerStyle="menu" value={ranking} onChanged={(v:TransferMetric)=>{setMetric(v);resetGroups()}}>{Object.entries(rankMetrics).filter(([key])=>tab==="active"&&!stale||!key.endsWith("Speed")).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}</Picker>:null}
       </HStack>:null}
+      {search?listSearch("搜索连接...",query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
       {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
-    {stale?<Hint>{"连接快照已过期，速率暂不可用。"+err}</Hint>:err?<Hint>{err}</Hint>:null}{labelsOpen?<Card>
+    </>)}{stale?<Hint>{"连接快照已过期，速率暂不可用。"+err}</Hint>:err?<Hint>{err}</Hint>:null}{labelsOpen?<Card>
       <HStack spacing={8}><IconBadge icon="tag" color="systemIndigo"/><Text font={15} fontWeight="semibold">客户端标签</Text></HStack>
       <Hint>标签仅保存在本地，按来源 IP 匹配，不修改路由器。</Hint>
       <VStack alignment="leading" spacing={8} padding={10} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>
@@ -1238,65 +1044,32 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         <HStack spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"center"}} padding={{vertical:8}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemIndigo",0.10,0.20)}/>}><Image systemName="checkmark" font={12} foregroundStyle="systemIndigo"/><Text font={13} fontWeight="semibold" foregroundStyle="systemIndigo">保存本地标签</Text></HStack>
       </Button>
     </Card>:null}
-    {listHeading(heading,undefined,<Text font={12} fontWeight="semibold" foregroundStyle={listBlue} padding={{horizontal:10,vertical:5}} background={<RoundedRectangle cornerRadius={13} fill={CARD_BG}/>}>{view==="path"?`${groups.length} 条`:view==="list"?`${shown.length} 条`:`${groups.length} 组`}</Text>)}
-    {view==="list"?(shown.length?connectionList(shown,limit):query.text||client?<Hint>暂无匹配连接</Hint>:null):<>
+    {view==="list"?shown.slice(0,limit).map(connectionCard):<>
       <Hint>{tab==="active"?"当前筛选的活动连接 · 累计仅含这些连接，不是全天用量":"仅统计脚本已观察到的关闭记录，不是全天用量"}</Hint>
       {groups.length===0?<Hint>暂无匹配连接</Hint>:null}
       {groups.slice(0,limit).map((g,i)=>{
         const open=g.key===expandedKey
         return <VStack key={g.key} spacing={8}>
-          {bucketCard(g,view,ranking,i+1,rankTotal,tab==="active"&&!stale,open,()=>{setExpandedKey(open?null:g.key);setChildLimit(60)})}
-          {open?<>{connectionList(g.items,childLimit)}<Pages hideCount limit={childLimit} total={g.items.length} more={()=>setChildLimit(childLimit+60)}/></>:null}
+          {bucketCard(g,view,ranking,i+1,tab==="active"&&!stale,open,()=>{setExpandedKey(open?null:g.key);setChildLimit(60)})}
+          {open?<>{g.items.slice(0,childLimit).map(connectionCard)}<Pages hideCount limit={childLimit} total={g.items.length} more={()=>setChildLimit(childLimit+60)}/></>:null}
         </VStack>
       })}
     </>}<Pages hideCount limit={limit} total={view==="list"?shown.length:groups.length} more={()=>setLimit(limit+60)}/></>}</>})
 }
 type ExitAction=ServiceGroup|"exit"|"all"
-// Static vector artwork only. Keep the two columns independent so long addresses
-// can wrap without colliding with the globe or being embedded in the SVG.
-const orbitArt=`<svg xmlns="http://www.w3.org/2000/svg" width="170" height="130" viewBox="0 0 170 130" fill="none">
-  <g transform="translate(94 65) rotate(-23)" stroke="#96eaff">
-    <circle r="54" fill="#8acaff" fill-opacity="0.07"/>
-    ${[-48,-32,-16,0,16,32,48].map(y=>{
-      const x=Math.sqrt(54**2-y**2)
-      return `<ellipse cy="${y}" rx="${x}" ry="${x/8}" opacity="0.35"/>`
-    }).join("")}
-    ${[18,38,49].map(x=>`<ellipse rx="${x}" ry="54" opacity="0.5"/>`).join("")}
-    <ellipse rx="77" ry="19" stroke="#bffaff"/>
-    <circle cx="-67" cy="-9" r="3" stroke="none" fill="white"/>
-    <circle cx="23" cy="18" r="9" stroke="none" fill="#45f4ff" opacity="0.27"/>
-    <circle cx="23" cy="18" r="4" stroke="none" fill="#5bfff2"/>
-  </g></svg>`
-const orbitBlue=`<svg xmlns="http://www.w3.org/2000/svg" width="370" height="122" viewBox="0 0 370 122" preserveAspectRatio="none">
-  <defs><linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="60%"><stop offset="0" stop-color="#153361"/><stop offset="1" stop-color="#145ce2"/></linearGradient></defs>
-  <rect width="370" height="122" fill="url(#sky)"/></svg>`
-function orbitHeader(content:any){
-  return <HStack spacing={0} foregroundStyle="white" modifiers={modifiers().frame({minHeight:122,maxWidth:"infinity"})
-    .background(<SVG code={orbitBlue} resizable/>).background(<RoundedRectangle cornerRadius={19} fill="#153d7b"/>).clipShape({type:"rect",cornerRadius:19})}>
-    <VStack alignment="leading" spacing={7} modifiers={modifiers().padding({leading:17,vertical:12}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})}>{content}</VStack>
-    <SVG code={orbitArt} resizable opacity={0.84} modifiers={modifiers().frame({height:122}).frame({minWidth:0,maxWidth:"infinity"})}/>
-  </HStack>
-}
-function orbitPill(title:string,color="#8effd7",dot=false){
-  return <HStack spacing={5} foregroundStyle={color} padding={{horizontal:9,vertical:5}} background={<RoundedRectangle cornerRadius={13} fill="rgba(116,255,237,0.10)"/>}>
-    {dot?<Circle fill={color} frame={{width:7,height:7}}/>:null}
-    <Text font={11.5} fontWeight="semibold" lineLimit={1} minScaleFactor={0.8}>{title}</Text>
-  </HStack>
-}
-const exitMuted={light:"#63728b",dark:"#99aac5"}
-const exitBlue={light:"#1263ea",dark:"#72a7ff"},exitGood={light:"#07875e",dark:"#47d9a8"}
-const exitWarn={light:"#bb5a04",dark:"#ffb369"},exitBad={light:"#ce3445",dark:"#ff7f8e"}
-function exitHeading(title:string,action:{label:string;accessibility:string;disabled:boolean;run:()=>void},count:string){
-  return <HStack spacing={8} padding={{horizontal:3}}>
-    <Text font={17} fontWeight="bold" foregroundStyle="label" lineLimit={1} minScaleFactor={0.78}>{title}</Text>
-    <Spacer minLength={0}/>
-    <Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit lineLimit={1} minScaleFactor={0.8}>{count}</Text>
-    <Button accessibilityLabel={action.accessibility} buttonStyle="plain" disabled={action.disabled} action={action.run}>
-      <HStack spacing={5} foregroundStyle={exitBlue} frame={{minHeight:36}} contentShape="rect">
-        {action.label==="检测中…"?<ProgressView controlSize="mini"/>:<Image systemName="arrow.triangle.2.circlepath" font={12} fontWeight="semibold"/>}
-        <Text font={13} fontWeight="semibold" lineLimit={1}>{action.label}</Text>
+function exitHeading(title:string,icon:string,color:string,action?:{label:string;accessibility:string;disabled:boolean;run:()=>void},count?:string){
+  return <HStack spacing={10} listRowSeparator="hidden" padding={{top:4}}>
+    <IconBadge icon={icon} color={color} size={34}/>
+    <VStack alignment="leading" spacing={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+      <Text font={16} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.78}>{title}</Text>
+      {count?<Text font={12} foregroundStyle="secondaryLabel" monospacedDigit>{count}</Text>:null}
+    </VStack>
+    {action?<Button accessibilityLabel={action.accessibility} buttonStyle="plain" disabled={action.disabled} action={action.run}>
+      <HStack spacing={5} foregroundStyle="systemBlue" padding={{horizontal:10,vertical:7}} background={<RoundedRectangle cornerRadius={11} fill={tintSurface("systemBlue")}/>}>
+        {action.label==="检测中…"?<ProgressView controlSize="mini"/>:<Image systemName="arrow.clockwise" font={12} fontWeight="semibold"/>}
+        <Text font={12.5} fontWeight="semibold" lineLimit={1}>{action.label}</Text>
       </HStack>
-    </Button>
+    </Button>:null}
   </HStack>
 }
 async function openExitMap(latitude:number,longitude:number,current:()=>boolean){
@@ -1324,7 +1097,7 @@ async function openExitMap(latitude:number,longitude:number,current:()=>boolean)
 function exitMap(point: NonNullable<ExitInfo["point"]>, location:string, current:()=>boolean) {
   const {latitude,longitude,radius}=point,center={latitude,longitude},span=radius/43750
   const coordinates=`${latitude.toFixed(4)},${longitude.toFixed(4)}`
-  return <VStack spacing={6}>
+  return <VStack spacing={6} listRowSeparator="hidden">
     {typeof MapCameraPosition!=="undefined" && ExitMap ? <ExitMap key={coordinates}
       initialCameraPosition={MapCameraPosition.region({center,span:{latitudeDelta:span,longitudeDelta:span}})}
       mapStyle={{style:"standard",elevation:"realistic",showsTraffic:false}} annotationTitles="visible"
@@ -1360,33 +1133,32 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
     const cancelled=!active&&!!result?.pending
     const {ip,purity,verdict}=result??{}
     const band=purity==null?-1:finalStops.slice(1,6).filter(n=>purity>=n).length
-    const color=result?.state==="可用"?exitGood:result?.state==="受限"?exitWarn:result?.state==="失败"?exitBad:exitMuted
+    const color=result?.state==="可用"?"systemGreen":result?.state==="受限"?"systemOrange":result?.state==="失败"?"systemRed":"secondaryLabel"
     return <VStack key={item.id} alignment="leading" spacing={8}
-      modifiers={modifiers().padding(13).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
-        .background(<RoundedRectangle cornerRadius={17} fill={CARD_BG} stroke={CARD_STROKE}/>)}>
+      modifiers={modifiers().padding({horizontal:10,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
+        .background(<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
       <HStack spacing={4} frame={{minHeight:20}}>
-        <Text font={15} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minScaleFactor={0.72} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{item.name}</Text>
-        {pending?<ProgressView controlSize="mini"/>:<Text font={10} fontWeight="semibold" lineLimit={1} foregroundStyle={color}
-          padding={{horizontal:6,vertical:3}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface(color.light,0.10,0.22)}/>}>{result?.state||"待测"}</Text>}
+        <Text font={14} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.72} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{item.name}</Text>
+        {pending?<ProgressView controlSize="mini"/>:<MiniPill text={result?.state||"待测"} color={color}/>}
       </HStack>
-      {result||active?<VStack alignment="leading" spacing={8}>
+      {result||active?<VStack alignment="leading" spacing={6}>
         <HStack spacing={5} frame={{minHeight:16}}>
-          {result?.region?<Text font={16}>{regionFlag(result.region)}</Text>:null}
-          {result?.region?<Text font={11.5} foregroundStyle="secondaryLabel">{result.region}</Text>:null}
+          {result?.region?<Text font={14}>{regionFlag(result.region)}</Text>:null}
+          {result?.region?<Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">{result.region}</Text>:null}
           <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{result?.source||(pending?"检测中…":"地区未知")}</Text>
         </HStack>
         {result?.reason?<Text font={11} foregroundStyle={color} lineLimit={2}>{result.reason}</Text>:null}
         {group==="ai"?<VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
           <Divider/>
           <HStack spacing={4}><Text font={11} foregroundStyle="secondaryLabel">纯净度</Text><Spacer minLength={0}/>
-            <Text font={12} fontWeight="semibold" lineLimit={1} minScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band]}>
+            <Text font={12} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={band<0?"secondaryLabel":finalColors[band] as any}>
               {band<0?(scorePending?"检测中…":cancelled?"已取消":ip?"查询失败":"无出口数据"):`${purity} · ${finalLevels[band]}`}
             </Text>
           </HStack>
           <VStack alignment="leading" spacing={3}>
             <Text font={11} foregroundStyle="secondaryLabel">综合判定</Text>
-            <Text font={12.5} fontWeight="semibold" fixedSize={{horizontal:false,vertical:true}}
-              foregroundStyle={verdict?.tone==="good"?exitGood:verdict?.tone==="warn"?exitWarn:verdict?.tone==="bad"?exitBad:"secondaryLabel"}>
+            <Text font={12} fontWeight="medium" fixedSize={{horizontal:false,vertical:true}}
+              foregroundStyle={verdict?.tone==="good"?"systemGreen":verdict?.tone==="warn"?"systemOrange":verdict?.tone==="bad"?"systemRed":"secondaryLabel"}>
               {verdict?.text||(scorePending?"检测中…":cancelled?"已取消":"数据不足")}
             </Text>
           </VStack>
@@ -1394,57 +1166,71 @@ function serviceGrid(group:ServiceGroup,results:Record<string,ServiceCheck>,busy
       </VStack>:null}
     </VStack>
   }
-  return <VStack spacing={8}>
-    {exitHeading(title,{
+  return <Section listRowBackground={panelRowBackground()}>
+    {exitHeading(title,group==="media"?"play.rectangle":"sparkles",group==="media"?"systemOrange":"systemIndigo",{
       label:active?"检测中…":done?"重新检测":"检测",accessibility:`检测${title}`,disabled:busy!==null,run:()=>check(group)
     },count)}
-    <VStack spacing={10}>
-      {services.map((item,i)=>i%2===0?<HStack key={item.id} alignment="top" spacing={10}>
+    <VStack spacing={9} padding={{vertical:4}}>
+      {services.map((item,i)=>i%2===0?<HStack key={item.id} alignment="top" spacing={9}>
         {cell(i)}{cell(i+1)}
       </HStack>:null)}
     </VStack>
-  </VStack>
+  </Section>
 }
 const ipFinalSections=[
   ["sec-info","IP 信息"],["sec-risk","风险检测"],["sec-bgp","BGP 拓扑"],["sec-net","网络检测"],
 ] as const
 type IPFinalID=typeof ipFinalSections[number][0]
 const finalLevels=["高风险","中风险","低风险","正常","纯净","极度纯净"]
-const finalColors=[exitBad,exitWarn,{light:"#997000",dark:"#ffd86a"},exitGood,exitGood,{light:"#006d54",dark:"#65ebc5"}]
+const finalColors=["#dc3737","#f8801c","#eab308","#84bd16","#18b966","#10834d"]
 const finalStops=[0,30,50,70,80,90,100]
-function finalScore(report:FinalReport,privacy:boolean,scheme:"light"|"dark"){
+function finalScore(report:FinalReport,privacy:boolean){
   const score=report.score
   if(score===null)return null
   const index=finalStops.slice(1,6).filter(n=>score>=n).length,color=finalColors[index]
-  const angle=score*Math.PI/50
-  const progress=score===100?'<circle cx="50" cy="50" r="43"/>':score===0?"":
-    `<path d="M50 7 A43 43 0 ${score>50?1:0} 1 ${(50+43*Math.sin(angle)).toFixed(3)} ${(50-43*Math.cos(angle)).toFixed(3)}"/>`
-  const ring=`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" fill="none" stroke-width="9">
-    <circle cx="50" cy="50" r="43" stroke="#8da1bf" opacity="0.20"/><g stroke="${color[scheme]}" stroke-linecap="round">${progress}</g></svg>`
-  const details=[report.confidence,report.description].filter(Boolean).map(v=>finalText(v,privacy)).join(" · ")
-  return <HStack spacing={16}>
-    <Text font={30} fontWeight="bold" foregroundStyle="label" monospacedDigit frame={{width:91,height:91}} background={<SVG code={ring} resizable/>}>{score}</Text>
-    <VStack alignment="leading" spacing={7} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-      <HStack spacing={7}>
-        <Text font={15} fontWeight="bold" lineLimit={1} minScaleFactor={0.78}>纯净度评分</Text>
-        <Text font={11} fontWeight="semibold" foregroundStyle={color} padding={{horizontal:8,vertical:5}} background={<RoundedRectangle cornerRadius={13} fill={tintSurface(color.light,0.10,0.22)}/>}>{finalText(report.level,privacy)||finalLevels[index]}</Text>
-      </HStack>
-      {details?<Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{details}</Text>:null}
-      {report.signals.map(([kind,value],i)=><Text key={i} font={12} foregroundStyle={kind==="good"?exitGood:kind==="warn"?exitWarn:exitBad}
-        fixedSize={{horizontal:false,vertical:true}}>{finalText(value,privacy)}</Text>)}
+  const x=6+48*(index+(score-finalStops[index])/(finalStops[index+1]-finalStops[index]))
+  const scale=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 18" width="300" height="18">${finalColors.map((c,i)=>`<rect x="${6+i*48}" y="5" width="48" height="8" fill="${c}"/>`).join("")}<circle cx="${x}" cy="9" r="8" fill="${color}" opacity="0.35"/><circle cx="${x}" cy="9" r="5" fill="${color}" stroke="white" stroke-width="2"/></svg>`
+  return <VStack alignment="leading" spacing={12} padding={{vertical:6}}>
+    <HStack spacing={6}><Image systemName="speedometer" foregroundStyle="systemGreen"/><Text font={15} fontWeight="semibold">纯净度评分</Text><Spacer/>
+      {report.confidence?<MiniPill text={finalText(report.confidence,privacy)} color={report.confidence.includes("高")?"systemGreen":"systemOrange"}/>:null}
+    </HStack>
+    <HStack spacing={14}>
+      <Text font={46} fontWeight="bold" monospacedDigit foregroundStyle={color as any}>{score}</Text>
+      <VStack alignment="leading" spacing={5}>
+        <StatusPill text={finalText(report.level,privacy)||finalLevels[index]} color={color} dot={false}/>
+        {report.description?<Text font={13} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{finalText(report.description,privacy)}</Text>:null}
+      </VStack>
+    </HStack>
+    <VStack spacing={3}>
+      <SVG code={scale} resizable frame={{height:19}}/>
+      <HStack spacing={0}>{finalStops.map((n,i)=><><Text key={n} font={10} monospacedDigit foregroundStyle="secondaryLabel">{n}</Text>{i<6?<Spacer minLength={0}/>:null}</>)}</HStack>
+      <HStack spacing={0}>{finalLevels.map((name,i)=><Text key={name} font={10.5} fontWeight={index===i?"semibold":"regular"} lineLimit={1} minimumScaleFactor={0.75} foregroundStyle={index===i?color as any:"secondaryLabel"} frame={{minWidth:0,maxWidth:"infinity"}}>{name}</Text>)}</HStack>
     </VStack>
-  </HStack>
+    {report.signals.map(([kind,value],i)=><HStack key={i} alignment="top" spacing={7}>
+      <Image systemName={kind==="good"?"checkmark.circle":kind==="warn"?"exclamationmark.circle":"xmark.circle"} font={14} foregroundStyle={kind==="good"?"systemGreen":kind==="warn"?"systemOrange":"systemRed"}/>
+      <Text font={13} fixedSize={{horizontal:false,vertical:true}}>{finalText(value,privacy)}</Text>
+    </HStack>)}
+  </VStack>
 }
-function finalInfo(report:FinalReport,privacy:boolean,scheme:"light"|"dark"){
+function finalRatio(human:number){
+  const machine=Math.round((100-human)*100)/100
+  const bar=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 8" width="200" height="8"><rect width="200" height="8" fill="#ef4444"/><rect width="${human*2}" height="8" fill="#22c55e"/></svg>`
+  return <VStack spacing={5}>
+    <HStack spacing={4}><Text font={11.5} fontWeight="medium" foregroundStyle="systemGreen">{`人类 ${human}%`}</Text><Spacer minLength={0}/><Text font={11.5} fontWeight="medium" foregroundStyle="systemRed">{`机器 ${machine}%`}</Text></HStack>
+    <SVG code={bar} resizable frame={{height:8}}/>
+  </VStack>
+}
+function finalInfo(report:FinalReport,privacy:boolean){
+  const icons:Record<string,string>={"位置":"location","ASN 号码":"network","ASN 归属":"square.stack.3d.up","企业归属":"building.2","实际用途":"point.3.connected.trianglepath.dotted","人机比例":"person.2","邮编":"envelope","经纬度":"scope"}
   return <>
-    {finalScore(report,privacy,scheme)}
-    {report.score!==null&&report.rows.length>0?<Divider/>:null}
-    {report.rows.map(([key,value,tag])=><HStack key={key} spacing={12}>
-      <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} fixedSize={{horizontal:true,vertical:false}}>{key}</Text>
-      <VStack alignment="trailing" spacing={4} frame={{minWidth:0,maxWidth:"infinity",alignment:"trailing"}}>
-        <Text font={13} fontWeight="semibold" multilineTextAlignment="trailing" fixedSize={{horizontal:false,vertical:true}}>
-          {key==="人机比例"&&report.human!==null?`人类 ${report.human}% · 机器 ${Math.round((100-report.human)*100)/100}%`:finalText(value,privacy)||"—"}
-        </Text>
+    {finalScore(report,privacy)}
+    {report.rows.map(([key,value,tag])=><HStack key={key} spacing={10} padding={{vertical:3}}>
+      <HStack spacing={6} frame={{width:87,alignment:"leading"}}>
+        <Image systemName={icons[key]} font={13} foregroundStyle="secondaryLabel" frame={{width:17}}/>
+        <Text font={13} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.85}>{key}</Text>
+      </HStack>
+      <VStack alignment="leading" spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+        {key==="人机比例"&&report.human!==null?finalRatio(report.human):<Text font={14} fontWeight="medium" fixedSize={{horizontal:false,vertical:true}}>{finalText(value,privacy)||"—"}</Text>}
         {tag?<MiniPill text={finalText(tag,privacy)} color={/机房|IDC/.test(tag)?"systemRed":"systemBlue"}/>:null}
       </VStack>
     </HStack>)}
@@ -1495,22 +1281,18 @@ function finalNetwork(pings:string[][],privacy:boolean,refresh:()=>void,refreshi
         </HStack>
       </Button>
     </HStack>
-    {pings.map(([label,time],i)=>{
-      const delay=parseFloat(time)
-      const color=!Number.isFinite(delay)?exitMuted:delay<150?exitGood:delay<500?exitWarn:exitBad
-      return <VStack key={i} spacing={10}>
-        <Divider/>
-        <HStack>
-          <Text font={14} fontWeight="medium">{finalText(label,privacy)}</Text>
-          <Spacer minLength={0}/>
-          <Text font={12} fontWeight="semibold" monospacedDigit foregroundStyle={color} padding={{horizontal:9,vertical:5}}
-            background={<RoundedRectangle cornerRadius={12} fill={tintSurface(color.light,0.10,0.22)}/>}>{finalText(time,privacy)||"—"}</Text>
-        </HStack>
-      </VStack>
-    })}
+    {pings.map(([name,ms],i)=>i%2===0?<HStack spacing={9} key={i}>
+      {[[name,ms],pings[i+1]].filter(Boolean).map(([label,time],j)=>{
+        const delay=parseFloat(time)
+        return <VStack key={j} alignment="leading" spacing={4} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+          <Text font={13} fontWeight="medium">{finalText(label,privacy)}</Text>
+          <Text font={14} monospacedDigit foregroundStyle={!Number.isFinite(delay)?"secondaryLabel":delay<150?"systemGreen":delay<500?"systemOrange":"systemRed"}>{finalText(time,privacy)||"—"}</Text>
+        </VStack>
+      })}
+    </HStack>:null)}
   </>
 }
-function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean,scheme:"light"|"dark"){
+function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean){
   const [session]=useState(()=>({web:null as WebViewController|null,visit:0,ping:null as WebViewController|null,
     task:null as Promise<void>|null,partial:false,resume:"" as ""|"report"|"ping"}))
   const [pings,setPings]=useState<string[][]|null>(null),[refreshing,setRefreshing]=useState(false)
@@ -1592,8 +1374,8 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean,sche
   }
   const task=session.task,ping=session.ping
   const ready=report&&(!report.reportError||tab==="sec-net")&&(tab==="sec-info"?report.score!==null||report.rows.length:tab==="sec-risk"?report.factors.length||report.lists.length:tab==="sec-bgp"?report.graph||report.origin||report.paths.length:(pings??report.pings).length)
-  const card=<VStack spacing={10}>
-    {exitHeading("IP 检测",{
+  const card=<Section listRowBackground={panelRowBackground()}>
+    {exitHeading("IP 检测","globe","systemIndigo",{
       label:loading?"检测中…":report?"重新检测":"检测",accessibility:loading?"检测中…":"检测 IPFinal",disabled:loading||checkingAll,run:()=>load()
     },"IPFinal")}
     <Picker title="IPFinal 检测项目" labelsHidden pickerStyle="segmented" value={tab} onChanged={setTab}>
@@ -1603,13 +1385,10 @@ function useIPFinal(visible:()=>boolean,privacy:boolean,checkingAll:boolean,sche
     {loading&&!ready?<HStack><ProgressView controlSize="small"/><Text font={13} foregroundStyle="secondaryLabel">正在获取检测结果…</Text></HStack>:null}
     {report&&!loading&&!ready?<Text font={13} foregroundStyle="secondaryLabel">{report.reportError&&tab!=="sec-net"?"IPFinal 未返回 IP 报告":tab==="sec-bgp"&&report.graphError?"暂无可用的上游路径":"此项暂无数据"}</Text>:null}
     {tab==="sec-net"&&pingError?<Text font={12} foregroundStyle="secondaryLabel">连通性刷新失败，请重试</Text>:null}
-    {tab==="sec-net"||ready?<VStack alignment="leading" spacing={12} foregroundStyle="label" modifiers={modifiers().frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).padding(16)
-      .background(<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>)}>
-      {tab==="sec-net"?finalNetwork(pings??report?.pings??[],privacy,refresh,refreshing,loading):report&&ready?(
-        tab==="sec-info"?finalInfo(report,privacy,scheme):tab==="sec-risk"?finalRisk(report,privacy,expanded,()=>setExpanded(v=>!v)):finalBGP(report,privacy)
-      ):null}
-    </VStack>:null}
-  </VStack>
+    {tab==="sec-net"?finalNetwork(pings??report?.pings??[],privacy,refresh,refreshing,loading):report&&ready?(
+      tab==="sec-info"?finalInfo(report,privacy):tab==="sec-risk"?finalRisk(report,privacy,expanded,()=>setExpanded(v=>!v)):finalBGP(report,privacy)
+    ):null}
+  </Section>
   const cancelCurrent=loading||refreshing?()=>{
     if(task&&session.task===task||ping&&session.ping===ping)cancel(true)
   }:null
@@ -1621,7 +1400,7 @@ export function PhoneExitPage() {
   const [interrupted,setInterrupted]=useState(false)
   const [results,setResults]=useState<Record<string,ServiceCheck>>({})
   const [privacy,setPrivacy]=useState(owner.privacy)
-  const ipFinal=useIPFinal(()=>owner.active&&owner.foreground,privacy,busy==="all",scheme)
+  const ipFinal=useIPFinal(()=>owner.active&&owner.foreground,privacy,busy==="all")
   const [purity]=useState(aiPurityReader)
   const cancel=()=>{const req=owner.request;owner.request=null;owner.checking=false;req?.abort();purity.close()}
   const stop=()=>{owner.active=false;cancel()}
@@ -1678,9 +1457,10 @@ export function PhoneExitPage() {
     }finally{if(valid()){owner.request=null;owner.checking=false;setBusy(null)}}
   }
   const reading=(busy==="exit"||busy==="all")&&!info&&!error
+  const exitAction={label:reading?"检测中…":info?"重新检测":"检测",accessibility:info?"重新检测":"检测出口 IP",disabled:busy!==null,run:()=>check("exit")}
   const ipv6=info?.ip.includes(":")
   const request=owner.request,locationId=owner.locationId
-  const allButton=<Button title="全部检测" systemImage="arrow.triangle.2.circlepath" action={()=>check("all")}/>
+  const allButton=<Button title="全部检测" action={()=>check("all")}/>
   const cancelButton=<Button title="取消" accessibilityLabel="取消全部进行中的检测" action={()=>{
     if(request!==owner.request||!owner.active)return
     ipFinal.cancelCurrent?.()
@@ -1689,48 +1469,31 @@ export function PhoneExitPage() {
   const toolbar={topBarTrailing:busy?cancelButton:ipFinal.cancelCurrent?<HStack spacing={12}>
     {cancelButton}{allButton}
   </HStack>:allButton}
-  const location=info?finalText(info.location,privacy):""
-  return <ScrollView preferredColorScheme={scheme} background={HOME_BG} navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={()=>{owner.active=false;interrupt()}}>
-    <VStack spacing={14} padding={{horizontal:16,vertical:10}}>
-      <VStack alignment="leading" spacing={8}>
-        {orbitHeader(<>
-          <HStack spacing={7}>
-            {orbitPill(info?(ipv6?"IPv6":"IPv4"):"IP")}
-            <Button accessibilityLabel={info?"重新检测":"检测出口 IP"} disabled={busy!==null} buttonStyle="plain" action={()=>check("exit")}>
-              <HStack spacing={5} foregroundStyle="#d8e6ff" frame={{minHeight:32}} contentShape="rect">
-                <Text font={12} lineLimit={1} minScaleFactor={0.8}>当前出口</Text>
-                <Image systemName="arrow.clockwise" font={12}/>
-              </HStack>
-            </Button>
-          </HStack>
-          <HStack spacing={2}>
-            <Text font={ipv6?15:privacy?25:20} fontWeight="bold" minScaleFactor={0.67} lineLimit={ipv6?4:2} fixedSize={{horizontal:false,vertical:true}}>{info?displayExitIP(info.ip,privacy):reading?"加载中…":"待检测"}</Text>
-            <Button accessibilityLabel={privacy?"显示完整 IP":"隐藏 IP"} buttonStyle="plain" action={()=>{
-              if(!owner.active)return
-              const next=!owner.privacy
-              owner.privacy=next;setPrivacy(next)
-              if(!saveExitPrivacy(next))void Dialog.alert({message:"隐私设置仅本次生效，未能保存。"})
-            }}>
-              <Image systemName={privacy?"eye.slash":"eye"} font={17} foregroundStyle="white" frame={{width:44,height:44}} contentShape="rect"/>
-            </Button>
-          </HStack>
-          {location?<HStack spacing={6} foregroundStyle="#d8e6ff">
-            <Image systemName="mappin.and.ellipse" font={12}/>
-            <Text font={12} lineLimit={2} minScaleFactor={0.85}>{location}</Text>
-          </HStack>:null}
-        </>)}
-        {error?<Text font={13} foregroundStyle={exitWarn}>未获取到有效结果，请稍后重试。</Text>:null}
-        {interrupted?<Text font={13} foregroundStyle="secondaryLabel">检测已中断，可重新检测未完成的项目。</Text>:null}
-      </VStack>
-      {ipFinal.card}
-      {serviceGrid("media",results,busy,check)}
-      {serviceGrid("ai",results,busy,check)}
-      {info?.point?<VStack alignment="leading" spacing={10}>
-        <Text font={17} fontWeight="bold">出口地图</Text>
-        {exitMap(info.point,location,()=>owner.active&&locationId===owner.locationId)}
-      </VStack>:null}
-    </VStack>
-  </ScrollView>
+  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="出口 IP" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={()=>{owner.active=false;interrupt()}}>
+    <Section listRowBackground={panelRowBackground()}>
+      {exitHeading("当前出口","globe","systemTeal",exitAction)}
+      <HStack spacing={8} listRowSeparator="hidden" padding={{leading:12,trailing:5,vertical:7}}
+        background={<RoundedRectangle cornerRadius={14} fill={tintSurface("systemTeal",0.08,0.14)}/>}>
+        <MiniPill text={info?(ipv6?"IPv6":"IPv4"):"IP"} color="systemTeal"/>
+        <Text font={ipv6?15:20} fontWeight="semibold" monospacedDigit foregroundStyle="label" minimumScaleFactor={0.72} lineLimit={ipv6?3:1}
+          fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{info?displayExitIP(info.ip,privacy):reading?"加载中…":"待检测"}</Text>
+        <Button accessibilityLabel={privacy?"显示完整 IP":"隐藏 IP"} buttonStyle="plain" action={()=>{
+          if(!owner.active)return
+          const next=!owner.privacy
+          owner.privacy=next;setPrivacy(next)
+          if(!saveExitPrivacy(next))void Dialog.alert({message:"隐私设置仅本次生效，未能保存。"})
+        }}>
+          <Image systemName={privacy?"eye.slash":"eye"} font={17} foregroundStyle="systemBlue" frame={{width:44,height:44}} contentShape="rect"/>
+        </Button>
+      </HStack>
+      {error?<Text font={13} foregroundStyle="systemOrange">未获取到有效结果，请稍后重试。</Text>:null}
+      {interrupted?<Text font={13} foregroundStyle="secondaryLabel">检测已中断，可重新检测未完成的项目。</Text>:null}
+      {info?.point?exitMap(info.point,finalText(info.location,privacy),()=>owner.active&&locationId===owner.locationId):null}
+    </Section>
+    {ipFinal.card}
+    {serviceGrid("media",results,busy,check)}
+    {serviceGrid("ai",results,busy,check)}
+  </Form>
 }
 export function DNSPage({c}:{c:Controller}) {
   const pageScheme = usePageColorScheme()
@@ -1796,20 +1559,10 @@ function MorePanel({children,contentInset=0,spacing=0}:any) {
   if(contentInset)return <VStack alignment="leading" spacing={spacing} modifiers={modifiers().padding(contentInset).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>)}>{children}</VStack>
   return <VStack alignment="leading" spacing={spacing} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{children}</VStack>
 }
-function MoreHeading({children}:any) { return <Text font={17} fontWeight="bold" foregroundStyle="label" padding={{leading:3,top:4,bottom:2}} frame={{maxWidth:"infinity",alignment:"leading"}}>{children}</Text> }
-function MoreSeparator() { return <Divider padding={{horizontal:15}}/> }
-function moreRow(title:string,subtitle:string,icon:string,color:string){
-  return <HStack spacing={9} frame={{minHeight:64}} contentShape="rect">
-    <IconBadge icon={icon} color={color} size={36}/>
-    <VStack spacing={4} alignment="leading" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-      <Text foregroundStyle="label" font={14.5} fontWeight="semibold">{title}</Text>
-      {subtitle?<Text font={12} foregroundStyle="secondaryLabel" lineLimit={2}>{subtitle}</Text>:null}
-    </VStack>
-    <Image systemName="chevron.right" font={11} foregroundStyle="secondaryLabel"/>
-  </HStack>
-}
+function MoreHeading({children}:any) { return <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{leading:6,top:10,bottom:0}} frame={{maxWidth:"infinity",alignment:"leading"}}>{children}</Text> }
+function MoreSeparator() { return <Divider padding={{leading:55}}/> }
 function MoreMetricTile({title,icon,color,value,subtitle,updateDot=false}:{title:string;icon:string;color:string;value:string;subtitle:string;updateDot?:boolean}) {
-  return <VStack alignment="leading" spacing={6} modifiers={modifiers().padding({horizontal:13,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={14} fill={HOME_BG} stroke={CARD_STROKE}/>)}>
+  return <VStack alignment="leading" spacing={6} modifiers={modifiers().padding({horizontal:13,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={14} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
     <HStack spacing={6}>
       <Image systemName={icon} font={12} fontWeight="semibold" foregroundStyle={color as any}/>
       <Text font={12.5} fontWeight="medium" foregroundStyle="secondaryLabel" lineLimit={1}>{title}</Text>
@@ -1819,20 +1572,23 @@ function MoreMetricTile({title,icon,color,value,subtitle,updateDot=false}:{title
     <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.8}>{subtitle}</Text>
   </VStack>
 }
-function MoreBentoCard({title,icon,color}:{title:string;icon:string;color:string}) {
-  return <HStack alignment="center" spacing={8} modifiers={modifiers().padding(13).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={17} fill={CARD_BG} stroke={CARD_STROKE}/>)}>
-    <IconBadge icon={icon} color={color} size={36}/>
-    <Text font={14} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minScaleFactor={0.8}>{title}</Text>
+function MoreBentoCard({title,subtitle,icon,color}:{title:string;subtitle:string;icon:string;color:string}) {
+  return <HStack alignment="center" spacing={10} modifiers={modifiers().padding({horizontal:13,vertical:13}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>)}>
+    <IconBadge icon={icon} color={color} size={32}/>
+    <VStack alignment="leading" spacing={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+      <Text font={14.5} fontWeight="semibold" foregroundStyle="label" lineLimit={1}>{title}</Text>
+      <Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.85}>{subtitle}</Text>
+    </VStack>
   </HStack>
 }
 function MoreActionCell({title,icon,color}:{title:string;icon:string;color:string}) {
-  return <HStack alignment="center" spacing={9} modifiers={modifiers().padding({horizontal:11,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={HOME_BG} stroke={CARD_STROKE}/>)}>
+  return <HStack alignment="center" spacing={9} modifiers={modifiers().padding({horizontal:11,vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
     <IconBadge icon={icon} color={color} size={28}/>
     <Text font={13.5} fontWeight="medium" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.85}>{title}</Text>
   </HStack>
 }
 function MoreDnsCell({title,icon}:{title:string;icon:string}) {
-  return <VStack alignment="center" spacing={8} modifiers={modifiers().padding({horizontal:6,vertical:12}).frame({minWidth:0,maxWidth:"infinity",alignment:"center"}).background(<RoundedRectangle cornerRadius={13} fill={HOME_BG} stroke={CARD_STROKE}/>)}>
+  return <VStack alignment="center" spacing={8} modifiers={modifiers().padding({horizontal:6,vertical:12}).frame({minWidth:0,maxWidth:"infinity",alignment:"center"}).background(<RoundedRectangle cornerRadius={13} fill="tertiarySystemGroupedBackground" stroke={CARD_STROKE}/>)}>
     <IconBadge icon={icon} color="systemTeal" size={30}/>
     <Text font={11.5} fontWeight="medium" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.82}>{title}</Text>
   </VStack>
@@ -2034,67 +1790,61 @@ export function MorePage({active,version=0,onChanged:_onChanged,onClose,selected
     ["reload","重载配置","arrow.triangle.2.circlepath","systemIndigo","强制重新读取当前核心配置并应用，可能断开连接；不会保存Nikki UCI。"],
     ["geo","更新GEO","globe","systemGreen","内核将从其配置的上游下载GEO文件并替换本地数据库，产生外部请求。"],
   ]
-  const plugin=active?.plugin==="nikki"?"Nikki":active?.plugin==="openclash"?"OpenClash":active?.plugin==="mihomo"?"MihomoTProxy":"控制器"
-  const status=nikki?(running===true?"运行中":running===false?"已停止":"状态未提供"):active?.kind==="openwrt"?"OpenWrt":"直连控制器"
-  const stateInk=nikki&&running!==null?(running?"#8effd7":"#ffc0b7"):"#d8e6ff"
+  const statusColor=nikki?(running===true?"systemGreen":running===false?"systemRed":"systemGray"):"systemBlue"
+  const statusText=nikki?(running===true?"Nikki 运行中":running===false?"Nikki 已停止":"Nikki · 状态未提供"):(active?.plugin??"控制器")
   const hasCoreUpdate=!!(selected&&visible&&active&&coreUpdate?.source===moreKey&&coreUpdate.version===core&&coreUpdate.available)
   return Shell({title:active?.name??"更多",background:HOME_BG,toolbar:rootToolbar("more",onClose),overlay:notice?{alignment:"top",content:<VStack padding={{horizontal:16,top:8}}><HStack spacing={12} padding={16} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={CARD_STROKE}/>}>{noticeKind==="progress"?<ProgressView/>:<Image systemName={noticeKind==="warning"?"exclamationmark.circle.fill":"checkmark.circle.fill"} font={22} foregroundStyle={noticeKind==="warning"?"systemOrange":"systemGreen"}/>}<Text font={15} fontWeight="medium">{notice}</Text><Spacer/><Button buttonStyle="plain" action={()=>setNotice("")}><Image systemName="xmark" font={15} foregroundStyle="secondaryLabel"/></Button></HStack></VStack>}:undefined,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(!scene.vis.disappear(Date.now()))return;guard.epoch++;guard.active=false;setVisible(false)},children:<>
-    {!active?<Empty/>:<>
-      {orbitHeader(<>
-        {orbitPill(status,stateInk,nikki&&running!==null)}
-        <Text font={25} fontWeight="bold" lineLimit={1} minScaleFactor={0.7}>{plugin}</Text>
-        <Text font={12} foregroundStyle="#d8e6ff" lineLimit={2} minScaleFactor={0.8}>
-          {nikki&&running===true&&runtime?.serviceSeconds!=null?`已运行 ${duration(runtime.serviceSeconds)}`:active.name}
-        </Text>
-      </>)}
-      {err?<Hint>{err}</Hint>:null}{runtimeError?<Hint>{runtimeError}</Hint>:null}
-      <MoreHeading>快捷管理</MoreHeading>
-      <VStack spacing={10} frame={{maxWidth:"infinity"}}>
-        <HStack spacing={10} frame={{maxWidth:"infinity"}}>
-          <NavigationLink accessibilityLabel="代理配置，端口 · TUN" frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" icon="slider.horizontal.3" color="systemBlue"/></NavigationLink>
-          {nikki?<NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile"/>}><MoreBentoCard title="配置管理" icon="doc.text" color="systemPurple"/></NavigationLink>:null}
+    {!active?<Empty/>:<>{err?<Hint>{err}</Hint>:null}{runtimeError?<Hint>{runtimeError}</Hint>:null}
+    <MorePanel contentInset={14} spacing={12}>
+      <HStack spacing={8}>
+        <IconBadge icon="gauge.with.dots.needle.33percent" color="systemBlue" size={26}/>
+        <Text font={15} fontWeight="semibold" foregroundStyle="label">运行状态</Text>
+        <Spacer/>
+        <HStack spacing={5} padding={{horizontal:8,vertical:4}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface(statusColor,0.11,0.22)}/>}>
+          <Circle fill={statusColor} frame={{width:6,height:6}}/>
+          <Text font={11} fontWeight="medium" foregroundStyle={statusColor}>{statusText}</Text>
         </HStack>
-        {nikki?<HStack spacing={10} frame={{maxWidth:"infinity"}}>
-          <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="subscription"/>}><MoreBentoCard title="订阅管理" icon="shippingbox" color="systemOrange"/></NavigationLink>
-          <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="rule"/>}><MoreBentoCard title="附加规则" icon="point.3.connected.trianglepath.dotted" color="systemGreen"/></NavigationLink>
-        </HStack>:null}
-      </VStack>
-    </>}
-    <MoreHeading>网络诊断</MoreHeading>
-    <MorePanel contentInset={1}>
-      <VStack spacing={0} padding={{horizontal:15}}>
-        <NavigationLink destination={<PhoneExitPage/>}>{moreRow("出口 IP","IPFinal · 流媒体与 AI 连通性","globe","systemBlue")}</NavigationLink>
-        <Divider/>
-        <NavigationLink destination={<LogCenterPage c={active}/>}>{moreRow("日志中心",nikki?"实时日志、面板日志与文件日志":active?"实时日志、面板日志":"本地面板日志","terminal","systemGreen")}</NavigationLink>
-        {active?<><Divider/><NavigationLink destination={<DNSPage c={active}/>}>{moreRow("DNS 工具","域名查询","magnifyingglass","systemPurple")}</NavigationLink></>:null}
+      </HStack>
+      <VStack spacing={8} frame={{maxWidth:"infinity"}}>
+        <MoreMetricTile title="内核版本" icon="cpu" color="systemBlue" value={core} updateDot={hasCoreUpdate} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.coreSeconds)}`}/>
+        <MoreMetricTile title="插件版本" icon="shippingbox" color="systemOrange" value={app} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.serviceSeconds)}`}/>
       </VStack>
     </MorePanel>
-    {active?<>
-      <MoreHeading>系统</MoreHeading>
-      <MorePanel contentInset={10} spacing={8}>
-        <HStack spacing={9} padding={{horizontal:5,vertical:4}}><IconBadge icon="cpu" color="systemOrange" size={36}/><Text font={14.5} fontWeight="semibold">核心操作</Text></HStack>
-        <HStack spacing={8}>{actions.slice(0,2).map(([a,title,icon,color,impact])=><Button key={a} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act(a,title,impact)}><MoreActionCell title={title} icon={icon} color={color}/></Button>)}</HStack>
-        <HStack spacing={8}>{actions.slice(2,4).map(([a,title,icon,color,impact])=><Button key={a} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act(a,title,impact)}><MoreActionCell title={title} icon={icon} color={color}/></Button>)}</HStack>
-        <Divider/>
-        <HStack spacing={8} frame={{maxWidth:"infinity"}}>
-          <Button accessibilityLabel="刷新 DNS 缓存" buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act("dns","刷新DNS缓存","清空Mihomo内存DNS缓存，后续域名需重新解析，不是路由器dnsmasq缓存。")}><MoreDnsCell title="刷新 DNS 缓存" icon="arrow.clockwise.circle"/></Button>
-          <Button accessibilityLabel="刷新 FakeIP 缓存" buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act("fakeip","刷新FakeIP缓存","清空Mihomo FakeIP映射，可能导致已有连接或旧DNS结果失效。")}><MoreDnsCell title="刷新 FakeIP 缓存" icon="shield"/></Button>
-        </HStack>
-      </MorePanel>
-      <MoreHeading>服务管理</MoreHeading>
-      <MorePanel contentInset={12} spacing={10}>
-        {!nikki?<Hint>不可用：当前不是Nikki来源，不会对其他插件发送服务命令。</Hint>:null}
-        <HStack spacing={8}>{([["start","启动","play.fill","systemGreen"],["stop","停止","stop.fill","systemRed"],["restart","重启","arrow.clockwise","systemBlue"],["reload","重载","arrow.triangle.2.circlepath","systemOrange"]] as const).map(([action,title,icon,color])=><Button key={action} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={!nikki||busy} action={()=>service(action,title)}><VStack spacing={7} modifiers={modifiers().padding({vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"center"}).background(<RoundedRectangle cornerRadius={14} fill={tintSurface(color,0.10,0.20)} stroke={CARD_STROKE}/>)}><Image systemName={icon} font={18} fontWeight="semibold" foregroundStyle={color}/><Text font={12} fontWeight="medium" foregroundStyle="label">{title}</Text></VStack></Button>)}</HStack>
-      </MorePanel>
-      <MoreHeading>运行状态</MoreHeading>
-      <MorePanel contentInset={14} spacing={12}>
-        {nikki?<Text font={13} fontWeight="semibold" foregroundStyle={running===true?exitGood:running===false?exitBad:"secondaryLabel"}>{`Nikki ${status}`}</Text>:null}
-        <VStack spacing={8} frame={{maxWidth:"infinity"}}>
-          <MoreMetricTile title="内核版本" icon="cpu" color="systemBlue" value={core} updateDot={hasCoreUpdate} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.coreSeconds)}`}/>
-          <MoreMetricTile title="插件版本" icon="shippingbox" color="systemOrange" value={app} subtitle={`运行时间：${running===false?"未运行":duration(runtime?.serviceSeconds)}`}/>
-        </VStack>
-      </MorePanel>
-    </>:null}
+    <MoreHeading>快捷管理</MoreHeading>
+    <VStack spacing={10} frame={{maxWidth:"infinity"}}>
+      <HStack spacing={10} frame={{maxWidth:"infinity"}}>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<KernelConfigPage c={active}/>}><MoreBentoCard title="代理配置" subtitle="端口 · TUN" icon="slider.horizontal.3" color="systemOrange"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="profile"/>}><MoreBentoCard title="配置管理" subtitle="选用与编辑 YAML" icon="gearshape" color="systemBlue"/></NavigationLink>
+      </HStack>
+      <HStack spacing={10} frame={{maxWidth:"infinity"}}>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="subscription"/>}><MoreBentoCard title="订阅管理" subtitle="订阅链接与更新" icon="icloud.and.arrow.down" color="systemIndigo"/></NavigationLink>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<ManagementPage c={active} kind="rule"/>}><MoreBentoCard title="附加规则" subtitle="自定义分流规则" icon="list.bullet" color="systemPurple"/></NavigationLink>
+      </HStack>
+    </VStack>
+    <MoreHeading>服务管理</MoreHeading>
+    <MorePanel contentInset={12} spacing={10}>
+      {!nikki?<Hint>不可用：当前不是Nikki来源，不会对其他插件发送服务命令。</Hint>:null}
+      <HStack spacing={8}>{([["start","启动","play.fill","systemGreen"],["stop","停止","stop.fill","systemRed"],["restart","重启","arrow.clockwise","systemBlue"],["reload","重载","arrow.triangle.2.circlepath","systemOrange"]] as const).map(([action,title,icon,color])=><Button key={action} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={!nikki||busy} action={()=>service(action,title)}><VStack spacing={7} modifiers={modifiers().padding({vertical:11}).frame({minWidth:0,maxWidth:"infinity",alignment:"center"}).background(<RoundedRectangle cornerRadius={14} fill={tintSurface(color,0.10,0.20)} stroke={CARD_STROKE}/>)}><Image systemName={icon} font={18} fontWeight="semibold" foregroundStyle={color}/><Text font={12} fontWeight="medium" foregroundStyle="label">{title}</Text></VStack></Button>)}</HStack>
+    </MorePanel>
+    <MoreHeading>核心操作</MoreHeading>
+    <MorePanel contentInset={10} spacing={8}>
+      <HStack spacing={8}>{actions.slice(0,2).map(([a,title,icon,color,impact])=><Button key={a} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act(a,title,impact)}><MoreActionCell title={title} icon={icon} color={color}/></Button>)}</HStack>
+      <HStack spacing={8}>{actions.slice(2,4).map(([a,title,icon,color,impact])=><Button key={a} accessibilityLabel={title} buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act(a,title,impact)}><MoreActionCell title={title} icon={icon} color={color}/></Button>)}</HStack>
+    </MorePanel>
+    <MoreHeading>DNS 工具</MoreHeading>
+    <MorePanel contentInset={10}>
+      <HStack spacing={8} frame={{maxWidth:"infinity"}}>
+        <Button accessibilityLabel="刷新 DNS 缓存" buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act("dns","刷新DNS缓存","清空Mihomo内存DNS缓存，后续域名需重新解析，不是路由器dnsmasq缓存。")}><MoreDnsCell title="刷新 DNS 缓存" icon="arrow.clockwise.circle"/></Button>
+        <Button accessibilityLabel="刷新 FakeIP 缓存" buttonStyle="plain" frame={{maxWidth:"infinity"}} disabled={busy} action={()=>act("fakeip","刷新FakeIP缓存","清空Mihomo FakeIP映射，可能导致已有连接或旧DNS结果失效。")}><MoreDnsCell title="刷新 FakeIP 缓存" icon="shield"/></Button>
+        <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<DNSPage c={active}/>}><MoreDnsCell title="域名查询" icon="magnifyingglass"/></NavigationLink>
+      </HStack>
+    </MorePanel>
+    </>}
+    <MoreHeading>网络诊断</MoreHeading>
+    <HStack spacing={10} frame={{minWidth:0,maxWidth:"infinity"}}>
+      <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<PhoneExitPage/>}><MoreBentoCard title="出口 IP" subtitle="检测手机当前出口" icon="globe" color="systemTeal"/></NavigationLink>
+      <NavigationLink frame={{minWidth:0,maxWidth:"infinity"}} destination={<LogCenterPage c={active}/>}><MoreBentoCard title="日志中心" subtitle={nikki?"实时 · 文件 · 面板":active?"实时与面板日志":"本地面板日志"} icon="waveform" color="systemIndigo"/></NavigationLink>
+    </HStack>
     <MoreHeading>主题及启动</MoreHeading>
     <MorePanel>
       <HStack spacing={12} padding={{horizontal:15,vertical:10}}><IconBadge icon="paintbrush" color="systemPurple" size={28}/><Choice title="外观模式" value={p.theme} values={[["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]]} onChanged={v=>updatePreference({theme:v as any})}/></HStack>
