@@ -61,8 +61,8 @@ function slot(n,height){
  })
  await test('CPU 和速度正反面共用外框尺寸；设备概览与天数无占位',()=>{
    const overview={traffic:{up:20,down:40},wrt:{uptime:864000}},histories=metrics.newHistory()
-   for(const hidden of [[],['up'],['down']])for(const flipped of [true,false]){
-     const dashboard=home.HomeDashboard({overview,histories,running:true,cpuFlipped:flipped,layout:{...pref.DEFAULTS.homeLayout,hidden}})
+   for(const flipped of [true,false]){
+     const dashboard=home.HomeDashboard({overview,histories,running:true,cpuFlipped:flipped})
      assert.equal(dashboard.props.children.length,4);assert.doesNotMatch(text(dashboard),/已运行|设备概览/);assert.ok(!nodes(dashboard,'Image').some(n=>n.props.systemName==='clock'))
      const cpu=home.CpuCard(nodes(dashboard,home.CpuCard)[0].props),speed=home.TrafficPanel(nodes(dashboard,home.TrafficPanel)[0].props)
      assert.equal(text(nodes(cpu,'Text')[0]),'CPU');assert.equal(text(speed.props.children[0]).trim(),'速度');assert.equal(speed.props.children[0].props.children[0].type,home.HomeBadge)
@@ -111,25 +111,21 @@ function slot(n,height){
      }
    }
  })
- await test('换位或隐藏后：流量曲线跟随原方向，单列全宽、资源底板与列数一致，不保留空行',()=>{
+ await test('固定默认布局忽略旧隐藏和交换，两组双列底板与上下行历史一致',()=>{
    const histories={...metrics.newHistory(),up:[10,20],down:[30,40]}
    const overview={traffic:{up:20,down:40},upTotal:200,downTotal:400,connCount:123}
    for(const traffic of [[],['up'],['down'],['up','down']])for(const resources of [[],['load'],['ram'],['ram','load']]){
-     const layout={...pref.DEFAULTS.homeLayout,reversed:['traffic','resources'],hidden:[...traffic,...resources]}
+     const layout={order:['cpu','connections','traffic','disk','resources'],reversed:['resources'],hidden:[...traffic,...resources]}
      const tree=home.HomeDashboard({overview,histories,running:true,layout})
-     assert.equal(tree.props.children.length,2+Number(traffic.length<2)+Number(resources.length<2))
-     assert.equal(nodes(tree,home.HomeConnectionsCard)[0].props.count,123)
-     const plots=nodes(tree,home.TrafficCard)
-     deep(plots.map(n=>n.props.direction),['down','up'].filter(id=>!traffic.includes(id)))
-     if(plots.length){
-       const panel=nodes(tree,home.TrafficPanel)[0],grid=nodes(render(home.TrafficPanel,panel.props,true),home.GridPlot)[0].props
-       for(const n of plots)assert.equal(n.props.rate,overview.traffic[n.props.direction])
-       assert.equal(grid.samples,histories[plots[0].props.direction]);assert.equal(grid.running,true)
-       assert.equal(grid.secondary,plots.length===2?histories.up:undefined);assert.equal(grid.plotWidth,undefined)
+     assert.equal(tree.props.children.length,4);assert.equal(nodes(tree,home.HomeConnectionsCard)[0].props.count,123)
+     const plots=nodes(tree,home.TrafficCard);deep(plots.map(n=>n.props.direction),['up','down'])
+     const panel=nodes(tree,home.TrafficPanel)[0],speed=render(home.TrafficPanel,panel.props,true),grid=nodes(speed,home.GridPlot)[0].props
+     assert.match(text(speed),/累计上传 200 B.*累计下载 400 B/)
+     for(const n of plots)assert.equal(n.props.rate,overview.traffic[n.props.direction])
+     assert.equal(grid.samples,histories.down);assert.equal(grid.running,true);assert.equal(grid.secondary,histories.up);assert.equal(grid.plotWidth,undefined)
+     for(const [i,ids] of [[2,['ram','load']],[3,['connections','disk']]]){
+       const row=tree.props.children[i];deep(row.props.children.map(n=>n.props.key),ids);deep(row.props.background.props.children.map(n=>n.props.key),ids)
      }
-     const row=tree.props.children.find(n=>n.props.key==='resources')
-     assert.equal(row?.props.background.props.children.length??0,2-resources.length)
-     deep(row?.props.children.map(n=>n.props.key)??[],['load','ram'].filter(id=>!resources.includes(id)))
    }
  })
  console.log(count+' home layout contract groups passed; no native pixel/crash claim')

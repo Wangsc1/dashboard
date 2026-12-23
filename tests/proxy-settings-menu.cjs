@@ -25,7 +25,7 @@ const same=(a,b)=>assert.equal(JSON.stringify(a),JSON.stringify(b))
   pref.savePreferences({showHidden:true,groupIcons:{Fixture:'globe'},theme:'dark',haptics:true})
   for(const value of [false,true,false,true]){
    const prior=pref.getPreferences();let tree=render(pages.ProxiesPage,{...props,onClose:()=>closed++},true);await flush()
-   const menu=trailing(tree.props.toolbar);assert.equal(menu.type,'Menu');assert.equal(menu.props.label.type,'Image');assert.equal(menu.props.label.props.systemName,'ellipsis.circle')
+   const menu=trailing(tree.props.toolbar);assert.equal(menu.type,'Menu');assert.equal(menu.props.label.type,'Image');assert.equal(menu.props.label.props.systemName,'ellipsis')
    same(nodes(menu,'Picker').map(n=>n.props.title),['节点排序'])
    same(nodes(menu,'Toggle').map(n=>n.props.title),['展示全部代理组','显示代理来源','显示隐藏组','显示图标','自动断开旧连接'])
    assert.equal(toggle(tree,'显示隐藏组').props.value,true);same(Object.keys(tree.props.toolbar),['topBarLeading','topBarTrailing']);tree.props.toolbar.topBarLeading.props.action()

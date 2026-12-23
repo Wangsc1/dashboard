@@ -1,6 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm')
 const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => {')[0]
- .replace('Root, AppearanceRoot };','Root, AppearanceRoot, HomeLayoutPage };')
 const setup=fs.readFileSync(__dirname+'/home-root-sampling.cjs','utf8').split('const checks=String.raw`')[1].split(';(async()=>')[0]
 const checks=String.raw`
 const details=load('router-details'),luci=load('luci-menu')
@@ -66,12 +65,12 @@ const create=()=>api.saveController({host:device().id+'.invalid',name:'before',p
   }
   Object.assign(details.detailReads,reads);luci.loadLuCIMenu=old
  })
- await test('drag after scene restoration starts fresh, a pushed page cannot mutate the order',async()=>{
-  const lay=owner(app.HomeLayoutPage),v=lay.render(),gesture=nodes(v,'VStack').find(t=>t.props.onDragGesture).props.onDragGesture
-  const e={startLocation:{x:1,y:2},translation:{height:55,width:0}},first=()=>pref.getPreferences().homeLayout.order[0]
-  v.props.onAppear();gesture.onChanged(e);emitScene('inactive');v.props.onDisappear();emitScene('active');gesture.onEnded(e);assert.equal(first(),'traffic')
-  gesture.onChanged(e);gesture.onEnded(e);assert.equal(first(),'cpu');const after=lay.render();after.props.onDisappear();now+=900;emitScene('inactive');emitScene('active')
-  const next=nodes(after,'VStack').find(t=>t.props.onDragGesture).props.onDragGesture;next.onChanged(e);next.onEnded(e);assert.equal(first(),'cpu');lay.close();clean()
+ await test('default layout survives a scene transition without a card editor or drag gestures',async()=>{
+   const c=device(),view=owner(app.OverviewPage)
+   const read=()=>{const t=view.render(props(c));const page=home.HomeDashboard(nodes(t,home.HomeDashboard)[0].props)
+     assert.equal(nodes(page,'VStack').filter(n=>n.props.onDragGesture).length,0)
+     assert.deepEqual(page.props.children.map(n=>n.props.key),['cpu','traffic','resources','connections'])}
+   read();emitScene('inactive');emitScene('background');emitScene('active');await settle();read();view.close();clean()
  })
  await test('warm resume skips redundant reads; expired container snapshots have linear source-check cost',async()=>{
   const c=device(),get=context.Keychain.get,reads={...details.detailReads},inspect=api.loadContainerDetail;let keys=0,loads=0

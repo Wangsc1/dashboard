@@ -330,7 +330,7 @@ export function LiveLogsPage({c}:{c:Controller}){
   const disappear=()=>page.onDisappear()
   const last=rows[0]?.receivedAt
   const count=keyword||level!=="all"?`匹配 ${matches.length} / ${rows.length} 条`:`共 ${rows.length} 条`
-  const toolbar={topBarTrailing:<Menu accessibilityLabel="实时日志选项" label={<Image systemName="ellipsis.circle"/>}>
+  const toolbar={topBarTrailing:<Menu accessibilityLabel="实时日志选项" label={<Image systemName="ellipsis"/>}>
     <Picker title="日志等级" pickerStyle="menu" value={level} onChanged={(value:string)=>updateFilter({level:value})}>
       {LEVELS.map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
     </Picker>

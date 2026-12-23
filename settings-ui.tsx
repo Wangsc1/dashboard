@@ -590,7 +590,7 @@ export function LogsPage() {
   }
 
   const pageScheme = usePageColorScheme(page)
-  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板日志" navigationBarTitleDisplayMode="inline" toolbar={{ topBarTrailing: <Menu label={<Image systemName="ellipsis.circle" />}>
+  return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} onAppear={page.onAppear} onDisappear={page.onDisappear} background="systemGroupedBackground" scrollContentBackground="hidden" navigationTitle="面板日志" navigationBarTitleDisplayMode="inline" toolbar={{ topBarTrailing: <Menu label={<Image systemName="ellipsis" />}>
     <Button title={search ? "隐藏搜索" : "搜索日志"} systemImage="magnifyingglass" action={() => { if (search) setQuery(""); setSearch(!search) }} />
     {LEVELS.map(([v, title]) => <Button key={v} title={`${levels.includes(v) ? "✓ " : ""}${title}`} action={() => setLevels(s => s.includes(v) ? s.filter(x => x !== v) : [...s, v])} />)}
     <Button title="刷新" systemImage="arrow.clockwise" action={() => setLogs(getLogs())} />

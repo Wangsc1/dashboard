@@ -2,7 +2,7 @@ import { Button, AppEvents, Circle, Divider, HStack, VStack, Text, Image, Rounde
 import { Overview, WrtInfo, fmtBytes, fmtSpeed, fmtUptime } from "./api"
 import { CpuUsage, OverviewHistory } from "./openwrt-metrics"
 import { CanvasPlotProps, InlineCanvasPlot, effectiveTheme } from "./plot-view"
-import { getPreferences, HomeCardId, HomeLayout, homeRowCards, subscribePreferences } from "./preferences"
+import { getPreferences, subscribePreferences } from "./preferences"
 export function usePageColorScheme(page?: { visible: boolean; listeners: Set<(shown: boolean) => void> }): "light" | "dark" {
   const [theme, setTheme] = useState(() => getPreferences().theme)
   const system = useColorScheme()
@@ -330,9 +330,9 @@ const connectionBarColors=Array.from({length:16},(_,i)=>{
 })
 export function HomeConnectionsCard({count,history=[],onOpen}:{count?:number;history?:number[];onOpen?:()=>void}) {
   const peak=Math.max(1,...history)
-  return <Button buttonStyle="plain" disabled={!onOpen} action={()=>onOpen?.()} accessibilityLabel="查看活动连接">
+  return <Button buttonStyle="plain" disabled={!onOpen} action={()=>onOpen?.()} accessibilityLabel="查看连接">
     <VStack spacing={8} alignment="leading" padding={13} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} contentShape="rect">
-      <HStack spacing={6}><HomeBadge icon="waveform.path.ecg" color="#1263ea"/><Text font={14} fontWeight="semibold" lineLimit={1} minScaleFactor={0.8}>活动连接</Text><Spacer/>{onOpen?<Image systemName="chevron.right" font={11} foregroundStyle="tertiaryLabel"/>:null}</HStack>
+      <HStack spacing={6}><HomeBadge icon="waveform.path.ecg" color="#1263ea"/><Text font={14} fontWeight="semibold" lineLimit={1} minScaleFactor={0.8}>连接</Text><Spacer/>{onOpen?<Image systemName="chevron.right" font={11} foregroundStyle="tertiaryLabel"/>:null}</HStack>
       <MetricNumber value={count} pointSize={25}/>
       <HStack spacing={3} alignment="bottom" frame={{height:32}}>{Array.from({length:16},(_,i)=>{
         const n=history[history.length-16+i],height=n?Math.max(2,32*n/peak):2
@@ -341,34 +341,25 @@ export function HomeConnectionsCard({count,history=[],onOpen}:{count?:number;his
     </VStack>
   </Button>
 }
-export function HomeDashboard({ overview, histories, running, scheme="light", cpuFlipped = false, onToggleCpu, onOpenConnections, layout = getPreferences().homeLayout }: {
+export function HomeDashboard({ overview, histories, running, scheme="light", cpuFlipped = false, onToggleCpu, onOpenConnections }: {
   overview: Overview | null; histories: OverviewHistory; running: boolean; scheme: Scheme; cpuFlipped?: boolean
-  onToggleCpu?: () => void; onOpenConnections?: () => void; layout?: HomeLayout
+  onToggleCpu?: () => void; onOpenConnections?: () => void
 }) {
   const w = overview?.wrt
-  function card(id:HomeCardId) {
-    switch(id){
-      case "cpu":return <CpuCard key={id} w={w} history={histories.cpu.cpu??[]} running={running} flipped={cpuFlipped} onFlip={onToggleCpu}/>
-      case "ram":return <RamCard key={id} w={w}/>
-      case "load":return <LoadCard key={id} w={w}/>
-      case "disk":return <DiskCard key={id} w={w}/>
-      case "connections":return <HomeConnectionsCard key={id} count={overview?.connCount} history={histories.connections} onOpen={onOpenConnections}/>
-    }
-  }
-  const rows=layout.order.map(row=>({row,ids:homeRowCards(layout,row).filter(id=>!layout.hidden.includes(id))})).filter(r=>r.ids.length)
-  const device=(row:string|undefined)=>row==="disk"||row==="connections"
-  const content=rows.map(({row,ids},i)=>{
-    if(row==="cpu")return card("cpu")
-    if(row==="traffic"){
-      const directions=ids.filter((id):id is Direction=>id==="up"||id==="down")
-      return <TrafficPanel key={row} scheme={scheme} directions={directions} overview={overview} histories={histories} running={running}>
-        {directions.map(id=><TrafficCard key={id} scheme={scheme} direction={id} rate={overview?.traffic[id]}/>)}
-      </TrafficPanel>
-    }
-    if(device(row)&&device(rows[i-1]?.row))return null
-    const visible=device(row)&&device(rows[i+1]?.row)?[...ids,...rows[i+1].ids]:ids
-    const backing=<HStack spacing={12}>{visible.map(id=><RoundedRectangle key={id} cornerRadius={OVERVIEW_RADIUS} fill={CARD_BG} stroke={OVERVIEW_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>)}</HStack>
-    return <HStack key={row} spacing={12} alignment="top" background={backing}>{visible.map(card)}</HStack>
-  })
-  return <VStack spacing={12}>{content}</VStack>
+  const directions:Direction[]=["up","down"]
+  const backing=(ids:string[])=><HStack spacing={12}>{ids.map(id=><RoundedRectangle key={id} cornerRadius={OVERVIEW_RADIUS} fill={CARD_BG} stroke={OVERVIEW_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>)}</HStack>
+  return <VStack spacing={12}>
+    <CpuCard key="cpu" w={w} history={histories.cpu.cpu??[]} running={running} flipped={cpuFlipped} onFlip={onToggleCpu}/>
+    <TrafficPanel key="traffic" scheme={scheme} directions={directions} overview={overview} histories={histories} running={running}>
+      {directions.map(id=><TrafficCard key={id} scheme={scheme} direction={id} rate={overview?.traffic[id]}/>)}
+    </TrafficPanel>
+    <HStack key="resources" spacing={12} alignment="top" background={backing(["ram","load"])}>
+      <RamCard key="ram" w={w}/>
+      <LoadCard key="load" w={w}/>
+    </HStack>
+    <HStack key="connections" spacing={12} alignment="top" background={backing(["connections","disk"])}>
+      <HomeConnectionsCard key="connections" count={overview?.connCount} history={histories.connections} onOpen={onOpenConnections}/>
+      <DiskCard key="disk" w={w}/>
+    </HStack>
+  </VStack>
 }

@@ -1,11 +1,11 @@
 import { LuCIEntry, LuCIGroup, loadLuCIMenu } from "./luci-menu"
 import { detailReads, readDetail, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
-import { OVERVIEW_BG, pageBars, scrollSurface, HOME_BG, CARD_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
+import { OVERVIEW_BG, pageBars, scrollSurface, HOME_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
 import { prefetchMoreVersions, prefetchProxies, prefetchRules, prefetchConnections, splitHostPort, ProxiesPage, ConnectionsPage, RulesPage, MorePage as DashboardMorePage } from "./dashboard-pages"
 import {
-  AppEvents, Button, Divider, Form, HStack, ProgressView, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
+  AppEvents, Button, Form, HStack, ProgressView, Navigation, NavigationLink, NavigationStack, Picker, Script, Section, SecureField, Spacer,
   Image, RoundedRectangle, Circle, ScrollView, Text, ZStack, modifiers, TextField, Toggle, VStack, TabView, Tab, useObservable, useEffect, useState, useMemo,
 } from "scripting"
 import {
@@ -18,7 +18,7 @@ import { confirmed, sourceKey, SceneVisibility } from "./dashboard-model"
 import { DOCKER_PNG_BASE64 } from "./docker-icon"
 import { requestPlotKick } from "./plot-view"
 import { panelRowBackground, PanelSettingsSections, usePageColorScheme, usePreferences } from "./settings-ui"
-import { getPreferences, savePreferences, subscribeHeaders, DEFAULTS, HomeCardId, HomeLayout, HomeRow, homeRowCards, controllerHealth, recordEvent } from "./preferences"
+import { getPreferences, subscribeHeaders, controllerHealth, recordEvent } from "./preferences"
 
 const msg = (e: any) => sanitizeErrorText(e, "未知错误")
 
@@ -213,16 +213,15 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, o
     ...pageBars(scheme, OVERVIEW_BG[scheme]),
     background: <RoundedRectangle cornerRadius={0} fill={OVERVIEW_BG} ignoresSafeArea={{regions:"container",edges:"vertical"}}/>,
   }), [scheme])
-  const { homeLayout } = usePreferences(["homeLayout"])
   // A retained plot interpolates from its last painted points. A different
   // controller must start with its own geometry, even when both caches are warm.
   const homeContent = useMemo(() => <HomeDashboard overview={shownOv} scheme={scheme} key={source} histories={shownHistory} running={showCharts&&visible}
-    cpuFlipped={sampleSource===source && cpuFlipped} onToggleCpu={toggleCpu} onOpenConnections={onOpenConnections} layout={homeLayout}/>,
-    [scheme, shownOv, source, shownHistory, showCharts&&visible, sampleSource, cpuFlipped, toggleCpu, onOpenConnections, homeLayout])
+    cpuFlipped={sampleSource===source && cpuFlipped} onToggleCpu={toggleCpu} onOpenConnections={onOpenConnections}/>,
+    [scheme, shownOv, source, shownHistory, showCharts&&visible, sampleSource, cpuFlipped, toggleCpu, onOpenConnections])
   const currentError = showCharts || sampleSource!==source ? overviewErrors.get(source) ?? "" : err
   const shownError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : currentError
   const statusText = shownError ? "连接失败" : shownOv ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : shownOv ? "systemGreen" : "systemOrange"
-  const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} onOpenMore={onOpenMore} />}><Image systemName="ellipsis.circle" /></NavigationLink>),
+  const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} onOpenMore={onOpenMore} />}><Image systemName="ellipsis" /></NavigationLink>),
     // Status is an overlay: only the single title participates in toolbar layout,
     // so adding the subtitle does not lift the title above other tabs' baseline.
     principal: <Text font={17} fontWeight="semibold" overlay={{alignment:"bottom",content:
@@ -1106,151 +1105,6 @@ function SettingsRow({ icon, color, title, subtitle, customIcon }: { icon?: stri
     </VStack>
   </HStack>
 }
-const HOME_TITLES: Record<HomeCardId, string> = {
-  cpu: "CPU", up: "上传", down: "下载", ram: "内存", load: "负载", disk: "磁盘", connections: "活动连接",
-}
-const HOME_ICONS: Record<HomeCardId | HomeRow, [string, string]> = {
-  cpu: ["cpu", "#3485eb"], traffic: ["arrow.up.arrow.down", "#2dbf82"], resources: ["rectangle.split.2x1", "#9b6be3"],
-  up: ["arrow.up", "#2dbf82"], down: ["arrow.down", "#27b1cf"], ram: ["memorychip", "#9b6be3"],
-  load: ["speedometer", "#d97706"], disk: ["internaldrive", "#00a8b5"], connections: ["link", "#5856d6"],
-}
-function layoutIcon(id: HomeRow | HomeCardId, visible = true) {
-  const [icon, color] = HOME_ICONS[id]
-  return <IconBadge icon={icon} color={visible ? color : "systemGray"} size={28}/>
-}
-const HOME_ROW_HEIGHT = 48
-type HomeDrag = { from: number; to: number; offset: number }
-type HomeDragEvent = { translation: { height: number }; startLocation: { x: number; y: number } }
-function HomeLayoutPage() {
-  const pageScheme = usePageColorScheme()
-  const { homeLayout } = usePreferences(["homeLayout"])
-  const [layoutRevision, setLayoutRevision] = useState(0)
-  const [drag, setDrag] = useState<HomeDrag | null>(null)
-  const [touch] = useState({ current: null as { row: HomeRow; x: number; y: number } | null, visible: true, foreground: true, scene: new SceneVisibility() })
-  const rows = useMemo(() => homeLayout.order.map(id => ({ id, cards: homeRowCards(homeLayout, id) })), [homeLayout])
-  const cards = rows.flatMap(r => r.cards)
-  function reject(message: string) {
-    setLayoutRevision(n => n + 1)
-    void Dialog.alert({ message })
-  }
-  function save(next: HomeLayout) {
-    if (next.hidden.length === cards.length) return reject("主页至少保留一张卡片")
-    try { savePreferences({ homeLayout: next }) } catch { reject("主页卡片保存失败，请重试") }
-  }
-  function cancel() {
-    touch.current = null
-    setDrag(null)
-  }
-  useEffect(() => {
-    const phase = (value: string) => {
-      touch.foreground = value === "active"
-      if (touch.scene.scene(touch.foreground, Date.now())) touch.visible = true
-      if (!touch.foreground) cancel()
-    }
-    AppEvents.scenePhase.addListener(phase)
-    return () => { touch.visible = false; touch.current = null; AppEvents.scenePhase.removeListener(phase) }
-  }, [touch])
-  const gestures = useMemo(() => rows.map(({ id }, index) => {
-    function update(event: HomeDragEvent, ended: boolean) {
-      if (!touch.visible || !touch.foreground) return
-      const { x, y } = event.startLocation
-      if (!touch.current && !ended) touch.current = { row: id, x, y }
-      const current = touch.current
-      if (!current || current.row !== id || current.x !== x || current.y !== y) return
-      const height = event.translation.height
-      if (!Number.isFinite(height)) return cancel()
-      const offset = Math.max(-index * HOME_ROW_HEIGHT, Math.min(height, (rows.length - 1 - index) * HOME_ROW_HEIGHT))
-      const to = Math.round(index + offset / HOME_ROW_HEIGHT)
-      if (!ended) {
-        setDrag({ from: index, to, offset })
-        return
-      }
-      cancel()
-      if (to === index) return
-      const next = getPreferences().homeLayout
-      if (rows.some((row, i) => next.order[i] !== row.id)) return
-      next.order.splice(index, 1)
-      next.order.splice(to, 0, id)
-      save(next)
-    }
-    return {
-      minDistance: 0, coordinateSpace: "global" as const,
-      onChanged: (event: HomeDragEvent) => update(event, false),
-      onEnded: (event: HomeDragEvent) => update(event, true),
-    }
-  }), [rows])
-  function rowOffset(index: number) {
-    if (!drag) return 0
-    if (index === drag.from) return drag.offset
-    if (index > drag.from && index <= drag.to) return -HOME_ROW_HEIGHT
-    if (index < drag.from && index >= drag.to) return HOME_ROW_HEIGHT
-    return 0
-  }
-  function reverse(row: HomeRow) {
-    const next = getPreferences().homeLayout
-    next.reversed = next.reversed.includes(row) ? next.reversed.filter(r => r !== row) : [...next.reversed, row]
-    save(next)
-  }
-  function show(id: HomeCardId, visible: boolean) {
-    const next = getPreferences().homeLayout
-    next.hidden = next.hidden.filter(card => card !== id)
-    if (!visible) next.hidden.push(id)
-    save(next)
-  }
-  return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="主页卡片" navigationBarTitleDisplayMode="inline"
-    scrollDisabled={drag !== null} onAppear={() => { touch.scene.appear(); touch.visible = true }} onDisappear={() => { if (touch.visible) touch.scene.disappear(Date.now()); touch.visible = false; cancel() }}>
-    <VStack alignment="leading" spacing={9} modifiers={scrollSurface(18)}>
-      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{horizontal:14}}>排列顺序</Text>
-      <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
-        {rows.map(({ id, cards }, index) => {
-          const title = cards.map(card => HOME_TITLES[card]).join(" · ")
-          const moving = drag?.from === index, offset = { x: 0, y: rowOffset(index) }
-          return <ZStack key={id} alignment="trailing" zIndex={moving ? 1 : 0} frame={{height:HOME_ROW_HEIGHT}}>
-            {index < rows.length - 1 ? <VStack spacing={0}><Spacer/><Divider padding={{leading:40}}/></VStack> : null}
-            <VStack spacing={0} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT}}
-              background="clear" contentShape="rect" onDragGesture={gestures[index]}>
-              <HStack spacing={12} frame={{minWidth:0,maxWidth:"infinity",minHeight:HOME_ROW_HEIGHT,maxHeight:HOME_ROW_HEIGHT,alignment:"leading"}}
-                background={<RoundedRectangle cornerRadius={10} fill={moving ? CARD_BG : "clear"}/>} offset={offset}>
-                {layoutIcon(id)}
-                <Text font={15} fontWeight="medium" foregroundStyle="label" lineLimit={1} minimumScaleFactor={0.82}
-                  frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} padding={{trailing:cards.length > 1 ? 68 : 0}}>{title}</Text>
-              </HStack>
-            </VStack>
-            {cards.length > 1 ? <Button accessibilityLabel={`交换${title}`} buttonStyle="plain"
-              offset={offset} action={() => { if (!touch.current) reverse(id) }}>
-              <HStack spacing={4} foregroundStyle="systemBlue" padding={{horizontal:9,vertical:6}}
-                background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemBlue")}/>}>
-                <Image systemName="arrow.left.arrow.right" font={11} fontWeight="semibold"/>
-                <Text font={12} fontWeight="medium" lineLimit={1}>交换</Text>
-              </HStack>
-            </Button> : null}
-          </ZStack>
-        })}
-      </VStack>
-      <Text font={13} fontWeight="semibold" foregroundStyle="secondaryLabel" padding={{horizontal:14,top:14}}>显示卡片</Text>
-      <VStack spacing={0} padding={{horizontal:14,vertical:4}} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
-        {cards.map((id,index) => {
-          const visible = !homeLayout.hidden.includes(id)
-          return <VStack key={id} spacing={0}>
-            <HStack spacing={12} frame={{minHeight:HOME_ROW_HEIGHT}}>
-              {layoutIcon(id,visible)}
-              <Toggle key={`${id}:${layoutRevision}`} title={HOME_TITLES[id]} value={visible} font={15} fontWeight="medium" foregroundStyle={visible ? "label" : "secondaryLabel"}
-                disabled={drag !== null || (visible && homeLayout.hidden.length === cards.length - 1)} onChanged={(value: boolean) => show(id, value)}/>
-            </HStack>
-            {index < cards.length - 1 ? <Divider padding={{leading:40}}/> : null}
-          </VStack>
-        })}
-      </VStack>
-      <Button accessibilityLabel="恢复默认布局" buttonStyle="plain" disabled={drag !== null} padding={{top:12}} action={() => save(DEFAULTS.homeLayout)}>
-        <HStack spacing={7} foregroundStyle="systemBlue" frame={{maxWidth:"infinity",minHeight:48}}
-          background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>
-          <Image systemName="arrow.counterclockwise" font={14} fontWeight="medium"/>
-          <Text font={15} fontWeight="medium">恢复默认布局</Text>
-        </HStack>
-      </Button>
-    </VStack>
-  </ScrollView>
-}
 const panelRoutes: Record<string, [WrtPanel,string,string,string]> = {
   "status/overview": ["overview", "gauge.with.dots.needle.50percent", "systemGreen", "设备、固件、运行时间与内存"],
   "status/routes": ["routes", "arrow.triangle.branch", "systemBlue", "接口路由与下一跳"],
@@ -1429,9 +1283,6 @@ function SettingsPage({ active, onChanged, isHomeSelected, onOpenMore }: { activ
           <Text font={15} fontWeight="medium" foregroundStyle="systemBlue">添加 OpenWrt</Text>
         </HStack>
       </NavigationLink>
-    </Section>
-    <Section listRowBackground={panelRowBackground()} header={<Text>卡片设置</Text>}>
-      <NavigationLink destination={<HomeLayoutPage />}><SettingsRow icon="rectangle.grid.2x2" color="systemIndigo" title="主页卡片" subtitle="选择显示的卡片，调整排列顺序" /></NavigationLink>
     </Section>
     {shownActive?.kind === "openwrt" ? <>
       {!menu.groups && !menu.error ? <Section listRowBackground={panelRowBackground()}>

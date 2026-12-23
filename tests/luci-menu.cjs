@@ -29,14 +29,20 @@ const fetchMock=async(url,init)=>{
 }
 const draw=(active=first)=>render(app.SettingsPage,{active,onChanged(){}})
 const section=(t,name)=>nodes(t,'Section').find(n=>text(n.props.header)===name)
-const headers=t=>nodes(t,'Section').map(n=>text(n.props.header))
+function menuSections(t){
+ const [controller,...groups]=nodes(t,'Section')
+ assert.match(text(controller.props.header),/OpenWrt/)
+ assert.ok(!groups.some(g=>text(g.props.header)==='卡片设置'))
+ return groups
+}
+const headers=t=>menuSections(t).map(n=>text(n.props.header))
 const settle=async()=>{for(let i=0;i<5;i++)await flush()}
 ;(async()=>{
  context.fetch=fetchMock;context.Safari.present=async url=>opened.push(url)
  details.prefetchRouterDetails=c=>{details.selectDetailsSource(c);return details.observeDetailsPhase()}
  await test('LuCI 同源登录和动态四组，按网页过滤权限、空目录和未安装程序，支持中文目录',async()=>{
   const initial=draw();await settle();assert.equal(requests.length,0);initial.props.onAppear();await settle();const t=draw()
-  assert.deepEqual(headers(t).slice(2),['状态','系统','服务','网络']);assert.equal(requests.length,3)
+  assert.deepEqual(headers(t),['状态','系统','服务','网络']);assert.equal(requests.length,3)
   const [login,read,translations]=requests
   assert.ok(login.init.body.includes('luci_password=mock%2Bonly%26pass'));assert.equal(login.init.method,'POST');assert.equal(read.init.headers.Cookie,'sysauth_http='+token);assert.ok(!translations.init.headers.Cookie)
   for(const r of requests){assert.equal(await r.init.handleRedirect({url:'https://third.invalid'}),null);assert.ok(r.url.startsWith(first.url+'/cgi-bin/luci/'));assert.ok(!r.url.includes(token)&&!r.url.includes('pass'))}
@@ -49,7 +55,7 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   assert.deepEqual(nodes(t,'NavigationLink').filter(n=>n.props.destination.props.active).map(n=>n.props.destination.type.name),['WrtPanelPage','WrtLeasesPage','WrtPanelPage','SoftwarePage','DockerPage','FrpPage','WrtInterfacesPage','WrtPanelPage'])
  })
  await test('动态菜单只提供原生导航，不生成网页 URL、长按网页菜单或未适配项动作',async()=>{
-  const t=draw(),groups=nodes(t,'Section').slice(2)
+  const t=draw(),groups=menuSections(t)
   for(const g of groups){
    assert.ok(nodes(g,'Button').every(n=>n.props.key==='services/nikki'));assert.ok(nodes(g,'NavigationLink').every(n=>!n.props.contextMenu))
    assert.ok(!nodes(g,'Image').some(n=>n.props.systemName==='arrow.up.right'))
@@ -63,10 +69,10 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
  })
  await test('所有分类随刷新增删；没有服务时隐藏分组，只读项不打开原生写入页',async()=>{
   menus=menu({services:folder('Services',1,{dockerman:leaf('Dockerman JS',50,{readonly:true}),extra:leaf('Extra',5)}),network:folder('Network',2,{vpn:leaf('VPN')})})
-  await draw().props.refreshable();const t=draw();assert.deepEqual(headers(t).slice(2),[])
+  await draw().props.refreshable();const t=draw();assert.deepEqual(headers(t),[])
   assert.ok(!text(t).includes('Extra')&&!text(t).includes('FRP 管理')&&!text(t).includes('未支持'))
   menus=menu({status:folder('Status',1,{custom:leaf('状态附加项'),routes:leaf('接口路由')}),services:folder('Services',10,{}),system:folder('System',20,{cron:leaf('计划任务'),startup:leaf('启动项')})});await draw().props.refreshable()
-  assert.deepEqual(headers(draw()).slice(2),['状态','系统']);assert.ok(!text(draw()).includes('Docker 管理'));assert.ok(!text(draw()).includes('状态附加项'));assert.ok(text(draw()).includes('接口路由')&&text(draw()).includes('启动项'))
+  assert.deepEqual(headers(draw()),['状态','系统']);assert.ok(!text(draw()).includes('Docker 管理'));assert.ok(!text(draw()).includes('状态附加项'));assert.ok(text(draw()).includes('接口路由')&&text(draw()).includes('启动项'))
  })
  await test('切换控制器后拒绝旧菜单和旧刷新，HTTPS Cookie 匹配，退后台暂停',async()=>{
   const old=draw().props.refreshable,n=opened.length;hold=gate();const task=draw().props.refreshable();await settle()
@@ -122,7 +128,7 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
  })
  await test('录屏回归：预取后连续两次重新进入，首帧与刷新完成的分组及入口位置一致',async()=>{
   const dev=save('reopen');menus=tree();menus.children.admin.children.status.children.routes=leaf('Routing',2)
-  const layout=t=>nodes(t,'Section').slice(2).map(g=>[text(g.props.header),g.props.children.map(n=>n.props.key)])
+  const layout=t=>menuSections(t).map(g=>[text(g.props.header),g.props.children.map(n=>n.props.key)])
   const cold=draw(dev);assert.ok(text(cold).includes('正在读取菜单'));assert.ok(!text(cold).includes('在线设备'));assert.ok(!section(cold,'服务'));unmount()
   const saved={};for(const k of ['prefetchMoreVersions','prefetchProxies','prefetchConnections','prefetchRules']){saved[k]=pages[k];pages[k]=()=>{}}
   const old=api.loadOverview;api.loadOverview=async()=>({traffic:{up:0,down:0},wrt:{uptime:10,cpus:[]}})
@@ -137,7 +143,7 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
    hold.release();hold=null;await settle();assert.deepEqual(layout(draw(dev)),before);t.props.onDisappear();unmount()
   }
   const warm=draw(dev);await settle();invalid=true;warm.props.onAppear();await settle();assert.ok(text(draw(dev)).includes('菜单读取失败'));assert.ok(text(draw(dev)).includes('Nikki'));invalid=false
-  menus=menu({network:folder('Network',1,{wireless:leaf('已变化')})});await draw(dev).props.refreshable();assert.deepEqual(headers(draw(dev)).slice(2),['网络']);assert.ok(text(draw(dev)).includes('已变化'));unmount()
+  menus=menu({network:folder('Network',1,{wireless:leaf('已变化')})});await draw(dev).props.refreshable();assert.deepEqual(headers(draw(dev)),['网络']);assert.ok(text(draw(dev)).includes('已变化'));unmount()
   secrets.set('neko_secret_'+dev.id,'rotated-password');const changed=draw(dev);assert.ok(!text(changed).includes('已变化'));assert.ok(text(changed).includes('正在读取菜单'));unmount()
   assert.ok(!JSON.stringify([...store]).includes('已变化'));api.removeController(dev.id)
  })

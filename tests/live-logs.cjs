@@ -55,7 +55,7 @@ async function mount(next='ok'){
   assert.ok(sections.every(n=>n.props.listRowBackground.props.fill==='secondarySystemGroupedBackground'))
   const header=sections[0],body=sections[1];assert.ok(text(header).includes('实时日志'));assert.ok(text(header).includes('更新时间：'))
   assert.equal(nodes(header,'TextField')[0].props.prompt,'输入关键词');assert.equal(nodes(header,'Picker').length,0)
-  assert.equal(nodes(button(header,'暂停'),'Image')[0].props.systemName,'pause.fill');assert.equal(t.props.toolbar.topBarTrailing.type,'Menu')
+  assert.equal(nodes(button(header,'暂停'),'Image')[0].props.systemName,'pause.fill');assert.equal(t.props.toolbar.topBarTrailing.type,'Menu');assert.equal(t.props.toolbar.topBarTrailing.props.label.props.systemName,'ellipsis')
   assert.equal(nodes(body,'LazyVStack')[0].props.spacing,0);assert.equal(nodes(body,'Text').length,2)
   assert.ok(nodes(body,'Text').every(n=>n.props.font===12&&n.props.foregroundStyle==='label'&&n.props.fixedSize.vertical&&!n.props.background))
  })

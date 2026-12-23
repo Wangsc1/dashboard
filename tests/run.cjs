@@ -774,13 +774,14 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     await button(menu, '复制全部').props.action(); assert.ok(clipboard.includes('路由器登录失败'))
     context.confirmResult = false; await button(menu, '清空日志').props.action(); assert.equal(pref.getLogs().length, 2); assert.equal(confirms.at(-1).title,'清空面板日志')
     context.confirmResult = true; await button(menu, '清空日志').props.action(); assert.equal(pref.getLogs().length, 0)
+    assert.equal(menu.props.label.props.systemName,'ellipsis')
     button(menu, '搜索日志').props.action(); tree = render(ui.LogsPage, {}); assert.equal(nodes(tree, 'TextField').length, 1)
   })
   await test('主页原生导航链接打开设置，不依赖isPresented/返回回调', () => {
     const tree = render(app.OverviewPage, { active: null, version: 0, onSwitch() {} }, true)
     const trail = trailing(tree.props.toolbar)
     assert.equal(trail.type, 'NavigationLink'); assert.equal(trail.props.destination.type, app.SettingsPage)
-    assert.equal(nodes(trail, 'Image')[0].props.systemName, 'ellipsis.circle')
+    assert.equal(nodes(trail, 'Image')[0].props.systemName, 'ellipsis')
     assert.equal(tree.props.navigationDestination, undefined)
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('function WrtInterfacesPage')); assert.ok(src.includes('function WrtLeasesPage')); assert.ok(!src.includes('LiveCpuDetails'))
   })
@@ -845,7 +846,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.215'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.216'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -883,9 +884,9 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
         assert.equal(nodes(toolbar,'ToolbarItem').length,0)
         if(id==='more'){assert.equal(toolbar.topBarTrailing,undefined);continue}
         const menu=trailing(toolbar)
-        if(id==='home'){assert.equal(menu.type,'NavigationLink');assert.equal(nodes(menu,'Image')[0].props.systemName,'ellipsis.circle');menus++;continue}
+        if(id==='home'){assert.equal(menu.type,'NavigationLink');assert.equal(nodes(menu,'Image')[0].props.systemName,'ellipsis');menus++;continue}
         assert.equal(menu.type,'Menu');assert.equal(nodes(menu,'Image').length,0) // label单独验证，不能把正文图标算成toolbar
-        assert.equal(menu.props.label.props.systemName,'ellipsis.circle');menus++
+        assert.equal(menu.props.label.props.systemName,'ellipsis');menus++
         assert.deepEqual(nodes(menu,'Button').map(b=>b.props.title),commands[id])
         if(id==='rules')assert.deepEqual(nodes(menu,'Toggle').map(t=>t.props.title),['禁用规则时打断连接'])
         assert.ok(!nodes(menu,'Button').some(b=>b.props.title==='设置'))

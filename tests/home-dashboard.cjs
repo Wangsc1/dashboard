@@ -75,11 +75,11 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
  await test('主页右上角仅保留省略号，点击进入面板设置',()=>{
    const before=pref.getPreferences(),settings=render(app.SettingsPage,{active:null,onChanged(){}},true)
    const cards=nodes(settings,'Section').find(n=>text(n.props.header)==='卡片设置')
-   assert.equal(settings.props.background,'systemGroupedBackground');assert.equal(cards.props.children.length,1);assert.equal(cards.props.children[0].type,'NavigationLink')
+   assert.equal(settings.props.background,'systemGroupedBackground');assert.equal(cards,undefined);assert.doesNotMatch(text(settings),/主页卡片|恢复默认布局/)
    const page=render(app.OverviewPage,{active:null,onSwitch(){},version:0},true)
    assert.equal(page.props.background.props.fill,home.OVERVIEW_BG);const link=page.props.toolbar.topBarTrailing
    assert.equal(link.type,'NavigationLink');assert.equal(link.props.destination.type,app.SettingsPage)
-   deep(nodes(link,'Image').map(n=>n.props.systemName),['ellipsis.circle']);assert.equal(nodes(link,'Button').length,0)
+   deep(nodes(link,'Image').map(n=>n.props.systemName),['ellipsis']);assert.equal(nodes(link,'Button').length,0)
    unmount();deep(pref.getPreferences(),before)
  })
  await test('主页栏与速率卡片联动，跟随系统、前后台恢复和手动切换不重置采样区间',()=>{
@@ -129,126 +129,38 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
  })
  await test('主页设计元素和最新RAM/负载/磁盘布局：无Swap或重复全宽负载',()=>{
    const view=render(home.HomeDashboard,{overview:null,histories:newHistory(),running:true,cpuFlipped:false,onToggleCpu(){}},true)
-   const cards=view.props.children;assert.equal(cards[0].type,home.TrafficPanel);deep(nodes(cards[0],home.TrafficCard).map(n=>n.props.direction),['down','up'])
-   assert.equal(cards[1].type,home.CpuCard);assert.equal(cards[2].props.children[0].type,home.RamCard);assert.equal(cards[2].props.children[1].type,home.LoadCard);assert.equal(cards[3].props.children[0].type,home.DiskCard)
-   const legacy={order:['cpu','traffic','resources','disk','connections'],hidden:[],reversed:[]}
-   deep(pref.normalizePreferences({homeLayout:legacy}).homeLayout,legacy)
-   const old=home.HomeDashboard({...view.props,histories:newHistory(),overview:null,layout:legacy});assert.equal(old.props.children[0].type,home.CpuCard);deep(nodes(old,home.TrafficCard).map(n=>n.props.direction),['up','down'])
+   const cards=view.props.children;assert.equal(cards[1].type,home.TrafficPanel);deep(nodes(cards[1],home.TrafficCard).map(n=>n.props.direction),['up','down'])
+   assert.equal(cards[0].type,home.CpuCard);assert.equal(cards[2].props.children[0].type,home.RamCard);assert.equal(cards[2].props.children[1].type,home.LoadCard);assert.equal(cards[3].props.children[0].type,home.HomeConnectionsCard);assert.equal(cards[3].props.children[1].type,home.DiskCard)
    assert.equal(nodes(view,home.LoadCard).length,1);assert.ok(!fs.readFileSync(path.join(root,'home-ui.tsx'),'utf8').includes('Swap'))
  })
- await test('旧偏好与损坏布局：补全缺项、去重、丢弃非法值，全隐藏回退且不泄露可变引用',()=>{
-   const base=pref.DEFAULTS.homeLayout
-   for(const homeLayout of [undefined,null,[],42,{order:'cpu',hidden:{},reversed:true},{order:[],hidden:['down','up','cpu','load','ram','disk','connections']}]){
-     const p=pref.normalizePreferences({theme:'dark',defaultPage:'rules',homeLayout})
-     assert.equal(p.theme,'dark');assert.equal(p.defaultPage,'rules');deep(p.homeLayout,base)
-   }
-   deep(pref.normalizePreferences({homeLayout:{order:['connections','bad','connections'],hidden:['down','down','bad'],reversed:['disk','traffic','traffic']}}).homeLayout,
-     {order:['connections','traffic','cpu','resources','disk'],hidden:['down'],reversed:['traffic']})
-   const copy=pref.getPreferences().homeLayout
-   copy.order.reverse();copy.hidden.push('cpu');copy.reversed.push('traffic');deep(pref.getPreferences().homeLayout,base)
+ await test('升级后忽略旧排序、隐藏与左右设置，保留其余偏好，不在读取时改写存储',()=>{
+   const key='dashboard_preferences_v140',saved=store.get(key),original=cache.get('preferences')
+   try{
+     for(const homeLayout of [undefined,null,[],42,{order:['cpu','resources','traffic'],hidden:['down','disk'],reversed:['resources']},{order:[],hidden:['down','up','cpu','load','ram','disk','connections']}]){
+       const record={theme:'dark',defaultPage:'rules',testTimeout:4100,homeLayout}
+       store.set(key,record);cache.delete('preferences');const loaded=load('preferences').getPreferences()
+       assert.equal(loaded.theme,'dark');assert.equal(loaded.defaultPage,'rules');assert.equal(loaded.testTimeout,4100)
+       assert.equal(loaded.homeLayout,undefined);assert.equal(store.get(key),record)
+     }
+   }finally{cache.set('preferences',original);if(saved===undefined)store.delete(key);else store.set(key,saved)}
  })
- await test('面板设置 → 主页卡片：排序、交换、显隐、失败回滚、重启和恢复默认，保留点击与采样数据',()=>{
+ await test('固定四行七项，面板无卡片入口，保留 CPU 翻面、连接跳转和采样历史',()=>{
    const before=pref.getPreferences(),page=owner(app.OverviewPage)
-   pref.savePreferences({theme:'dark',defaultPage:'rules'})
    let opened=0
    const props={active:device,version:0,onSwitch(){assert.fail('layout must not switch controllers')},onOpenConnections(){opened++}}
-   const view=page.render(props),destination=trailing(view.props.toolbar).props.destination
-   assert.equal(destination.type,app.SettingsPage)
-   const settings=render(destination.type,destination.props,true)
-   const cardSection=nodes(settings,'Section').find(n=>text(n.props.header)==='卡片设置')
-   assert.ok(cardSection);const link=nodes(cardSection,'NavigationLink').find(n=>text(n).includes('主页卡片'))
-   const editor=owner(link.props.destination.type),form=()=>editor.render(link.props.destination.props)
-   assert.equal(form().type,'ScrollView');assert.equal(form().props.navigationTitle,'主页卡片')
-   const toggle=title=>nodes(form(),'Toggle').find(n=>n.props.title===title).props
-   const press=label=>button(form(),label).props.action()
    const frame=()=>nodes(page.render(props),home.HomeDashboard)[0].props
    const dash=()=>home.HomeDashboard(frame())
-   const ids=()=>dash().props.children.flatMap(n=>n.type==='HStack'||n.type===home.TrafficPanel?n.props.children.map(c=>c.props.key):[n.props.key])
-   const initial=['down','up','cpu','ram','load','disk','connections']
+   page.render(props)
    const histories=frame().histories,io=calls.length
-   deep(ids(),initial);assert.equal(nodes(view,home.HomeConnectionsCard).length,0)
-   const groups=()=>nodes(form(),'VStack').filter(n=>n.props.background?.props?.cornerRadius===16)
-   const orderRows=()=>groups()[0].props.children,rowView=id=>orderRows().find(r=>r.props.key===id)
-   const body=row=>nodes(row,'HStack')[0].props
-   const plane=row=>nodes(row,'VStack').find(n=>n.props.onDragGesture).props
-   const gesture=row=>plane(row).onDragGesture
-   const event=(height,width=0,x=305)=>({startLocation:{x,y:297},translation:{width,height}})
-   const drag=(from,to)=>{const g=gesture(orderRows()[from]);g.onChanged(event(0));g.onChanged(event((to-from)*48));g.onEnded(event((to-from)*48))}
-   deep(orderRows().map(r=>r.props.key),['traffic','cpu','resources','disk','connections'])
-   assert.equal(nodes(form(),'ReorderableForEach').length,0)
-   assert.ok(!text(form()).includes('长按一行')&&!text(form()).includes('并排的卡片')&&!text(form()).includes('更改自动保存'))
-   assert.ok(text(form()).includes('排列顺序')&&text(form()).includes('显示卡片'))
-   const checkDividers=()=>{
-     assert.equal(groups().length,2)
-     for(const g of groups()){assert.equal(g.props.spacing,0);assert.equal(g.props.background.props.fill,home.CARD_BG);assert.equal(g.props.padding.horizontal,14)}
-     deep(orderRows().map(r=>nodes(r,'Divider').length),[1,1,1,1,0])
-     const switchRows=groups()[1].props.children
-     deep(switchRows.map(r=>nodes(r,'Divider').length),[1,1,1,1,1,1,0])
-     for(const row of switchRows){assert.equal(row.props.spacing,0);assert.equal(row.props.background,undefined);assert.equal(row.props.children[0].props.frame.minHeight,48)}
-   }
-   const checkLayout=(visible)=>{
-     assert.ok(!text(form()).includes('5 行')&&!text(form()).includes(visible+' / 7'))
-     assert.equal(nodes(form(),'Toggle').filter(t=>t.props.value).length,visible)
-     assert.ok(nodes(form(),'Divider').every(n=>n.props.padding.leading===40))
-     const icons={cpu:'cpu',traffic:'arrow.up.arrow.down',resources:'rectangle.split.2x1',up:'arrow.up',down:'arrow.down',ram:'memorychip',load:'speedometer',disk:'internaldrive',connections:'link'}
-     for(const row of groups().flatMap(g=>g.props.children)){
-       const badge=nodes(row,'Image')[0].props,sw=nodes(row,'Toggle')[0]
-       assert.equal(badge.systemName,icons[row.props.key]);deep(badge.frame,{width:28,height:28})
-       deep(badge.background.props.fill,home.tintSurface(badge.foregroundStyle))
-       if(sw)assert.equal(badge.foregroundStyle==='systemGray',!sw.props.value)
-     }
-     assert.equal(nodes(form(),'Image').filter(n=>n.props.systemName==='arrow.left.arrow.right').length,2)
-     assert.ok(nodes(button(form(),'恢复默认布局'),'Image').some(n=>n.props.systemName==='arrow.counterclockwise'))
-   }
-   checkLayout(7)
-   checkDividers()
-   for(const row of orderRows()){
-     assert.ok(!nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
-     for(const b of nodes(row,'Button'))deep(b.props.offset,{x:0,y:0})
-     assert.ok(!nodes(row,'Button').some(n=>['上移','下移'].includes(n.props.title)))
-     assert.equal(row.props.frame.height,48);assert.equal(body(row).frame.maxWidth,'infinity')
-   }
-   const original=rowView('connections'),g=gesture(original)
-   assert.equal(g.minDistance,0);assert.equal(g.coordinateSpace,'global');assert.equal(plane(original).contentShape,'rect')
-   assert.equal(plane(original).frame.maxWidth,'infinity');assert.equal(plane(original).frame.minHeight,48);assert.equal(plane(original).onTouchGesture,undefined)
-   g.onChanged(event(0));g.onEnded(event(-9));assert.equal(form().props.scrollDisabled,false);deep(ids(),initial)
-   g.onChanged(event(0));g.onChanged(event(-51,112));const moving=rowView('connections')
-   assert.equal(form().props.scrollDisabled,true);assert.equal(moving.props.zIndex,1);assert.equal(gesture(moving),g)
-   assert.equal(body(moving).background.props.fill,home.CARD_BG)
-   for(const row of [original,moving])assert.ok(!nodes(row,'Image').some(n=>n.props.systemName==='line.3.horizontal'))
-   deep(body(moving).frame,body(original).frame);deep(body(moving).offset,{x:0,y:-51});deep(body(rowView('disk')).offset,{x:0,y:48})
-   assert.equal(plane(moving).offset,undefined);assert.equal(body(moving).scaleEffect,undefined);assert.equal(moving.props.scaleEffect,undefined);assert.equal(nodes(moving,'Text')[0].props.font,15)
-   g.onEnded(event(-51,0,66));deep(ids(),initial);assert.equal(form().props.scrollDisabled,true)
-   g.onChanged(event(-600));deep(body(rowView('connections')).offset,{x:0,y:-192})
-   emitScene('background');g.onEnded(event(-600));emitScene('active');deep(ids(),initial);assert.equal(form().props.scrollDisabled,false)
-   g.onChanged(event(-100));form().props.onDisappear();form().props.onAppear();g.onEnded(event(-100));deep(ids(),initial);assert.equal(form().props.scrollDisabled,false)
-   const quick=gesture(rowView('disk'));quick.onChanged(event(-43));quick.onEnded(event(-43));deep(ids(),['down','up','cpu','disk','ram','load','connections']);drag(2,3);deep(ids(),initial)
-   drag(0,4);deep(ids(),['cpu','ram','load','disk','connections','down','up']);drag(4,0);deep(ids(),initial)
-   drag(0,1);drag(4,3);checkDividers()
-   button(rowView('traffic'),'交换下载 · 上传').props.action();button(rowView('resources'),'交换内存 · 负载').props.action()
-   deep(ids(),['cpu','up','down','load','ram','connections','disk'])
-   deep(nodes(form(),'Toggle').map(n=>n.props.title),['CPU','上传','下载','负载','内存','活动连接','磁盘'])
+   const settings=render(app.SettingsPage,{active:device,onChanged(){}},true)
+   assert.ok(!nodes(settings,'Section').some(n=>text(n.props.header)==='卡片设置'))
+   assert.ok(!nodes(settings,'NavigationLink').some(n=>n.props.destination?.type?.name==='HomeLayoutPage'))
+   assert.equal(frame().layout,undefined)
+   deep(dash().props.children.flatMap(n=>n.type==='HStack'||n.type===home.TrafficPanel?n.props.children.map(c=>c.props.key):[n.props.key]),['cpu','up','down','ram','load','connections','disk'])
    const cpu=nodes(dash(),home.CpuCard)[0];home.CpuCard(cpu.props).props.onOpen()
    assert.equal(nodes(dash(),home.CpuCard)[0].props.flipped,true)
    const conn=nodes(dash(),home.HomeConnectionsCard)[0];home.HomeConnectionsCard(conn.props).props.action();assert.equal(opened,1)
-   const oldForm=form()
-   for(const name of ['上传','负载','活动连接'])nodes(oldForm,'Toggle').find(n=>n.props.title===name).props.onChanged(false)
-   deep(ids(),['cpu','down','ram','disk']);assert.equal(frame().histories,histories);checkLayout(4)
-   const saved=pref.getPreferences(),savedModule=cache.get('preferences');cache.delete('preferences')
-   try { deep(load('preferences').getPreferences(),saved) } finally { cache.set('preferences',savedModule) }
-   const alertCount=alerts.length,previousKey=toggle('CPU').key
-   failStorage=true
-   try { toggle('CPU').onChanged(false);drag(4,0);press('恢复默认布局') } finally { failStorage=false }
-   assert.equal(alerts.length,alertCount+3);assert.ok(alerts.slice(-3).every(a=>a.message.includes('保存失败')))
-   assert.notEqual(toggle('CPU').key,previousKey);assert.equal(toggle('CPU').value,true);deep(pref.getPreferences(),saved)
-   for(const name of ['下载','CPU','内存'])toggle(name).onChanged(false)
-   deep(ids(),['disk']);assert.equal(dash().props.children.length,1);assert.equal(toggle('磁盘').disabled,true)
-   nodes(oldForm,'Toggle').find(n=>n.props.title==='磁盘').props.onChanged(false)
-   deep(ids(),['disk']);assert.ok(alerts.at(-1).message.includes('至少保留'))
-   toggle('活动连接').onChanged(true);toggle('磁盘').onChanged(false);deep(ids(),['connections'])
-   press('恢复默认布局');deep(ids(),initial);deep(pref.getPreferences().homeLayout,before.homeLayout);checkLayout(7)
-   assert.ok(nodes(form(),'Toggle').every(t=>t.props.value));assert.equal(pref.getPreferences().theme,'dark');assert.equal(pref.getPreferences().defaultPage,'rules')
-   assert.equal(calls.length,io);editor.close();page.close();unmount();pref.savePreferences(before)
+   assert.equal(frame().histories,histories);assert.equal(calls.length,io);deep(pref.getPreferences(),before);page.close();unmount()
  })
  await test('速率和单位分栏显示，累计流量跟随方向，共用一块固定 60 点的画布且不显示采样信息',()=>{
    for(const direction of ['up','down'])for(const [rate,expected] of [[undefined,'--'],[0,'0.0 B/s'],[3.5*1024,'3.5 KB/s'],[11.2*1024**2,'11.2 MB/s'],[999*1024**2,'999 MB/s'],[1024**3,'1.0 GB/s']]){
@@ -352,7 +264,7 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
  })
  await test('主页使用精致iOS原生分组底色与统一21圆角细描边卡片，含活动连接卡片与徽章，已移除CPU详情页',()=>{
    deep(home.OVERVIEW_BG,{light:'#f2f5fa',dark:'systemGroupedBackground'});assert.equal(home.CARD_BG,'secondarySystemGroupedBackground');const card=home.HomeCard({children:[]}),bg=card.props.modifiers.steps.find(s=>s[0]==='background')[1];deep(bg.props.fill,home.CARD_BG);assert.equal(bg.props.cornerRadius,21);assert.equal(bg.props.stroke.strokeStyle.lineWidth,0.5);assert.equal(card.props.foregroundStyle,'label');assert.equal(card.props.shadow,undefined)
-   const conn=home.HomeConnectionsCard({count:42,onOpen(){}});assert.equal(conn.type,'Button');assert.ok(typeof conn.props.action==='function');assert.ok(text(conn).includes('活动连接'));assert.equal(nodes(conn,home.MetricNumber)[0].props.value,42);assert.equal(nodes(conn,home.HomeBadge)[0].props.color,'#1263ea');assert.ok(nodes(conn,'Image').some(i=>i.props.systemName==='chevron.right'))
+   const conn=home.HomeConnectionsCard({count:42,onOpen(){}});assert.equal(conn.type,'Button');assert.ok(typeof conn.props.action==='function');assert.equal(text(nodes(conn,'Text')[0]),'连接');assert.equal(conn.props.accessibilityLabel,'查看连接');assert.equal(nodes(conn,home.MetricNumber)[0].props.value,42);assert.equal(nodes(conn,home.HomeBadge)[0].props.color,'#1263ea');assert.ok(nodes(conn,'Image').some(i=>i.props.systemName==='chevron.right'))
    assert.equal(home.usageTone(0.5,'#9b6be3'),'#9b6be3');assert.equal(home.usageTone(0.85,'#9b6be3'),'#f59e0b');assert.equal(home.usageTone(0.95,'#9b6be3'),'#ef4444')
    const num=render(home.MetricNumber,{value:12.3,unit:'%',digits:1,running:false},true);assert.equal(num.props.monospacedDigit,true);unmount()
    assert.equal(home.CpuDetails,undefined);assert.equal(home.LiveCpuDetails,undefined)
