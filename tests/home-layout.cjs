@@ -49,15 +49,27 @@ function slot(n,height){
  await test('CPU卡片翻转背面显示完整系统信息五项，正面显示型号与折线，双面等高同栈且右上角图标正确',()=>{
    const w={release:'ImmortalWrt 25.12.1',uptime:120,arch:'x86_64',kernel:'6.12.94',model:'Board',cpuModel:'Intel(R) Xeon(R) E-2286M CPU @ 2.40GHz',cpus:[{id:'cpu',usage:1},...Array.from({length:16},(_,i)=>({id:'cpu'+i,usage:i}))]}
    const front=home.CpuCard({w,history:[1,2],running:true,flipped:false})
-   assert.equal(front.props.fixedHeight,home.CPU_CARD_HEIGHT)
+   assert.equal(front.props.fixedHeight,home.CHART_CARD_HEIGHT)
    assert.equal(nodes(front,home.GridPlot).length,1);assert.equal(nodes(front,home.CpuBreakdown).length,1);assert.ok(text(front).includes('Intel(R) Xeon(R) E-2286M'))
    assert.ok(nodes(front,'Image').some(i=>i.props.systemName==='arrowshape.turn.up.left'))
    const back=home.CpuCard({w,history:[1,2],running:false,flipped:true})
-   assert.equal(back.props.fixedHeight,home.CPU_CARD_HEIGHT)
+   assert.equal(back.props.fixedHeight,home.CHART_CARD_HEIGHT)
    assert.equal(nodes(back,home.GridPlot)[0].props.running,false)
    const sys=home.CpuSystemCard(nodes(back,home.CpuSystemCard)[0].props)
    assert.ok(nodes(sys,'Image').some(i=>i.props.systemName==='arrowshape.turn.up.left'))
    assert.ok(text(sys).includes('ImmortalWrt 25.12.1'));assert.ok(text(sys).includes('16'));assert.ok(text(sys).includes('6.12.94'))
+ })
+ await test('CPU 和速度正反面共用外框尺寸；设备概览与天数无占位',()=>{
+   const overview={traffic:{up:20,down:40},wrt:{uptime:864000}},histories=metrics.newHistory()
+   for(const hidden of [[],['up'],['down']])for(const flipped of [true,false]){
+     const dashboard=home.HomeDashboard({overview,histories,running:true,cpuFlipped:flipped,layout:{...pref.DEFAULTS.homeLayout,hidden}})
+     assert.equal(dashboard.props.children.length,4);assert.doesNotMatch(text(dashboard),/已运行|设备概览/);assert.ok(!nodes(dashboard,'Image').some(n=>n.props.systemName==='clock'))
+     const cpu=home.CpuCard(nodes(dashboard,home.CpuCard)[0].props),speed=home.TrafficPanel(nodes(dashboard,home.TrafficPanel)[0].props)
+     assert.equal(text(nodes(cpu,'Text')[0]),'CPU');assert.equal(text(speed.props.children[0]),'速度')
+     const a=home.HomeCard(cpu.props).props.modifiers.steps,b=speed.props.modifiers.steps
+     deep(a.slice(0,3),b.slice(0,3));assert.equal(a[1][1].height+2*a[2][1],home.CHART_CARD_HEIGHT)
+     const system=home.CpuSystemCard(nodes(cpu,home.CpuSystemCard)[0].props);assert.ok(text(system).includes('时间'));assert.equal(system.props.frame.maxHeight,a[1][1].height)
+   }
  })
  await test('契约(非实机): RAM条不用GeometryReader，24根等宽柔性条、单一固定24pt行高、2pt间距',()=>{
    for(const fraction of [undefined,0,0.001,0.5,1,2,NaN])for(const [name,build] of [['ram',()=>home.CapacityBars({fraction,tone:'blue'})]]){
@@ -79,7 +91,7 @@ function slot(n,height){
  })
  await test('RAM/负载完整路径:有限内容行决定等高背景；header/28pt槽/footer为顺序兄弟，不靠padding猜高度',()=>{
    for(const w of [undefined,{memTotal:16*1024**3,memFree:15*1024**3,load:[0.09,0.06,0.02],cpus:[{id:'cpu0'}]}]){
-     const row=home.HomeDashboard({overview:w?{wrt:w,traffic:{}}:null,histories:metrics.newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[3]
+     const row=home.HomeDashboard({overview:w?{wrt:w,traffic:{}}:null,histories:metrics.newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[2]
      assert.equal(row.props.fixedSize,undefined);assert.equal(row.props.frame,undefined);assert.equal(row.props.alignment,'top')
      const bg=row.props.background;assert.equal(bg.type,'HStack');assert.equal(bg.props.children.length,2);assert.equal(bg.props.spacing,row.props.spacing)
      for(const shape of bg.props.children){assert.equal(shape.type,'RoundedRectangle');deep(shape.props.frame,{minWidth:0,maxWidth:'infinity'});deep(shape.props.fill,{light:'#ffffff',dark:'#151f30'});assert.equal(shape.props.cornerRadius,21)}
@@ -103,7 +115,7 @@ function slot(n,height){
    for(const traffic of [[],['up'],['down'],['up','down']])for(const resources of [[],['load'],['ram'],['ram','load']]){
      const layout={...pref.DEFAULTS.homeLayout,reversed:['traffic','resources'],hidden:[...traffic,...resources]}
      const tree=home.HomeDashboard({overview,histories,running:true,layout})
-     assert.equal(tree.props.children.length,3+Number(traffic.length<2)+Number(resources.length<2))
+     assert.equal(tree.props.children.length,2+Number(traffic.length<2)+Number(resources.length<2))
      assert.equal(nodes(tree,home.HomeConnectionsCard)[0].props.count,123)
      const plots=nodes(tree,home.TrafficCard)
      deep(plots.map(n=>n.props.direction),['down','up'].filter(id=>!traffic.includes(id)))

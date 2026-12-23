@@ -90,16 +90,19 @@ function cardCrossfadeAnimation(step: number): any {
   } catch {}
   return undefined
 }
-export const CPU_CARD_HEIGHT = 166
-const CPU_FACE_FRAME = { minWidth: 0, maxWidth: "infinity" as const, height: CPU_CARD_HEIGHT - 32, alignment: "topLeading" as const }
+export const CHART_CARD_HEIGHT = 210
+const CHART_INSET = 16
+const FACE_HEIGHT = CHART_CARD_HEIGHT - 2*CHART_INSET
+const CPU_FACE_FRAME = { minWidth: 0, maxWidth: "infinity" as const, minHeight: FACE_HEIGHT, maxHeight: FACE_HEIGHT, alignment: "topLeading" as const }
+function cardFrame(height?:number) {
+  const frame=modifiers().frame({minWidth:0,maxWidth:"infinity",alignment:height===undefined?"leading":"topLeading"})
+  return (height===undefined?frame:frame.frame({height:height-2*CHART_INSET,alignment:"topLeading"})).padding(CHART_INSET)
+}
 export function HomeBadge({icon,color}:{icon:string;color:string}) {
   return <Image systemName={icon} font={11.5} fontWeight="semibold" foregroundStyle={color as any} frame={{width:22,height:22}} background={<RoundedRectangle cornerRadius={7} fill={{light:hexTint(color,0.12),dark:hexTint(color,0.20)}}/>}/>
 }
 export function HomeCard({children,onOpen,fixedHeight}:{children?:any;onOpen?:()=>void;fixedHeight?:number}) {
-  const sized=fixedHeight!==undefined
-    ? modifiers().frame({minWidth:0,maxWidth:"infinity",alignment:"topLeading"}).frame({height:fixedHeight-32,alignment:"topLeading"})
-    : modifiers().frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
-  const shell=sized.padding(16).background(<RoundedRectangle cornerRadius={OVERVIEW_RADIUS} fill={PANEL} stroke={OVERVIEW_STROKE}/>)
+  const shell=cardFrame(fixedHeight).background(<RoundedRectangle cornerRadius={OVERVIEW_RADIUS} fill={PANEL} stroke={OVERVIEW_STROKE}/>)
   // Native hit plane ABOVE the native chart, sized after card padding/background.
   // A clear fill plus explicit contentShape includes chart, numbers and empty space.
   // Only tappable cards get this plane; a tap recognizer does not add a drag handler.
@@ -151,19 +154,19 @@ export function CpuSystemCard({w,onFlip,bare=false}:{w?:WrtInfo;onFlip?:()=>void
     ? <HStack spacing={6} alignment="lastTextBaseline"><Text font={15} fontWeight="semibold" lineLimit={1} {...(releaseName.length<=18?{fixedSize:{horizontal:true,vertical:false}}:{minimumScaleFactor:0.85})}>{releaseName}</Text><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} minimumScaleFactor={0.55}>{releaseVer}</Text></HStack>
     : <Text font={15} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.75}>{releaseName}</Text>
   const content=<VStack alignment="leading" spacing={0} frame={CPU_FACE_FRAME}><HStack spacing={8}><HomeBadge icon="info.circle" color="#3485eb"/>{title}<Spacer minLength={0}/><Image systemName="arrowshape.turn.up.left" font={11.5} fontWeight="semibold" foregroundStyle="tertiaryLabel"/></HStack><Spacer minLength={0}/>{rows}</VStack>
-  return bare ? content : <HomeCard onOpen={onFlip} fixedHeight={CPU_CARD_HEIGHT}>{content}</HomeCard>
+  return bare ? content : <HomeCard onOpen={onFlip} fixedHeight={CHART_CARD_HEIGHT}>{content}</HomeCard>
 }
 export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;history:number[];running:boolean;flipped?:boolean;onFlip?:()=>void}) {
   const temp=tempBadgeStyle(w?.temperature)
   const step=flipped?1:0
   const anim=cardCrossfadeAnimation(step)
   const cpuModel=w?.cpuModel?.replace(/\s+/g," ").trim()
-  return <HomeCard onOpen={onFlip} fixedHeight={CPU_CARD_HEIGHT}>
+  return <HomeCard onOpen={onFlip} fixedHeight={CHART_CARD_HEIGHT}>
     <ZStack alignment="topLeading" frame={CPU_FACE_FRAME}>
       <VStack alignment="leading" spacing={0} frame={CPU_FACE_FRAME}
         opacity={flipped?0:1} scaleEffect={flipped?0.97:1}
         {...(anim?{animation:anim}:{})}>
-        <VStack alignment="leading" spacing={4}><HStack spacing={8}><HomeBadge icon="cpu" color="#3485eb"/><Text font={14} fontWeight="semibold" lineLimit={1}>CPU 使用率</Text><Spacer minLength={0}/><HStack spacing={6}><HStack spacing={3} padding={{horizontal:8,vertical:3.5}} background={<RoundedRectangle cornerRadius={10} fill={temp.bg}/>}><Image systemName="thermometer.medium" font={10} foregroundStyle={temp.fg}/><Text font={11} fontWeight="bold" monospacedDigit foregroundStyle={temp.fg}>{w?.temperature===undefined?"-- °C":`${w.temperature.toFixed(1)} °C`}</Text></HStack><Image systemName="arrowshape.turn.up.left" font={11.5} fontWeight="semibold" foregroundStyle="tertiaryLabel"/></HStack></HStack><Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.82}>{cpuModel||(w?"CPU 型号未提供":"--")}</Text></VStack><Spacer minLength={0}/><GridPlot samples={history} tone="#3485eb" plotHeight={48} area percent running={running} plotWidth={PLOT_FULL_W}/><Spacer minLength={0}/><CpuBreakdown cpu={w?.cpus?.find(c=>c.id==='cpu')} running={running}/>
+        <VStack alignment="leading" spacing={4}><HStack spacing={8}><HomeBadge icon="cpu" color="#3485eb"/><Text font={14} fontWeight="semibold" lineLimit={1}>CPU</Text><Spacer minLength={0}/><HStack spacing={6}><HStack spacing={3} padding={{horizontal:8,vertical:3.5}} background={<RoundedRectangle cornerRadius={10} fill={temp.bg}/>}><Image systemName="thermometer.medium" font={10} foregroundStyle={temp.fg}/><Text font={11} fontWeight="bold" monospacedDigit foregroundStyle={temp.fg}>{w?.temperature===undefined?"-- °C":`${w.temperature.toFixed(1)} °C`}</Text></HStack><Image systemName="arrowshape.turn.up.left" font={11.5} fontWeight="semibold" foregroundStyle="tertiaryLabel"/></HStack></HStack><Text font={12} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.82}>{cpuModel||(w?"CPU 型号未提供":"--")}</Text></VStack><Spacer minLength={0}/><GridPlot samples={history} tone="#3485eb" plotHeight={78} area percent running={running} plotWidth={PLOT_FULL_W}/><Spacer minLength={0}/><CpuBreakdown cpu={w?.cpus?.find(c=>c.id==='cpu')} running={running}/>
       </VStack>
       <VStack alignment="leading" spacing={0} frame={CPU_FACE_FRAME}
         opacity={flipped?1:0} scaleEffect={flipped?1:0.97}
@@ -173,40 +176,38 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
     </ZStack>
   </HomeCard>
 }
-const SKY="#47e8ff", AMBER="#ffb075", NIGHT="#102544"
+const trafficColors={
+  light:{surface:"#ffffff",value:"#122039",label:"#53647b",down:"#006e86",up:"#ad4b09"},
+  dark:{surface:"#102544",value:"#ffffff",label:"#b4c6e1",down:"#47e8ff",up:"#ffb075"},
+}
+type Scheme=keyof typeof trafficColors
 type Direction="up"|"down"
-export function TrafficCard({direction,rate}:{direction:Direction;rate?:number}) {
-  const download=direction==="down",color=download?SKY:AMBER
+export function TrafficCard({direction,rate,scheme="light"}:{direction:Direction;rate?:number;scheme:Scheme}) {
+  const download=direction==="down",colors=trafficColors[scheme],color=colors[direction]
   const valid=rate!==undefined&&Number.isFinite(rate)&&rate>=0
   const [amount,unit]=valid?fmtSpeed(rate).split(" "):["--",""]
   const n=Number(amount)
   return <VStack alignment="leading" spacing={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
     <HStack spacing={4}><Image systemName={download?"arrow.down":"arrow.up"} font={13} fontWeight="semibold" foregroundStyle={color}/><Text font={12} fontWeight="medium" foregroundStyle={color}>{download?"下载":"上传"}</Text></HStack>
     <HStack spacing={4} alignment="lastTextBaseline">
-      <Text font={30} fontWeight="bold" foregroundStyle="#ffffff" lineLimit={1} minScaleFactor={0.65} monospacedDigit>{valid?n.toFixed(n<100?1:0):"--"}</Text>
-      {unit?<Text font={11} foregroundStyle="#b4c6e1" lineLimit={1}>{unit}</Text>:null}
+      <Text font={30} fontWeight="bold" foregroundStyle={colors.value} lineLimit={1} minScaleFactor={0.65} monospacedDigit>{valid?n.toFixed(n<100?1:0):"--"}</Text>
+      {unit?<Text font={11} foregroundStyle={colors.label} lineLimit={1}>{unit}</Text>:null}
     </HStack>
   </VStack>
 }
-export function TrafficPanel({directions,overview,histories,running,children}:{directions:Direction[];overview:Overview|null;histories:OverviewHistory;running:boolean;children?:any}) {
-  const [short,setShort]=useState(false)
+export function TrafficPanel({directions,overview,histories,running,children,scheme="light"}:{scheme:Scheme;directions:Direction[];overview:Overview|null;histories:OverviewHistory;running:boolean;children?:any}) {
+  const colors=trafficColors[scheme]
   const first=directions.includes("down")?"down":"up",both=directions.length===2
   const a=histories[first],b=both?histories.up:undefined
-  const count=Math.min(short?30:60,Math.max(a.length,b?.length??0))
-  return <VStack spacing={7} alignment="leading" modifiers={modifiers().padding({horizontal:16,vertical:14}).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={24} fill={NIGHT} stroke={OVERVIEW_STROKE}/>)}>
-    <HStack spacing={8}><Text font={15} fontWeight="semibold" foregroundStyle="#ffffff">实时速率</Text>
-      <Text font={11} foregroundStyle="#b4c6e1">{count?`${count} 个采样点`:"等待采样"}</Text><Spacer/>
-      <Button buttonStyle="plain" accessibilityLabel="切换曲线范围" action={()=>setShort(v=>!v)}>
-        <HStack spacing={4} padding={{horizontal:9,vertical:5}} background={<RoundedRectangle cornerRadius={14} fill="#243b5a"/>}><Text font={11} foregroundStyle="#deebff">{short?"近 30 点":"近 60 点"}</Text><Image systemName="arrow.left.arrow.right" font={10} foregroundStyle="#deebff"/></HStack>
-      </Button>
-    </HStack>
+  return <VStack spacing={5} alignment="leading" modifiers={cardFrame(CHART_CARD_HEIGHT).background(<RoundedRectangle cornerRadius={24} fill={colors.surface} stroke={OVERVIEW_STROKE}/>)}>
+    <Text font={15} fontWeight="semibold" foregroundStyle={colors.value}>速度</Text>
     <HStack spacing={12}>{children}</HStack>
-    <GridPlot samples={a} tone={first==="down"?SKY:AMBER} secondary={b} secondaryTone={both?AMBER:undefined} surface={NIGHT} windowSize={short?30:60} plotHeight={74} area running={running}/>
+    <GridPlot samples={a} tone={colors[first]} secondary={b} secondaryTone={both?colors.up:undefined} surface={colors.surface} windowSize={60} plotHeight={74} area running={running}/>
     <HStack spacing={12}>{directions.map(id=>{
       const total=id==="down"?overview?.downTotal:overview?.upTotal
       return <HStack key={id} spacing={5} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-        <Text font={11} foregroundStyle="#afc2e0" lineLimit={1}>{id==="down"?"累计下载":"累计上传"}</Text>
-        <Text font={13} fontWeight="semibold" foregroundStyle="#ffffff" monospacedDigit lineLimit={1} minScaleFactor={0.7}>{total===undefined?"--":fmtBytes(total)}</Text>
+        <Text font={11} foregroundStyle={colors.label} lineLimit={1}>{id==="down"?"累计下载":"累计上传"}</Text>
+        <Text font={13} fontWeight="semibold" foregroundStyle={colors.value} monospacedDigit lineLimit={1} minScaleFactor={0.7}>{total===undefined?"--":fmtBytes(total)}</Text>
       </HStack>
     })}</HStack>
   </VStack>
@@ -306,8 +307,8 @@ export function HomeConnectionsCard({count,history=[],onOpen}:{count?:number;his
     </VStack>
   </Button>
 }
-export function HomeDashboard({ overview, histories, running, cpuFlipped = false, onToggleCpu, onOpenConnections, layout = getPreferences().homeLayout }: {
-  overview: Overview | null; histories: OverviewHistory; running: boolean; cpuFlipped?: boolean
+export function HomeDashboard({ overview, histories, running, scheme="light", cpuFlipped = false, onToggleCpu, onOpenConnections, layout = getPreferences().homeLayout }: {
+  overview: Overview | null; histories: OverviewHistory; running: boolean; scheme: Scheme; cpuFlipped?: boolean
   onToggleCpu?: () => void; onOpenConnections?: () => void; layout?: HomeLayout
 }) {
   const w = overview?.wrt
@@ -322,16 +323,12 @@ export function HomeDashboard({ overview, histories, running, cpuFlipped = false
   }
   const rows=layout.order.map(row=>({row,ids:homeRowCards(layout,row).filter(id=>!layout.hidden.includes(id))})).filter(r=>r.ids.length)
   const device=(row:string|undefined)=>row==="disk"||row==="connections"
-  const title=<HStack key="heading" spacing={5} padding={{horizontal:3,top:2}}><Text font={17} fontWeight="semibold">设备概览</Text><Spacer/>
-    {w?.uptime!==undefined?<><Image systemName="clock" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{`已运行 ${fmtUptime(w.uptime)}`}</Text></>:null}
-  </HStack>
-  const at=rows.findIndex(r=>r.row!=="traffic")
   const content=rows.map(({row,ids},i)=>{
     if(row==="cpu")return card("cpu")
     if(row==="traffic"){
       const directions=ids.filter((id):id is Direction=>id==="up"||id==="down")
-      return <TrafficPanel key={row} directions={directions} overview={overview} histories={histories} running={running}>
-        {directions.map(id=><TrafficCard key={id} direction={id} rate={overview?.traffic[id]}/>)}
+      return <TrafficPanel key={row} scheme={scheme} directions={directions} overview={overview} histories={histories} running={running}>
+        {directions.map(id=><TrafficCard key={id} scheme={scheme} direction={id} rate={overview?.traffic[id]}/>)}
       </TrafficPanel>
     }
     if(device(row)&&device(rows[i-1]?.row))return null
@@ -339,6 +336,5 @@ export function HomeDashboard({ overview, histories, running, cpuFlipped = false
     const backing=<HStack spacing={12}>{visible.map(id=><RoundedRectangle key={id} cornerRadius={OVERVIEW_RADIUS} fill={PANEL} stroke={OVERVIEW_STROKE} frame={{minWidth:0,maxWidth:"infinity"}}/>)}</HStack>
     return <HStack key={row} spacing={12} alignment="top" background={backing}>{visible.map(card)}</HStack>
   })
-  if(at>=0)content.splice(at,0,title)
   return <VStack spacing={12}>{content}</VStack>
 }

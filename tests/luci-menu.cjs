@@ -86,7 +86,7 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   const show=async c=>{const t=draw(c);await settle();t.props.onAppear();await settle();return section(draw(c),'服务')}
   menus=tree();const root=render(app.Root,{},true),selection=root.props.selection
   const home=nodes(root,app.OverviewPage)[0];assert.equal(selection.value,'home')
-  const overview=render(home.type,home.props,true),dest=trailing(overview.props.toolbar).props.destination
+  const overview=render(home.type,home.props,true),dest=overview.props.toolbar.topBarTrailing.props.destination
   assert.equal(dest.type,app.SettingsPage);const screen=()=>render(dest.type,dest.props)
   unmount();const start=screen();await settle();start.props.onAppear();await settle();const group=section(screen(),'服务')
   const nikki=button(group,'Nikki');assert.equal(nikki.props.key,'services/nikki');assert.ok(!nodes(group,'NavigationLink').some(n=>n.props.key==='services/nikki'))

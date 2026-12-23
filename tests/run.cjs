@@ -80,7 +80,7 @@ function render(fn, props, reset = false) { if (reset) unmount(); hookIndex = 0;
 async function flush() { const es = effects; effects = []; es.forEach(f => f()); for (let i = 0; i < 60; i++) await Promise.resolve() }
 function unwrap(tree) { if (!tree || typeof tree !== 'object') return tree; if (typeof tree.type === 'function' && ['Card','Shell','Hint','Chip','Pages','MorePanel','MoreHeading','MoreLine','MoreSeparator','MoreTile','MoreMetricTile','MoreBentoCard','MoreActionCell','MoreDnsCell','Panel','Note','Status','IconBadge','StatusPill','MiniPill','BentoStat','UsageBar','SettingsRow','SpecRow','ActionTile','SectionTitle','NoController','HomeCard'].includes(tree.type.name)) return unwrap(tree.type(tree.props)); return { ...tree, props: { ...tree.props, children: (tree.props?.children ?? []).map(unwrap) } } }
 function nodes(tree, type) { const out = []; function visit(n) { if (!n || typeof n !== 'object') return; if (n.type === type) out.push(n); for (const x of n.props?.children ?? []) visit(x) } visit(unwrap(tree)); return out }
-function trailing(toolbar) { return toolbar?.type === 'Toolbar' ? nodes(toolbar,'ToolbarItem').find(n=>n.props.placement==='topBarTrailing')?.props.children[0] : Array.isArray(toolbar?.topBarTrailing) ? toolbar.topBarTrailing.at(-1) : toolbar?.topBarTrailing }
+function trailing(toolbar) { return toolbar?.type === 'Toolbar' ? nodes(toolbar,'ToolbarItem').find(n=>n.props.placement==='topBarTrailing')?.props.children[0] : toolbar?.topBarTrailing }
 function button(tree, title) { const b = nodes(tree, 'Button').find(b => b.props.title === title || b.props.accessibilityLabel === title || nodes(b,'Label').some(l => l.props.title === title) || nodes(b,'Text').some(t=>text(t).replace(/ /g,'')===title.replace(/ /g,''))); assert.ok(b, 'button: ' + title); return b }
 function text(tree) { tree = unwrap(tree); if (typeof tree === 'string' || typeof tree === 'number') return String(tree); return (tree?.props?.children ?? []).map(text).join(' ') }
 let count = 0
@@ -765,7 +765,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
     const tree = render(app.OverviewPage, { active: null, version: 0, onSwitch() {} }, true)
     const trail = trailing(tree.props.toolbar)
     assert.equal(trail.type, 'NavigationLink'); assert.equal(trail.props.destination.type, app.SettingsPage)
-    assert.equal(nodes(trail, 'Image')[0].props.systemName, 'gearshape')
+    assert.equal(nodes(trail, 'Image')[0].props.systemName, 'ellipsis.circle')
     assert.equal(tree.props.navigationDestination, undefined)
     const src = fs.readFileSync(path.join(root, 'index.tsx'), 'utf8'); assert.ok(src.includes('function WrtInterfacesPage')); assert.ok(src.includes('function WrtLeasesPage')); assert.ok(!src.includes('LiveCpuDetails'))
   })
@@ -830,7 +830,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.203'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.204'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -867,10 +867,8 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
         assert.equal(toolbar.topBarLeading.props.systemImage,'xmark');assert.equal(toolbar.topBarLeading.props.action,children[0].props.onClose)
         assert.equal(nodes(toolbar,'ToolbarItem').length,0)
         if(id==='more'){assert.equal(toolbar.topBarTrailing,undefined);continue}
-        if(id==='home')assert.equal(toolbar.topBarTrailing[0].type,load('root-toolbar').ThemeButton)
-        else assert.ok(!Array.isArray(toolbar.topBarTrailing))
         const menu=trailing(toolbar)
-        if(id==='home'){assert.equal(menu.type,'NavigationLink');assert.equal(nodes(menu,'Image')[0].props.systemName,'gearshape');menus++;continue}
+        if(id==='home'){assert.equal(menu.type,'NavigationLink');assert.equal(nodes(menu,'Image')[0].props.systemName,'ellipsis.circle');menus++;continue}
         assert.equal(menu.type,'Menu');assert.equal(nodes(menu,'Image').length,0) // label单独验证，不能把正文图标算成toolbar
         assert.equal(menu.props.label.props.systemName,'ellipsis.circle');menus++
         assert.deepEqual(nodes(menu,'Button').map(b=>b.props.title),commands[id])

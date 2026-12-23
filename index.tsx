@@ -208,23 +208,33 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, o
   const shownOv=currentFrame?.overview??(sampleSource===source?ov:null)
   const shownHistory=currentFrame?.histories??(sampleSource===source?histories:newHistory())
   const toggleCpu=useMemo(()=>()=>setCpuFlipped(v=>!v),[])
+  const scheme = usePageColorScheme()
+  const appearance = useMemo(() => {
+    const bars: ("navigationBar" | "tabBar")[] = ["navigationBar", "tabBar"]
+    return {
+      background: <RoundedRectangle cornerRadius={0} fill={OVERVIEW_BG} ignoresSafeArea={{regions:"container",edges:"vertical"}}/>,
+      toolbarBackground: { style: OVERVIEW_BG[scheme], bars },
+      toolbarBackgroundVisibility: { visibility: "visible" as const, bars },
+      toolbarColorScheme: { colorScheme: scheme, bars },
+    }
+  }, [scheme])
   const { homeLayout } = usePreferences(["homeLayout"])
   // A retained plot interpolates from its last painted points. A different
   // controller must start with its own geometry, even when both caches are warm.
-  const homeContent = useMemo(() => <HomeDashboard overview={shownOv} key={source} histories={shownHistory} running={showCharts&&visible}
+  const homeContent = useMemo(() => <HomeDashboard overview={shownOv} scheme={scheme} key={source} histories={shownHistory} running={showCharts&&visible}
     cpuFlipped={sampleSource===source && cpuFlipped} onToggleCpu={toggleCpu} onOpenConnections={onOpenConnections} layout={homeLayout}/>,
-    [shownOv, source, shownHistory, showCharts&&visible, sampleSource, cpuFlipped, toggleCpu, onOpenConnections, homeLayout])
+    [scheme, shownOv, source, shownHistory, showCharts&&visible, sampleSource, cpuFlipped, toggleCpu, onOpenConnections, homeLayout])
   const currentError = showCharts || sampleSource!==source ? overviewErrors.get(source) ?? "" : err
   const shownError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : currentError
   const statusText = shownError ? "连接失败" : shownOv ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : shownOv ? "systemGreen" : "systemOrange"
-  const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} onOpenMore={onOpenMore} />}><Image systemName="gearshape" /></NavigationLink>),
+  const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} onOpenMore={onOpenMore} />}><Image systemName="ellipsis.circle" /></NavigationLink>),
     // Status is an overlay: only the single title participates in toolbar layout,
     // so adding the subtitle does not lift the title above other tabs' baseline.
     principal: <Text font={17} fontWeight="semibold" overlay={{alignment:"bottom",content:
       <HStack spacing={4} offset={{x:0,y:14}}><Circle fill={statusColor} frame={{ width: 5, height: 5 }} /><Text font={11} foregroundStyle={statusColor}>{statusText}</Text></HStack>
     }}>{active?.name||"OpenWrt 状态"}</Text> }), [active, onSwitch, onClose, statusText, statusColor, isHomeSelected, onOpenMore])
-  if (!active) return <ScrollView background={OVERVIEW_BG} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} padding={{ horizontal: 16, top: 20, bottom: 24 }}><NoController onDone={onSwitch} isHomeSelected={isHomeSelected} /></VStack></ScrollView>
-  return <VStack spacing={0} navigationTitle={active.name} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}>
+  if (!active) return <ScrollView {...appearance} navigationTitle="dashboard" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}><VStack spacing={14} padding={{ horizontal: 16, top: 20, bottom: 24 }}><NoController onDone={onSwitch} isHomeSelected={isHomeSelected} /></VStack></ScrollView>
+  return <VStack {...appearance} spacing={0} navigationTitle={active.name} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={showHome} onDisappear={hideHome}>
     <ScrollView background={OVERVIEW_BG}>
       <VStack spacing={14} padding={{horizontal:16,top:12,bottom:24}}>
         {all.length>1?<HomeCard><HStack spacing={8}><HomeBadge icon="server.rack" color="#3485eb"/><Picker title="当前路由器" pickerStyle="menu" value={active.id} onChanged={(v:string)=>{
