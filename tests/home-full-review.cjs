@@ -37,11 +37,11 @@ const create=()=>api.saveController({host:device().id+'.invalid',name:'before',p
    if(obj==='network.device'&&lost)return {body:{result:[4]}}
    if(obj==='network.device'&&switched)return {body:{result:[0,{eth1:{statistics:{rx_bytes:rx+200000,tx_bytes:tx+300000}}}]}}
    if(obj==='network.interface'&&switched)return {body:{result:[0,{interface:[{interface:'wan',l3_device:'eth1'}]}]}}
-   if(args?.path?.endsWith('conntrack_count')&&!lost)return {body:{result:[0,{data:'0'}]}}
+   if(args?.path?.endsWith('conntrack_count'))return {body:{result:lost?[4]:[0,{data:'0'}]}}
    return fixture(url,init)
   }
   const rt=owner(app.Root),view=owner(app.OverviewPage);rt.render();await settle();await tick();assert.equal(results.at(-1).connCount,0)
-  lost=true;await tick();const missing=results.at(-1);assert.equal(missing.downTotal,undefined);assert.equal(missing.traffic.down,undefined);assert.equal(missing.connCount,undefined)
+  lost=true;await tick();const missing=results.at(-1);assert.equal(missing.downTotal,undefined);assert.equal(missing.traffic.down,undefined);assert.equal(missing.connCount,undefined);equal(frame(view.render(props(c))).histories.connections,[])
   lost=false;await tick();equal(frame(view.render(props(c))).histories.down,[1000,1000]);assert.equal(results.at(-1).traffic.up,2000)
   switched=true;now+=61000;await tick();assert.equal(results.at(-1).traffic.down,0);await tick();assert.equal(results.at(-1).traffic.down,1000)
   responder=fixture;view.close();rt.close();clean()
@@ -68,9 +68,9 @@ const create=()=>api.saveController({host:device().id+'.invalid',name:'before',p
  await test('drag after scene restoration starts fresh, a pushed page cannot mutate the order',async()=>{
   const lay=owner(app.HomeLayoutPage),v=lay.render(),gesture=nodes(v,'VStack').find(t=>t.props.onDragGesture).props.onDragGesture
   const e={startLocation:{x:1,y:2},translation:{height:55,width:0}},first=()=>pref.getPreferences().homeLayout.order[0]
-  v.props.onAppear();gesture.onChanged(e);emitScene('inactive');v.props.onDisappear();emitScene('active');gesture.onEnded(e);assert.equal(first(),'cpu')
-  gesture.onChanged(e);gesture.onEnded(e);assert.equal(first(),'traffic');const after=lay.render();after.props.onDisappear();now+=900;emitScene('inactive');emitScene('active')
-  const next=nodes(after,'VStack').find(t=>t.props.onDragGesture).props.onDragGesture;next.onChanged(e);next.onEnded(e);assert.equal(first(),'traffic');lay.close();clean()
+  v.props.onAppear();gesture.onChanged(e);emitScene('inactive');v.props.onDisappear();emitScene('active');gesture.onEnded(e);assert.equal(first(),'traffic')
+  gesture.onChanged(e);gesture.onEnded(e);assert.equal(first(),'cpu');const after=lay.render();after.props.onDisappear();now+=900;emitScene('inactive');emitScene('active')
+  const next=nodes(after,'VStack').find(t=>t.props.onDragGesture).props.onDragGesture;next.onChanged(e);next.onEnded(e);assert.equal(first(),'cpu');lay.close();clean()
  })
  await test('warm resume skips redundant reads; expired container snapshots have linear source-check cost',async()=>{
   const c=device(),get=context.Keychain.get,reads={...details.detailReads},inspect=api.loadContainerDetail;let keys=0,loads=0

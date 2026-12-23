@@ -11,7 +11,7 @@ function contrast(a,b){return (Math.max(lum(a),lum(b))+0.05)/(Math.min(lum(a),lu
    const h={up:[10,20],down:[20,30],cpu:{cpu:[10,20],...Object.fromEntries(Array.from({length:16},(_,i)=>['cpu'+i,[10,20]]))}},o={traffic:{up:10,down:20},wrt:{release:'ImmortalWrt 25.12.1',uptime:100,arch:'x86_64',kernel:'6.12.94',model:'Board',cpuModel:'Intel Xeon',cpus:[{id:'cpu'},...Array.from({length:16},(_,i)=>({id:'cpu'+i}))],load:[0.09,0.06,0.02],memTotal:100,memFree:50,disk:{used:1,size:100,avail:99},cpuMeta:{}}}
    const main=expand(home.HomeDashboard({overview:o,histories:h,running:false,cpuFlipped:false,onToggleCpu(){}})),flipped=expand(home.HomeDashboard({overview:o,histories:h,running:false,cpuFlipped:true,onToggleCpu(){}}))
    for(const n of [main,flipped]){assert.equal(nodes(n,'WebView').length,0);for(const c of ['Chart','LineChart','AreaChart'])assert.equal(nodes(n,c).length,0)}
-   assert.equal(nodes(main,load('plot-view').InlineCanvasPlot).length,3);assert.equal(nodes(flipped,load('plot-view').InlineCanvasPlot).length,3);assert.equal(nodes(flipped,load('plot-view').InlineCanvasPlot)[0].props.running,false);assert.equal(nodes(expand(home.HomeDashboard({overview:o,histories:h,running:true,cpuFlipped:true,onToggleCpu(){}})),load('plot-view').InlineCanvasPlot)[0].props.running,true);assert.ok(nodes(main,'RoundedRectangle').length>0);unmount();assert.equal(intervals.size,0)
+   assert.equal(nodes(main,load('plot-view').InlineCanvasPlot).length,2);assert.equal(nodes(flipped,load('plot-view').InlineCanvasPlot).length,2);assert.equal(nodes(flipped,load('plot-view').InlineCanvasPlot)[0].props.running,false);assert.equal(nodes(expand(home.HomeDashboard({overview:o,histories:h,running:true,cpuFlipped:true,onToggleCpu(){}})),load('plot-view').InlineCanvasPlot)[0].props.running,true);assert.ok(nodes(main,'RoundedRectangle').length>0);unmount();assert.equal(intervals.size,0)
  })
  await test('RAM条仍按段计数',()=>{
    const ram=home.CapacityBars({fraction:0.04,tone:'#a179d1'});assert.equal(nodes(ram,'RoundedRectangle').length,24);assert.equal(nodes(ram,'RoundedRectangle').filter(n=>n.props.fill.opacity===0.85).length,1)
@@ -35,7 +35,7 @@ function contrast(a,b){return (Math.max(lum(a),lum(b))+0.05)/(Math.min(lum(a),lu
  })
  await test('负载日夜对应三色对比提高且不篡改高度，灰卡取样对比>=3',()=>{
    const old=['#77c59a','#dcaf7d','#79aee3'],results=[]
-   for(const theme of ['light','dark']){mockColorScheme=theme;const c=home.LoadCard({w:{load:[0.09,0.06,0.02],cpus:[{id:'cpu0'},{id:'cpu1'}]}}),bars=nodes(c.props.bars,home.LoadBars),bg=theme==='light'?'#f2f2f7':'#1c1c1e';assert.equal(new Set(bars.map(n=>n.props.tone)).size,3)
+   for(const theme of ['light','dark']){mockColorScheme=theme;const c=home.LoadCard({w:{load:[0.09,0.06,0.02],cpus:[{id:'cpu0'},{id:'cpu1'}]}}),bars=nodes(c.props.bars,home.LoadBars),bg=home.CARD_BG[theme];assert.equal(new Set(bars.map(n=>n.props.tone)).size,3)
      bars.forEach((b,i)=>{const ratio=contrast(b.props.tone,bg);assert.ok(ratio>=3);if(theme==='light')assert.ok(ratio>contrast(old[i],bg));const f=nodes(home.LoadBars(b.props).props.children[0].props.children[0]({size:{width:43}}),'RoundedRectangle').find(n=>n.props.fill.opacity===undefined);assert.ok(Math.abs(f.props.frame.height-24*[0.09,0.06,0.02][i]/2)<1e-12);results.push({theme,color:b.props.tone,contrast:Number(ratio.toFixed(2))})})
    }mockColorScheme='light';console.log(JSON.stringify(results))
  })

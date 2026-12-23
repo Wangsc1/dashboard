@@ -1,30 +1,31 @@
 // Pure geometry/drawing for the native chart. Coordinates are native points, not DPR pixels.
 export interface PlotPoint { x:number;y:number }
-export interface NativePlotInput {samples:number[];tone:string;area:boolean;percent:boolean;running:boolean;sampleAt:number;resume?:boolean}
+export interface NativePlotInput {samples:number[];tone:string;area:boolean;percent:boolean;running:boolean;sampleAt:number;resume?:boolean;windowSize?:30|60}
 export interface NativePlotModel {
   config:NativePlotInput;history:number[];shown:PlotPoint[];from:PlotPoint[];to:PlotPoint[];
   scale:number;scaleFrom:number;scaleTo:number;start:number;duration:number;lastSampleAt:number;active:boolean;animating:boolean
 }
-export function canonicalPlot(values:number[]):PlotPoint[]{return values.map((v,i)=>({x:(60-values.length+i)/59,y:v}))}
+export function canonicalPlot(values:number[],windowSize=60):PlotPoint[]{return values.map((v,i)=>({x:(windowSize-values.length+i)/(windowSize-1),y:v}))}
 export function createNativePlot():NativePlotModel {
   return {config:{samples:[],tone:'#3485eb',area:false,percent:true,running:false,sampleAt:0},history:[],shown:[],from:[],to:[],scale:100,scaleFrom:100,scaleTo:100,start:0,duration:1000,lastSampleAt:0,active:false,animating:false}
 }
 export function updateNativePlot(s:NativePlotModel,input:NativePlotInput,now:number){
   const sampleAt=Number(input.sampleAt)||0,observed=sampleAt>s.lastSampleAt&&s.lastSampleAt?sampleAt-s.lastSampleAt:1000
   const previous=s.config
-  const values=input.samples.filter(Number.isFinite).slice(-60),target=canonicalPlot(values),old=s.history,wasActive=s.active
-  const sameFrame=sampleAt===previous.sampleAt&&values.length===old.length&&values.every((v,i)=>v===old[i])&&input.percent===previous.percent
+  const windowSize=input.windowSize??60,resize=windowSize!==(previous.windowSize??60)
+  const values=input.samples.filter(Number.isFinite).slice(-windowSize),target=canonicalPlot(values,windowSize),old=s.history,wasActive=s.active
+  const sameFrame=!resize&&sampleAt===previous.sampleAt&&values.length===old.length&&values.every((v,i)=>v===old[i])&&input.percent===previous.percent
   s.config=input;s.active=input.running
   // running/theme changes can replay the retained snapshot on resume. They are not
   // samples: do not shift a full window or reintroduce its pre-background timestamp.
   if(sameFrame){if(input.resume||!s.active||!wasActive)restoreNativePlot(s);return}
   s.lastSampleAt=input.running?sampleAt:0
   s.animating=false;s.scaleTo=input.percent?100:Math.max(1024,...values)
-  if(input.resume||!s.active||!wasActive||!s.shown.length||values.length<2||values.length<old.length){s.history=values;s.shown=target;s.scale=s.scaleTo;return}
+  if(resize||input.resume||!s.active||!wasActive||!s.shown.length||values.length<2||values.length<old.length){s.history=values;s.shown=target;s.scale=s.scaleTo;return}
   let origin=s.shown
-  if(origin.length>60&&origin[0].x<0)origin=origin.slice(1)
+  if(origin.length>windowSize&&origin[0].x<0)origin=origin.slice(1)
   let goal=target
-  if(old.length===60&&values.length===60)goal=[{x:-1/59,y:old[0]},...target]
+  if(old.length===windowSize&&values.length===windowSize)goal=[{x:-1/(windowSize-1),y:old[0]},...target]
   const n=Math.max(origin.length,goal.length)
   // from must not alias shown: the per-frame loop now reuses shown's point objects.
   s.from=Array.from({length:n},(_,i)=>{const p=origin[Math.min(i,origin.length-1)];return {x:p.x,y:p.y}})
@@ -45,7 +46,7 @@ export function advanceNativePlot(s:NativePlotModel,now:number){
   s.scale=s.scaleFrom+(s.scaleTo-s.scaleFrom)*p
   if(p>=1)s.animating=false
 }
-export function restoreNativePlot(s:NativePlotModel){s.animating=false;s.shown=canonicalPlot(s.history);s.scale=s.scaleTo;s.lastSampleAt=0}
+export function restoreNativePlot(s:NativePlotModel){s.animating=false;s.shown=canonicalPlot(s.history,s.config.windowSize);s.scale=s.scaleTo;s.lastSampleAt=0}
 function hexRgba(color:string,alpha:number):string {
   const m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())
   if(!m)return color
@@ -60,14 +61,19 @@ export function drawNativeGrid(ctx:any,size:{width:number;height:number}){
   ctx.strokeStyle='rgba(142,142,147,0.12)';ctx.lineWidth=.5;ctx.beginPath()
   ctx.moveTo(0,h-.5);ctx.lineTo(w,h-.5);ctx.stroke()
 }
-export function drawNativePlot(ctx:any,size:{width:number;height:number},s:NativePlotModel,background:string){
+export function drawNativePlot(ctx:any,size:{width:number;height:number},s:NativePlotModel,background:string,other?:NativePlotModel){
   const w=size.width,h=size.height;if(w<=0||h<=0)return
   // Canvas supplies a fresh context in point coordinates. No Web DPR transform or opaque clearRect.
   ctx.fillStyle=background;ctx.fillRect(0,0,w,h);drawNativeGrid(ctx,size)
+  const scale=other?Math.max(s.scale,other.scale):s.scale
+  drawSeries(ctx,w,h,s,scale)
+  if(other)drawSeries(ctx,w,h,other,scale)
+}
+function drawSeries(ctx:any,w:number,h:number,s:NativePlotModel,scale:number){
   if(s.history.length<2||s.shown.length<2)return
   const pad=5,plotW=Math.max(1,w-5)
   const px=(x:number)=>x*plotW
-  const py=(v:number)=>h-pad-v/s.scale*(h-pad*2)
+  const py=(v:number)=>h-pad-v/scale*(h-pad*2)
   const path=()=>{ctx.beginPath();ctx.moveTo(px(s.shown[0].x),py(s.shown[0].y));for(let i=1;i<s.shown.length;i++){const a=s.shown[i-1],b=s.shown[i],m=(px(a.x)+px(b.x))/2;ctx.bezierCurveTo(m,py(a.y),m,py(b.y),px(b.x),py(b.y))}}
   path()
   if(s.config.area){

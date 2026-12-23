@@ -1,5 +1,5 @@
 const HOME_ROWS = {
-  cpu: ["cpu"], traffic: ["up", "down"], resources: ["ram", "load"], disk: ["disk"], connections: ["connections"],
+  traffic: ["up", "down"], cpu: ["cpu"], resources: ["ram", "load"], disk: ["disk"], connections: ["connections"],
 } as const
 export type HomeRow = keyof typeof HOME_ROWS
 export type HomeCardId = typeof HOME_ROWS[HomeRow][number]
@@ -15,7 +15,7 @@ export function homeRowCards(layout: HomeLayout, row: HomeRow): HomeCardId[] {
 function normalizeHomeLayout(layout: HomeLayout): HomeLayout {
   const order = Array.isArray(layout.order) ? layout.order.filter(row => HOME_ORDER.includes(row)) : []
   const hidden = HOME_CARDS.filter(card => Array.isArray(layout.hidden) && layout.hidden.includes(card))
-  const reversed = HOME_ORDER.filter(row => HOME_ROWS[row].length > 1 && Array.isArray(layout.reversed) && layout.reversed.includes(row))
+  const reversed = !order.length && !Array.isArray(layout.reversed) ? [...DEFAULTS.homeLayout.reversed] : HOME_ORDER.filter(row => HOME_ROWS[row].length > 1 && Array.isArray(layout.reversed) && layout.reversed.includes(row))
   return { order: [...new Set([...order, ...HOME_ORDER])], hidden: hidden.length === HOME_CARDS.length ? [] : hidden, reversed }
 }
 function copyHomeLayout({ order, hidden, reversed }: HomeLayout): HomeLayout {
@@ -36,7 +36,7 @@ export const DEFAULTS: Preferences = {
   theme: "system", connectionStyle: "standard", proxyStyle: "list", collapseGesture: false,
   delayGreen: 240, delayRed: 500, showHidden: false, customIcons: true, groupIcons: {},
   disconnectOnSwitch: false, interruptOnRuleDisable: false, defaultPage: "overview",
-  homeLayout: { order: [...HOME_ORDER], hidden: [], reversed: [] },
+  homeLayout: { order: [...HOME_ORDER], hidden: [], reversed: ["traffic"] },
   headersEnabled: true, nestedDelay: false, nodeSort: "default", showGlobal: false, requestTimeout: 8,
   testURL: "https://www.gstatic.com/generate_204", testTimeout: 5000, logLimit: 500, detailedAPI: false,
 }

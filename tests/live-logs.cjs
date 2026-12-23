@@ -29,10 +29,12 @@ api.openCoreLogs=async(owner,signal)=>{
  return {body:{getReader:()=>s}}
 }
 const last=()=>streams.at(-1),page=(owner=c)=>render(LiveLogsPage,{c:owner})
-const rows=tree=>nodes(nodes(tree,'LazyVStack')[0],'Text').map(n=>{
- const raw=text(n);assert.match(raw,/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] \[/);return raw.slice(22)
+const rows=tree=>(nodes(tree,'LazyVStack')[0]?.props.children??[]).map(row=>{
+ const [level,stamp,...parts]=nodes(row,'Text').map(text),payload=parts.at(-1)
+ assert.match(stamp,/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+ return '['+level+'] '+payload
 })
-const tap=(title,owner=c)=>{const t=page(owner);return button(title==='清空'?t.props.toolbar.topBarTrailing:t,title).props.action()}
+const tap=(title,owner=c)=>{const t=page(owner);return button(title==='清除搜索'?t:t.props.toolbar.topBarTrailing,title).props.action()}
 function stopped(s){assert.ok(s.signal.aborted);assert.equal(s.cancelled,1);assert.equal(s.released,1)}
 async function mount(next='ok'){
  unmount();assert.equal(sceneListeners.size,0);assert.equal(timers.size,0)
@@ -50,14 +52,15 @@ async function mount(next='ok'){
   assert.equal(timers.size,1);assert.ok([...timers.values()][0].ms>=250);assert.equal(rows(page()).length,0)
   tick();assert.deepEqual(rows(page()),['[WARNING] Beta','[INFO] 中文🙂 Private_A'])
   assert.equal(timers.size,0);assert.ok(text(page()).includes('共 2 条'))
-  const t=page(),sections=nodes(t,'Section');assert.equal(t.type,'Form');assert.equal(t.props.scrollContentBackground,'hidden')
-  assert.equal(t.props.background,'systemGroupedBackground');assert.equal(sections.length,2)
-  assert.ok(sections.every(n=>n.props.listRowBackground.props.fill==='secondarySystemGroupedBackground'))
-  const header=sections[0],body=sections[1];assert.ok(text(header).includes('实时日志'));assert.ok(text(header).includes('更新时间：'))
-  assert.equal(nodes(header,'TextField')[0].props.prompt,'输入关键词');assert.equal(nodes(header,'Picker').length,0)
-  assert.equal(nodes(button(header,'暂停'),'Image')[0].props.systemName,'pause.fill');assert.equal(t.props.toolbar.topBarTrailing.type,'Menu')
-  assert.equal(nodes(body,'LazyVStack')[0].props.spacing,0);assert.equal(nodes(body,'Text').length,2)
-  assert.ok(nodes(body,'Text').every(n=>n.props.font===12&&n.props.foregroundStyle==='label'&&n.props.fixedSize.vertical&&!n.props.background))
+  const t=page(),body=nodes(t,'LazyVStack')[0];assert.equal(t.type,'ScrollView');assert.equal(nodes(t,'ScrollView').length,1)
+  assert.equal(t.props.background,home.HOME_BG);assert.equal(body.props.background.props.fill,home.CARD_BG);assert.equal(body.props.background.props.cornerRadius,home.CARD_RADIUS)
+  assert.ok(text(t).includes('实时日志'));assert.ok(text(t).includes('更新时间：'));assert.ok(text(t).includes('接收中'))
+  assert.equal(nodes(t,'TextField')[0].props.prompt,'按域名或关键词筛选');assert.equal(nodes(t,'Picker')[0].props.pickerStyle,'segmented')
+  assert.ok(button(t.props.toolbar.topBarTrailing,'暂停'));assert.equal(nodes(t.props.toolbar.topBarTrailing,'Menu').length,1)
+  assert.equal(body.props.spacing,0);assert.equal(nodes(body,'Text').length,6);assert.equal(nodes(body,'Divider').length,1)
+  const lines=body.props.children.map(n=>nodes(n,'Text'))
+  assert.ok(lines.every(([level,stamp,payload])=>level.props.font===12&&stamp.props.monospacedDigit&&payload.props.font===12&&payload.props.foregroundStyle==='label'&&payload.props.fixedSize.vertical&&!payload.props.background))
+  assert.deepEqual(lines.map(([level])=>level.props.foregroundStyle.light),['#bb5a04','#1263ea'])
  })
  await test('keyword and level combine locally and remain active as new records arrive',async()=>{
   const query=q=>nodes(page(),'TextField')[0].props.onChanged(q)
@@ -67,6 +70,15 @@ async function mount(next='ok'){
   assert.deepEqual(rows(page()),['[WARNING] Private_A.']);assert.ok(text(page()).includes('匹配 1 / 5 条'))
   level('all');assert.equal(rows(page()).length,3);tap('清除搜索');assert.equal(rows(page()).length,5)
   level('debug');assert.deepEqual(rows(page()),['[DEBUG] trace']);assert.equal(streams.length,1)
+ })
+ await test('only explicit Mihomo targets become a heading; the raw message and local search remain exact',async()=>{
+  const s=await mount(),raw='[TCP] 192.0.2.1:5000 --> example.invalid:443 match Match using DIRECT'
+  await s.send(line(raw)+line('unstructured example.invalid:443'));tick()
+  const list=nodes(page(),'LazyVStack')[0]
+  assert.equal(nodes(list.props.children[0],'Text').length,3)
+  assert.deepEqual(nodes(list.props.children[1],'Text').slice(2).map(text),['example.invalid',raw])
+  nodes(page(),'TextField')[0].props.onChanged('192.0.2.1:5000')
+  assert.deepEqual(rows(page()),['[INFO] '+raw]);assert.equal(streams.length,1)
  })
  await test('bounded newest-first window, malformed and oversized input, local clear before a batch',async()=>{
   const s=await mount()
@@ -126,7 +138,7 @@ async function mount(next='ok'){
   const s=await mount('pending');mode='ok';const other={...c,url:'http://replacement.invalid'}
   page(other);await flush();assert.ok(s.signal.aborted);assert.equal(streams.length,2)
   await last().send(line('replacement'));tick();s.opened.resolve();await flush();stopped(s);assert.equal(s.reads,0)
-  assert.deepEqual(rows(page(other)),['[INFO] replacement']);assert.ok(text(page(other)).includes('更新时间：'));assert.ok(button(page(other),'暂停'))
+  assert.deepEqual(rows(page(other)),['[INFO] replacement']);assert.ok(text(page(other)).includes('更新时间：'));assert.ok(button(page(other).props.toolbar.topBarTrailing,'暂停'))
  })
  await test('safe open/read errors, missing stream, failed Data conversion and EOF offer explicit retry',async()=>{
   await mount('error');assert.ok(text(page()).includes('连接中断'));assert.ok(!text(page()).includes('PRIVATE'))
@@ -144,7 +156,7 @@ async function mount(next='ok'){
   nodes(first,'TextField')[0].props.onChanged('one');nodes(menu,'Picker')[0].props.onChanged('error')
   assert.deepEqual(rows(page()),['[ERROR] one'])
   const other={...c,id:'second'};page(other);await flush();const next=last();await next.send(line('new'));tick()
-  button(first,'暂停').props.action();button(menu,'清空').props.action();nodes(first,'TextField')[0].props.onChanged('old')
+  button(first.props.toolbar.topBarTrailing,'暂停').props.action();button(menu,'清空').props.action();nodes(first,'TextField')[0].props.onChanged('old')
   assert.ok(!next.signal.aborted);assert.deepEqual(rows(page(other)),['[INFO] new']);unmount()
  })
  await test('no external calls, local persistence, clipboard or diagnostic log output',()=>{

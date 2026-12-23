@@ -46,7 +46,7 @@ export function thermalCelsius(type:string,raw:string):number|undefined {
   if(!/^-?\d+(?:\.\d+)?\s*$/.test(raw))return undefined
   const n=Number(raw)/1000;return Number.isFinite(n)&&n>=-40&&n<=150?n:undefined
 }
-export interface OverviewHistory { down:number[];up:number[];cpu:Record<string,number[]> }
+export interface OverviewHistory { down:number[];up:number[];connections?:number[];cpu:Record<string,number[]> }
 export function newHistory():OverviewHistory{return {down:[],up:[],cpu:{}}}
 export function appendHistory(h:OverviewHistory,down:number|undefined,up:number|undefined,cpus:CpuUsage[],limit=60):OverviewHistory {
   const cpu:Record<string,number[]>={}

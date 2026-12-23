@@ -16,10 +16,10 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   assert.equal(model.rankTransfers(dev,'traffic')[0].down,400);assert.equal(model.rankTransfers(dev,'count')[0].items.length,2)
   const paths=model.groupConnections(xs,'path',{});assert.equal(paths.length,3);assert.equal(paths[0].path.join('/'),'192.0.2.1/Proxy/Tokyo/a.invalid')
   const draw=()=>render(pages.ConnectionsPage,props);render(pages.ConnectionsPage,props,true);await flush();const before=calls.length
-  pick(draw(),'连接视图','group');const group=nodes(draw(),'Button').find(b=>b.props.accessibilityLabel==='展开连接分组 192.0.2.1');group.props.action()
+  button(draw(),'分组').props.action();const group=nodes(draw(),'Button').find(b=>b.props.accessibilityLabel==='展开连接分组 192.0.2.1');group.props.action()
   assert.equal(nodes(draw(),'Button').filter(b=>b.props.accessibilityLabel==='查看连接详情').length,2)
-  pick(draw(),'连接视图','rank');pick(draw(),'分组依据','node');assert.ok(text(draw()).indexOf('Osaka')<text(draw()).indexOf('Tokyo'))
-  pick(draw(),'连接视图','path');assert.ok(text(draw()).includes('Proxy'));assert.equal(calls.length,before)
+  button(draw(),'排行').props.action();pick(draw(),'分组依据','node');assert.ok(text(draw()).indexOf('Osaka')<text(draw()).indexOf('Tokyo'))
+  button(draw(),'拓扑').props.action();assert.ok(text(draw()).includes('Proxy'));assert.equal(calls.length,before)
   assert.ok(!JSON.stringify([...store]).includes('demo-process'));unmount()
   const detail=render(pages.ConnectionDetailPage,{x:xs[0],onDisconnect(){}},true)
   const values=nodes(detail,'Section').flatMap(n=>n.props.children).map(n=>n.props?.value);for(const field of ['sniff.invalid','demo-process','JP','fake-ip'])assert.ok(values.includes(field));unmount()
@@ -56,11 +56,11 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   try{
    const draw=()=>render(pages.ProxiesPage,props);render(pages.ProxiesPage,props,true);await flush();const before=calls.length
    button(draw(),'搜索节点与策略组').props.action()
-   const searchRow=()=>nodes(draw(),'HStack').find(row=>row.props.children.some(t=>t.type==='TextField'&&t.props.title==='搜索节点或策略组...'))
-   const field=searchRow().props.children[0],background=searchRow().props.background.props
-   assert.equal(field.props.autofocus,true);assert.equal(background.fill.light,'#ffffff');assert.equal(background.fill.dark,'tertiarySystemGroupedBackground')
-   assert.equal(background.stroke,undefined);assert.equal(background.cornerRadius,10)
-   field.props.onChanged('tokYo');assert.equal(searchRow().props.background.props.fill.light,'#ffffff')
+   const searchRow=()=>nodes(draw(),'HStack').find(row=>row.props.children.some(t=>t.type==='TextField'&&t.props.title==='搜索节点或策略组'))
+   const field=nodes(searchRow(),'TextField')[0],background=searchRow().props.background.props
+   assert.equal(field.props.autofocus,true);assert.equal(background.fill,home.CARD_BG)
+   assert.equal(background.stroke,home.CARD_STROKE);assert.equal(background.cornerRadius,15)
+   field.props.onChanged('tokYo');assert.equal(searchRow().props.background.props.fill,home.CARD_BG)
    button(draw(),'隐藏超时节点').props.action();const shown=nodes(draw(),pages.GroupSection);assert.equal(shown.length,1);assert.equal(shown[0].props.g.now,'Osaka');assert.equal(shown[0].props.g.all.length,4)
    const group=shown[0].props;button(draw(),'清除节点搜索').props.action();assert.equal(nodes(draw(),pages.GroupSection).length,2);assert.equal(calls.length,before)
    const card=render(pages.GroupSection,group,true);assert.ok(text(card).includes('Tokyo3'));assert.ok(!text(card).includes('Tokyo2'));assert.ok(text(card).includes('Osaka'));unmount()
@@ -77,13 +77,13 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   pref.saveHeaders('{"X-Private":"fixture"}');pref.savePreferences({headersEnabled:true});calls.length=0
   let t=render(pages.PhoneExitPage,{},true);await flush();assert.equal(calls.length,0)
   const exit=load('exit-network'),draw=()=>render(pages.PhoneExitPage,{})
-  const address=tree=>nodes(tree,'Section')[0].props.children[1]
-  assert.equal(nodes(t,'Toggle').length,0);assert.ok(nodes(t,'Section').every(s=>!s.props.footer))
+  const address=tree=>nodes(tree,'VStack')[0].props.children[0]
+  assert.equal(nodes(t,'Toggle').length,0);assert.ok(nodes(t,'VStack')[0].props.children.every(s=>!s.props.footer))
   assert.equal(nodes(button(address(t),'显示完整 IP'),'Image')[0].props.systemName,'eye.slash')
   context.MapCameraPosition={region:o=>o};scripting.Device.networkInterfaces=()=>({utun3:[{address:'10.0.0.7',isInternal:false,family:'IPv4'}]})
   responder=url=>url.includes('3322')?{text:'2001:db8:0:0:0:0:0:2'}:{body:{success:true,ip:'2001:4860::1',connection:{asn:64512,isp:'Fixture ISP'},country:'Demo',city:'City',latitude:31.2,longitude:121.3}}
   await t.props.onAppear();assert.equal(calls.filter(c=>c.url==='https://ipwho.is/').length,1);calls.length=0;await button(draw(),'重新检测').props.action();assert.deepEqual(calls.map(x=>x.url),['https://ipwho.is/']);for(const call of calls)assert.deepEqual(call.init.headers,{})
-  t=render(pages.PhoneExitPage,{});assert.ok(!/位置|网络|ASN|AS64512|Fixture ISP/.test(text(nodes(t,'Section')[0])));assert.ok(!JSON.stringify([...store]).includes('Fixture ISP'))
+  t=render(pages.PhoneExitPage,{});assert.ok(!/位置|网络|ASN|AS64512|Fixture ISP/.test(text(address(t))));assert.ok(!JSON.stringify([...store]).includes('Fixture ISP'))
   assert.ok(text(address(t)).includes('2001:4860:0000:0000::/64'));assert.ok(!text(t).includes('2001:4860::1'));assert.ok(!/出口对比|网络状态|VPN \/ 代理|原生 · 非家宽/.test(text(t)))
   assert.equal(nodes(t,'MapCircle')[0].props.radius,3500);assert.equal(nodes(t,'Marker')[0].props.coordinate.latitude,31.2)
   const open=button(t,'在地图中打开').props.action,originalOpen=context.Safari.openURL,menu=[]
@@ -124,7 +124,7 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   }finally{context.Safari.openURL=originalOpen;delete context.Safari.present;delete context.Dialog.actionSheet}
   const twice=button(address(t),'显示完整 IP').props.action;twice();twice();assert.equal(exit.exitPrivacy(),true)
   button(address(t),'显示完整 IP').props.action();t=draw();assert.ok(text(address(t)).includes('2001:4860::1'));assert.equal(exit.exitPrivacy(),false)
-  assert.equal(nodes(button(address(t),'隐藏 IP'),'Image')[0].props.systemName,'eye');assert.equal(address(t).props.children.at(-1).type,'Button')
+  assert.equal(nodes(button(address(t),'隐藏 IP'),'Image')[0].props.systemName,'eye');assert.equal(nodes(address(t),'HStack').find(row=>text(row.props.children[0])==='2001:4860::1').props.children.at(-1).props.accessibilityLabel,'隐藏 IP')
   button(address(t),'隐藏 IP').props.action();t=draw();assert.ok(!text(t).includes('2001:4860::1'));assert.equal(exit.exitPrivacy(),true);assert.equal(calls.length,1)
   assert.equal(exit.displayExitIP('203.0.113.8',true),'203.0.x.x');assert.equal(exit.displayExitIP('bad',true),'—')
   const launchCount=openedURLs.length;let respondMap

@@ -20,6 +20,7 @@ function fixture(url,init){
  if(obj==='system'&&method==='board')return ok({model:'Fixture board',release:{description:'Fixture'}})
  if(obj==='network.interface')return ok({interface:[{interface:'wan',l3_device:'eth0',route:[{target:'0.0.0.0'}]}]})
  if(obj==='network.device')return ok({eth0:{statistics:{rx_bytes:rx,tx_bytes:tx}}})
+ if(obj==='file'&&args?.path==='/proc/sys/net/netfilter/nf_conntrack_count')return ok({data:String(uptime)})
  if(obj==='file'&&args?.path==='/proc/stat')return ok({data:'cpu '+user+' 0 0 '+idle+' 0 0 0 0\ncpu0 '+user+' 0 0 '+idle+' 0 0 0 0\n'})
  return ok({})
 }
@@ -67,7 +68,7 @@ const equal=(a,b)=>assert.equal(JSON.stringify(a),JSON.stringify(b))
   tree=page.render(props(c));await settle();tree.props.onDisappear();page.render(props(c));await settle();await tick(45);assert.equal(polls().length,1)
   tree.props.onAppear();tree=page.render(props(c));await settle();assert.equal(trailing(tree.props.toolbar).props.destination.type,app.SettingsPage);assert.equal(frame(tree).overview.wrt.cpu,45)
   for(let i=0;i<65;i++)await tick(50)
-  tree=page.render(props(c));assert.equal(frame(tree).histories.up.length,60);assert.equal(frame(tree).histories.cpu.cpu.length,60);assert.equal(maxChains,1)
+  tree=page.render(props(c));assert.equal(frame(tree).histories.up.length,60);assert.equal(frame(tree).histories.cpu.cpu.length,60);assert.equal(frame(tree).histories.connections.length,16);assert.equal(frame(tree).histories.connections.at(-1),uptime);assert.equal(maxChains,1)
   await settle();page.close();root.close();await settle();clean()
  })
  await test('a delayed first batch cannot race tabs/page mount/ticks; next delta waits a real interval after completion',async()=>{

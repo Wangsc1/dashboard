@@ -69,7 +69,7 @@ const copy=async()=>{return JSON.parse(observedDiagnostic.copy()).events}
    const hit=buttons[0],label=hit.props.children[0]
    assert.equal(hit.props.accessibilityLabel,'查看连接详情');assert.equal(hit.props.contentShape,'rect')
    assert.equal(label.type,'VStack');assert.equal(label.props.contentShape,'rect');assert.equal(label.props.frame.maxWidth,'infinity')
-   assert.deepEqual(label.props.children[0].props.modifiers.steps.map(s=>s[0]),['frame','padding','background'])
+   assert.deepEqual(label.props.children[0].props.modifiers.steps.map(s=>s[0]),['frame','padding']);assert.ok(nodes(tree,'LazyVStack').some(n=>n.props.background?.props.fill===home.CARD_BG&&n.props.background.props.cornerRadius===home.CARD_RADIUS&&text(n).includes('full.invalid')))
    assert.ok(text(hit).includes('full.invalid')&&text(hit).includes(':443')&&text(hit).includes('累计'))
    assert.deepEqual(nodes(card.props.contextMenu.menuItems,'Button').map(n=>n.props.title),[...(closed?[]:['关闭连接']),'筛选同源连接','筛选同域名连接','复制连接信息'])
    if(closed)assert.equal(card.props.overlay,undefined)

@@ -1,13 +1,17 @@
-import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Menu, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
+import { AppEvents, NavigationLink, Button, Divider, Form, HStack, Image, LazyVStack, Menu, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, Spacer, VStack, modifiers, useEffect, useMemo, useState } from "scripting"
 import { Controller, NikkiLogError, NikkiLogKind, generateNikkiDebug, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
 import { useDetailPage } from "./router-details"
 import { KernelLogLevel, LogsPage } from "./settings-ui"
-import { HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
+import { HOME_BG, CARD_BG, CARD_RADIUS, CARD_STROKE, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
 
-function logSearch(value:string,onChanged:(value:string)=>void,count:string){
-  return <HStack spacing={8}>
+const logBlue={light:"#1263ea",dark:"#72a7ff"},logAmber={light:"#bb5a04",dark:"#ffb369"},logRed={light:"#ce3445",dark:"#ff7f8e"}
+function logSurface(radius=CARD_RADIUS){
+  return <RoundedRectangle cornerRadius={radius} fill={CARD_BG} stroke={CARD_STROKE}/>
+}
+function logSearch(value:string,onChanged:(value:string)=>void,count:string,standalone=false){
+  return <HStack spacing={8} font={14} modifiers={standalone?modifiers().padding({horizontal:13,vertical:11}).background(logSurface(15)):undefined}>
     <Image systemName="magnifyingglass" foregroundStyle="secondaryLabel"/>
-    <TextField title="搜索日志" prompt="输入关键词" labelsHidden textFieldStyle="plain" value={value} onChanged={onChanged} autocorrectionDisabled textInputAutocapitalization="never"/>
+    <TextField title="搜索日志" prompt={standalone?"按域名或关键词筛选":"输入关键词"} labelsHidden textFieldStyle="plain" value={value} onChanged={onChanged} autocorrectionDisabled textInputAutocapitalization="never"/>
     {value?<Button accessibilityLabel="清除搜索" buttonStyle="plain" action={()=>onChanged("")}><Image systemName="xmark.circle.fill" foregroundStyle="secondaryLabel"/></Button>:null}
     <Text font={12} foregroundStyle="secondaryLabel" lineLimit={1}>{count}</Text>
   </HStack>
@@ -43,36 +47,47 @@ const LIVE_LOG_META=["waveform.path.ecg","systemBlue"] as const
 const LOG_META:Record<NikkiLogKind,[string,string]>={app:["app.badge","systemBlue"],core:["cpu","systemOrange"],debug:["ladybug","systemPurple"]}
 const LOG_DESCRIPTIONS:Record<NikkiLogKind,string>={app:"插件启动与订阅更新记录",core:"已写入文件的内核运行记录",debug:"按需生成的排障报告"}
 function logEntry(title:string,subtitle:string,icon:string,color:string){
-  return <HStack spacing={12} padding={{vertical:4}}>
-    <IconBadge icon={icon} color={color} size={30}/>
-    <VStack alignment="leading" spacing={3} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-      <Text font={15} foregroundStyle="label">{title}</Text>
+  return <HStack spacing={10} frame={{minHeight:64}} contentShape="rect">
+    <IconBadge icon={icon} color={color} size={36}/>
+    <VStack alignment="leading" spacing={4} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
+      <Text font={14.5} fontWeight="semibold" foregroundStyle="label">{title}</Text>
       <Text font={12} foregroundStyle="secondaryLabel">{subtitle}</Text>
     </VStack>
+    <Image systemName="chevron.right" font={11} foregroundStyle="secondaryLabel"/>
   </HStack>
+}
+function logHeading(title:string){
+  return <Text font={17} fontWeight="bold" foregroundStyle="label" padding={{leading:3,top:4}}>{title}</Text>
 }
 export function LogCenterPage({c}:{c:Controller|null}){
   const scheme=usePageColorScheme(),nikki=c?.kind==="openwrt"&&c.plugin==="nikki"
-  return <Form preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="日志中心" navigationBarTitleDisplayMode="inline">
-    {c?<Section header={<Text>内核设置</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      <KernelLogLevel c={c}/>
-    </Section>:null}
-    {c?<Section header={<Text>实时日志</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      <NavigationLink destination={<LiveLogsPage c={c}/>}>
-        {logEntry("实时日志","接收内核新日志，可暂停和筛选",...LIVE_LOG_META)}
-      </NavigationLink>
-    </Section>:null}
-    {nikki?<Section header={<Text>Nikki 日志文件</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      {(["app","core","debug"] as const).map(kind=><NavigationLink key={kind} destination={<NikkiLogPage c={c} kind={kind}/>}>
-        {logEntry(nikkiLogTitles[kind],LOG_DESCRIPTIONS[kind],...LOG_META[kind])}
-      </NavigationLink>)}
-    </Section>:null}
-    <Section header={<Text>面板日志</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      <NavigationLink destination={<LogsPage/>}>
-        {logEntry("面板日志","本机事件记录与日志设置","doc.text","systemGray")}
-      </NavigationLink>
-    </Section>
-  </Form>
+  // The directory must not subscribe to a stream or open a remote file by default.
+  return <ScrollView preferredColorScheme={scheme} background={HOME_BG} navigationTitle="日志中心" navigationBarTitleDisplayMode="inline">
+    <VStack alignment="leading" spacing={12} padding={{horizontal:16,vertical:10}}>
+      {logHeading("日志查看")}
+      <VStack spacing={0} padding={{horizontal:15}} background={logSurface()}>
+        {c?<><NavigationLink destination={<LiveLogsPage c={c}/>}>
+          {logEntry("实时日志","接收内核新日志，可暂停和筛选",...LIVE_LOG_META)}
+        </NavigationLink><Divider/></>:null}
+        <NavigationLink destination={<LogsPage/>}>
+          {logEntry("面板日志","本机事件记录与日志设置","terminal","systemGreen")}
+        </NavigationLink>
+      </VStack>
+      {nikki?<>
+        {logHeading("Nikki 日志文件")}
+        <VStack spacing={0} padding={{horizontal:15}} background={logSurface()}>
+          {(["app","core","debug"] as const).map((kind,i)=><VStack key={kind} spacing={0}>
+            {i>0?<Divider/>:null}
+            <NavigationLink destination={<NikkiLogPage c={c} kind={kind}/>}>{logEntry(nikkiLogTitles[kind],LOG_DESCRIPTIONS[kind],...LOG_META[kind])}</NavigationLink>
+          </VStack>)}
+        </VStack>
+      </>:null}
+      {c?<>
+        {logHeading("内核设置")}
+        <VStack padding={{horizontal:15,vertical:12}} background={logSurface()}><KernelLogLevel c={c}/></VStack>
+      </>:null}
+    </VStack>
+  </ScrollView>
 }
 export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
   const page=useDetailPage(),source=`${overviewSource(c)}:${kind}`
@@ -174,12 +189,15 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
 const LIVE_LIMIT=200, LINE_BYTES=8192, BATCH_MS=350
 const LEVELS=[["all","全部"],["debug","调试"],["info","信息"],["warning","警告"],["error","错误"]]
 interface LiveLine { type:string; payload:string }
-interface LiveRow extends LiveLine { id:number; receivedAt:number; display:string }
+interface LiveRow extends LiveLine { id:number; receivedAt:number; stamp:string; host?:string }
 function liveRow(line:LiveLine,id:number):LiveRow {
   const receivedAt=Date.now(),date=new Date(receivedAt)
   const pad=(n:number)=>String(n).padStart(2,"0")
   const stamp=`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-  return {...line,id,receivedAt,display:`[${stamp}] [${line.type.toUpperCase()}] ${line.payload}`}
+  // Highlight a destination only for the explicit Mihomo transport format.
+  // Show (and filter) the original payload verbatim, including unmatched lines.
+  const host=/^\[(?:TCP|UDP)\]\s+\S+\s+-->\s+([A-Za-z0-9._-]{1,253})(?::\d{1,5})?(?=\s|$)/.exec(line.payload)?.[1]
+  return {...line,id,receivedAt,stamp,host}
 }
 type LiveStatus="连接中"|"已连接"|"已暂停"|"连接中断"
 
@@ -330,37 +348,56 @@ export function LiveLogsPage({c}:{c:Controller}){
   const disappear=()=>page.onDisappear()
   const last=rows[0]?.receivedAt
   const count=keyword||level!=="all"?`匹配 ${matches.length} / ${rows.length} 条`:`共 ${rows.length} 条`
-  const toolbar={topBarTrailing:<Menu accessibilityLabel="实时日志选项" label={<Image systemName="ellipsis.circle"/>}>
-    <Picker title="日志等级" pickerStyle="menu" value={level} onChanged={(value:string)=>updateFilter({level:value})}>
-      {LEVELS.map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
-    </Picker>
-    <Button title="清空" accessibilityLabel="清空本地日志" systemImage="trash" action={()=>{if(owner.source===source)owner.clear()}}/>
-  </Menu>}
-  return <Form preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="实时日志" navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={appear} onDisappear={disappear}>
-    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      <HStack spacing={12} padding={{vertical:3}}>
-        <IconBadge icon={LIVE_LOG_META[0]} color={LIVE_LOG_META[1]} size={32}/>
-        <VStack alignment="leading" spacing={3} frame={{maxWidth:"infinity",alignment:"leading"}}>
-          <HStack spacing={6}>
-            <Text font={15} fontWeight="semibold" foregroundStyle="label">实时日志</Text>
-            {status!=="已连接"?<StatusPill text={status} color={failed?"systemRed":paused?"systemOrange":"systemBlue"} dot={false}/>:null}
-          </HStack>
-          <Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.75}>{last!==undefined?`更新时间：${new Date(last).toLocaleString()}`:status==="已连接"?"已连接 · 等待日志":"尚未收到日志"}</Text>
-        </VStack>
-        <Button accessibilityLabel={action} buttonStyle="plain" action={()=>{if(owner.source===source){owner.paused=action==="暂停";owner.sync()}}}>
-          <HStack spacing={4} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.12,0.22)}/>}>
-            <Image systemName={failed?"arrow.clockwise":paused?"play.fill":"pause.fill"} font={12} fontWeight="semibold" foregroundStyle="systemBlue"/>
-            <Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue">{action}</Text>
-          </HStack>
-        </Button>
-      </HStack>
-      {logSearch(query,value=>updateFilter({query:value}),level==="all"?count:`${LEVELS.find(([id])=>id===level)?.[1]} · ${count}`)}
-      {view.source===source&&view.skipped?<Text font={12} foregroundStyle="systemOrange">{`已跳过 ${view.skipped} 条无效或过长的日志`}</Text>:null}
-    </Section>
-    <Section listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      {matches.length?<ScrollView><LazyVStack alignment="leading" spacing={0} padding={{vertical:4}}>
-        {matches.map(row=><Text key={row.id} font={12} foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}} frame={{maxWidth:"infinity",alignment:"leading"}}>{row.display}</Text>)}
-      </LazyVStack></ScrollView>:<Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{rows.length?"没有匹配的日志":failed?"无法读取实时日志，请重试":paused?"已暂停接收":"等待日志…"}</Text>}
-    </Section>
-  </Form>
+  const nikki=c.kind==="openwrt"&&c.plugin==="nikki"
+  const [route,setRoute]=useState({source,target:"live"})
+  const target=route.source===source?route.target:"live"
+  const select=(next:string)=>{
+    if(owner.source!==source||!(next==="live"||next==="panel"||next==="core"&&nikki))return
+    setRoute({source,target:next})
+  }
+  // Only instantiate an existing destination after an explicit selection. The
+  // native push/pop still owns stream suspension, filters and paused state.
+  const navigationDestination={isPresented:target!=="live",onChanged:(shown:boolean)=>{if(!shown)select("live")},
+    content:target==="panel"?<LogsPage/>:target==="core"&&nikki?<NikkiLogPage c={c} kind="core"/>:<Text/>}
+  const toolbar={topBarTrailing:<HStack spacing={12}>
+    <Button title={action} accessibilityLabel={action} action={()=>{if(owner.source===source){owner.paused=action==="暂停";owner.sync()}}}/>
+    <Menu accessibilityLabel="实时日志选项" label={<Image systemName="ellipsis.circle"/>}>
+      <Picker title="日志等级" pickerStyle="menu" value={level} onChanged={(value:string)=>updateFilter({level:value})}>
+        {LEVELS.map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}
+      </Picker>
+      <Button title="清空" accessibilityLabel="清空本地日志" systemImage="trash" action={()=>{if(owner.source===source)owner.clear()}}/>
+    </Menu>
+  </HStack>}
+  const statusColor=status==="已连接"?{light:"#07875e",dark:"#47d9a8"}:failed?logRed:paused?logAmber:logBlue
+  return <ScrollView preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle="实时日志" navigationBarTitleDisplayMode="inline" navigationDestination={navigationDestination} toolbar={toolbar} onAppear={appear} onDisappear={disappear}>
+    <VStack alignment="leading" spacing={12} padding={{horizontal:16,vertical:10}}>
+      <Picker title="日志类型" labelsHidden pickerStyle="segmented" value={target} onChanged={select}>
+        <Text tag="live">实时日志</Text><Text tag="panel">面板日志</Text>{nikki?<Text tag="core">核心日志</Text>:null}
+      </Picker>
+      {logSearch(query,value=>updateFilter({query:value}),level==="all"?count:`${LEVELS.find(([id])=>id===level)?.[1]} · ${count}`,true)}
+      <VStack alignment="leading" spacing={5} padding={{horizontal:3}}>
+        <HStack>
+          <Text font={17} fontWeight="bold" foregroundStyle="label">实时日志</Text><Spacer/>
+          <Text font={11.5} fontWeight="semibold" foregroundStyle={statusColor} padding={{horizontal:9,vertical:5}}
+            background={<RoundedRectangle cornerRadius={13} fill={tintSurface(statusColor.light,0.10,0.22)}/>}>{status==="已连接"?"接收中":status}</Text>
+        </HStack>
+        {last!==undefined?<Text font={11.5} foregroundStyle="secondaryLabel" monospacedDigit>{`更新时间：${new Date(last).toLocaleString()}`}</Text>:null}
+        {view.source===source&&view.skipped?<Text font={12} foregroundStyle={logAmber}>{`已跳过 ${view.skipped} 条无效或过长的日志`}</Text>:null}
+      </VStack>
+      {matches.length?<LazyVStack alignment="leading" spacing={0} padding={{horizontal:15}} background={logSurface()}>
+        {matches.map((row,i)=><VStack key={row.id} alignment="leading" spacing={0}>
+          {i>0?<Divider/>:null}
+          <VStack alignment="leading" spacing={6} padding={{vertical:14}}>
+            <HStack spacing={8}>
+              <Text font={12} fontWeight="medium" foregroundStyle={row.type==="info"?logBlue:row.type==="warning"?logAmber:row.type==="error"?logRed:"secondaryLabel"}>{row.type.toUpperCase()}</Text>
+              <Spacer minLength={0}/>
+              <Text font={11} monospacedDigit foregroundStyle="secondaryLabel">{row.stamp}</Text>
+            </HStack>
+            {row.host?<Text font={13} fontWeight="bold" foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}}>{row.host}</Text>:null}
+            <Text font={12} fontWeight={row.host?"regular":"medium"} monospacedDigit foregroundStyle={row.host?"secondaryLabel":"label"} fixedSize={{horizontal:false,vertical:true}} frame={{maxWidth:"infinity",alignment:"leading"}}>{row.payload}</Text>
+          </VStack>
+        </VStack>)}
+      </LazyVStack>:<Text font={13} foregroundStyle="secondaryLabel" modifiers={modifiers().frame({maxWidth:"infinity",minHeight:44}).padding(15).background(logSurface())}>{rows.length?"没有匹配的日志":failed?"无法读取实时日志，请重试":paused?"已暂停接收":"等待日志…"}</Text>}
+    </VStack>
+  </ScrollView>
 }

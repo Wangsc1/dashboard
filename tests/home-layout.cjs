@@ -79,18 +79,18 @@ function slot(n,height){
  })
  await test('RAM/负载完整路径:有限内容行决定等高背景；header/28pt槽/footer为顺序兄弟，不靠padding猜高度',()=>{
    for(const w of [undefined,{memTotal:16*1024**3,memFree:15*1024**3,load:[0.09,0.06,0.02],cpus:[{id:'cpu0'}]}]){
-     const row=home.HomeDashboard({overview:w?{wrt:w,traffic:{}}:null,histories:metrics.newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[2]
+     const row=home.HomeDashboard({overview:w?{wrt:w,traffic:{}}:null,histories:metrics.newHistory(),running:false,cpuFlipped:false,onToggleCpu(){}}).props.children[3]
      assert.equal(row.props.fixedSize,undefined);assert.equal(row.props.frame,undefined);assert.equal(row.props.alignment,'top')
      const bg=row.props.background;assert.equal(bg.type,'HStack');assert.equal(bg.props.children.length,2);assert.equal(bg.props.spacing,row.props.spacing)
-     for(const shape of bg.props.children){assert.equal(shape.type,'RoundedRectangle');deep(shape.props.frame,{minWidth:0,maxWidth:'infinity'});assert.equal(shape.props.fill,'secondarySystemGroupedBackground');assert.equal(shape.props.cornerRadius,18)}
+     for(const shape of bg.props.children){assert.equal(shape.type,'RoundedRectangle');deep(shape.props.frame,{minWidth:0,maxWidth:'infinity'});assert.equal(shape.props.fill,home.CARD_BG);assert.equal(shape.props.cornerRadius,21)}
      for(const cardNode of row.props.children){
        const card=cardNode.type(cardNode.props),content=card.type(card.props)
-       assert.equal(content.type,'VStack');assert.equal(content.props.spacing,12);assert.equal(content.props.fixedSize,undefined)
-       deep(content.props.modifiers.steps,[['frame',{minWidth:0,maxWidth:'infinity',alignment:'leading'}],['padding',16]])
+       assert.equal(content.type,'VStack');assert.equal(content.props.spacing,8);assert.equal(content.props.fixedSize,undefined)
+       deep(content.props.modifiers.steps,[['frame',{minWidth:0,maxWidth:'infinity',alignment:'leading'}],['padding',13]])
        const [header,bars,footer]=content.props.children;assert.equal(header.type,'HStack');assert.equal(footer.type,'HStack')
        const readers=bars.type===home.CapacityBars?[home.CapacityBars(bars.props)]:nodes(bars,home.LoadBars).map(n=>home.LoadBars(n.props))
        assert.ok(readers.length===1||readers.length===3);readers.forEach(n=>{if(bars.type===home.CapacityBars){assert.equal(n.type,'HStack');deep(n.props.frame,{minWidth:0,maxWidth:'infinity',minHeight:24,maxHeight:24})}else{assert.equal(n.type,'ZStack');deep(n.props.frame,{height:24})}})
-       assert.equal(content.props.spacing,12) // >=8pt gap below the fixed 24pt row
+       assert.equal(content.props.spacing,8) // >=8pt gap below the fixed 24pt row
        // A finite 24pt sibling plus stack spacing separates chart and footer.
        // Text remains intrinsic/unclipped; native Dynamic Type bounds need device verification.
        for(const value of nodes(footer,home.MetricFooterValue))assert.ok(nodes(home.MetricFooterValue(value.props),'Text').every(t=>t.props.lineLimit===undefined))
@@ -106,12 +106,12 @@ function slot(n,height){
      assert.equal(tree.props.children.length,3+Number(traffic.length<2)+Number(resources.length<2))
      assert.equal(nodes(tree,home.HomeConnectionsCard)[0].props.count,123)
      const plots=nodes(tree,home.TrafficCard)
-     deep(plots.map(n=>n.props.heading),['down','up'].filter(id=>!traffic.includes(id)).map(id=>id==='up'?'上传':'下载'))
-     for(const n of plots){
-       const id=n.props.heading==='上传'?'up':'down',grid=nodes(home.TrafficCard(n.props),home.GridPlot)[0]
-       assert.equal(n.props.rate,overview.traffic[id]);assert.equal(n.props.total,overview[id+'Total'])
-       assert.equal(grid.props.samples,histories[id]);assert.equal(grid.props.running,true)
-       assert.equal(grid.props.plotWidth,plots.length===1?home.PLOT_FULL_W:home.PLOT_HALF_W)
+     deep(plots.map(n=>n.props.direction),['down','up'].filter(id=>!traffic.includes(id)))
+     if(plots.length){
+       const panel=nodes(tree,home.TrafficPanel)[0],grid=nodes(render(home.TrafficPanel,panel.props,true),home.GridPlot)[0].props
+       for(const n of plots)assert.equal(n.props.rate,overview.traffic[n.props.direction])
+       assert.equal(grid.samples,histories[plots[0].props.direction]);assert.equal(grid.running,true)
+       assert.equal(grid.secondary,plots.length===2?histories.up:undefined);assert.equal(grid.plotWidth,undefined)
      }
      const row=tree.props.children.find(n=>n.props.key==='resources')
      assert.equal(row?.props.background.props.children.length??0,2-resources.length)

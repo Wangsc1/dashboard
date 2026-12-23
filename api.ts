@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.201"
+export const VERSION = "1.202"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -749,7 +749,7 @@ export async function loadClashOverview(c0: Controller): Promise<Overview> {
 export const CLASH_MODES = [["rule", "规则"], ["global", "全局"], ["direct", "直连"]]
 export async function setMode(c: Controller, mode: string) { await patchConfig(c, { mode }) }
 
-export type TimedGroup = Group & { delayTimes?: Record<string,number> }
+export type TimedGroup = Group & { delayTimes?: Record<string,number>; delayHistory?: Record<string, readonly number[]> }
 export async function loadGroups(c0: Controller, options: { includeGlobal?: boolean } = {}): Promise<TimedGroup[]> {
   const c = await cc(c0)
   {
@@ -793,16 +793,23 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
     const ordered = new Set(order)
     const names = [...order.filter(n => all[n]?.all), ...Object.keys(all).filter(n => all[n]?.all && !ordered.has(n))]
     const prefs = getPreferences()
-    function lastDelay(node: any): {delay:number; at:number} | undefined {
+    // Keep the trend tied to the same probe URL and leaf as the number. Only
+    // numeric samples leave this request; timeouts/invalid data break the path.
+    function trend(raw: unknown): readonly number[] | undefined {
+      if (!Array.isArray(raw) || raw.length < 2) return undefined
+      const points = raw.slice(-10).map(p => Number.isFinite(p?.delay) && p.delay > 0 ? p.delay as number : 0)
+      return points.some((v, i) => v && points[i - 1]) ? points : undefined
+    }
+    function lastDelay(node: any): {delay:number; at:number; raw:unknown} | undefined {
       const h = node?.history, last = h?.length ? h[h.length - 1] : undefined
-      const main = last ? {delay:num(last.delay),at:typeof last.time === "string" ? Date.parse(last.time) || 0 : 0} : undefined
+      const main = last ? {raw:h,delay:num(last.delay),at:typeof last.time === "string" ? Date.parse(last.time) || 0 : 0} : undefined
       if (main && !main.at && main.delay > 0) return main
-      let best: {delay:number; at:number} | undefined
+      let best: ReturnType<typeof lastDelay>
       for (const st of Object.values<any>(node?.extra ?? {})) {
         const eh = st?.history, sample = eh?.length ? eh[eh.length - 1] : undefined
         if (!sample) continue
         const at = Date.parse(sample.time) || 0
-        if (!best || at > best.at) best = {at, delay:num(sample.delay)}
+        if (!best || at > best.at) best = {at, delay:num(sample.delay), raw:eh}
       }
       if (main?.at && main.at >= (best?.at ?? 0)) return main
       return best ?? main
@@ -824,20 +831,25 @@ export async function loadGroups(c0: Controller, options: { includeGlobal?: bool
     }
     // Request-local, top-level results only: shared members need one traversal,
     // while recursive cycle detection keeps its original per-start semantics.
-    const members = new Map<string, { delay: ReturnType<typeof lastDelay>; type: string; target: ProxyTestTarget }>()
+    const members = new Map<string, { delay: ReturnType<typeof lastDelay>; history?: readonly number[]; type: string; target: ProxyTestTarget }>()
     return visible.map(n => {
-      const g = all[n], delayTimes: Record<string,number> = Object.create(null)
+      const g = all[n], delayTimes: Record<string,number> = Object.create(null), delayHistory: Record<string,readonly number[]> = Object.create(null)
       const delays: Record<string, number> = Object.create(null), types: Record<string, string> = Object.create(null), testTargets: Record<string, ProxyTestTarget> = Object.create(null)
       for (const m of g.all as string[]) {
         let member = members.get(m)
-        if (!member) { member = { delay: delayOf(m), type: protocolOf(m) || (nodes[m] ? "无type字段" : "无节点信息"), target: targetOf(m) }; members.set(m, member) }
+        if (!member) {
+          const delay = delayOf(m)
+          member = { delay, history: trend(delay?.raw), type: protocolOf(m) || (nodes[m] ? "无type字段" : "无节点信息"), target: targetOf(m) }
+          members.set(m, member)
+        }
+        if (member.history) delayHistory[m] = member.history
         if (member.delay) {
           delays[m] = member.delay.delay
           if (member.delay.at) delayTimes[m] = member.delay.at
         }
         types[m] = member.type; testTargets[m] = { ...member.target }
       }
-      return { name: n, type: String(g.type ?? ""), now: String(g.now ?? ""), all: g.all, delays, delayTimes, types, testTargets, hidden: !!g.hidden, icon: typeof g.icon === "string" ? g.icon : undefined, testUrl: typeof g.testUrl === "string" && /^https?:\/\/[^\s]+$/i.test(g.testUrl) ? g.testUrl : undefined }
+      return { name: n, type: String(g.type ?? ""), now: String(g.now ?? ""), all: g.all, delays, delayTimes, delayHistory, types, testTargets, hidden: !!g.hidden, icon: typeof g.icon === "string" ? g.icon : undefined, testUrl: typeof g.testUrl === "string" && /^https?:\/\/[^\s]+$/i.test(g.testUrl) ? g.testUrl : undefined }
     })
   }
 }

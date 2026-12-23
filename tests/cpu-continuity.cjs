@@ -22,9 +22,9 @@ const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<0.00001,msg+': '+a+' vs '+b)
    const plot=instance(home.GridPlot);let history=[10,20]
    for(const [rate,expected] of [[undefined,'--'],[0,'0.0 B/s'],[31,'31.0 B/s'],[1024,'1.0 KB/s'],[123456,'121 KB/s'],[3*1024**2,'3.0 MB/s'],[7*1024,'7.0 KB/s']]){
     history=[...history,rate??0]
-    const props={heading,rate,total:5000,history,tone:'#2dbf82',running:true}
-    const card=home.TrafficCard(props),g=nodes(card,home.GridPlot)[0]
-    const displayed=tree=>text(nodes(tree,'Text').find(n=>n.props.frame?.alignment==='trailing'))
+    const direction=heading==='上传'?'up':'down',props={direction,rate}
+    const card=home.TrafficCard(props),panel=render(home.TrafficPanel,{directions:[direction],histories:{[direction]:history},running:true},true),g=nodes(panel,home.GridPlot)[0]
+    const displayed=tree=>text(tree).trim().slice(heading.length).trim()
     assert.equal(g.props.running,true);assert.equal(g.props.samples,history)
     now+=1000;assert.equal(displayed(card),expected)
     assert.equal([...intervals.values()].filter(t=>t.ms===16).length,0)

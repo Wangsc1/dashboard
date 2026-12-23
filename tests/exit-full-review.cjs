@@ -4,7 +4,7 @@ const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => 
 vm.runInNewContext(harness+String.raw`
 context.TextDecoder=require('node:util').TextDecoder
 const service=load('exit-services'),final=load('ip-final'),original=context.fetch
-const draw=()=>render(pages.PhoneExitPage,{}),card=()=>nodes(draw(),'Section')[1]
+const draw=()=>render(pages.PhoneExitPage,{}),card=()=>nodes(draw(),'VStack')[0].props.children[1]
 const run=label=>button(draw(),label).props.action(),pick=value=>nodes(card(),'Picker')[0].props.onChanged(value)
 const tool=label=>button(draw().props.toolbar.topBarTrailing,label).props.action
 const open=async()=>{const t=render(pages.PhoneExitPage,{},true);await flush();await t.props.onAppear()}
@@ -98,7 +98,7 @@ function snapshotDOM({risk=true,graph=true,time='64 ms',busy=false}={}){
   for(const state of [{risk:false},{graph:false},{busy:true},{time:'…'},{time:'...'}])assert.equal(JSON.parse(snapshotDOM(state)).done,false)
   assert.equal(JSON.parse(complete).done,true);assert.equal(JSON.parse(snapshotDOM({time:'超时'})).done,true)
   let n=0;mock();browser(script=>{assert.equal(script,final.finalSnapshot);return ++n===1?partial:complete})
-  await open();assert.equal(n,2);pick('sec-net');assert.match(text(card()),/GitHub 64 ms/);pick('sec-bgp');assert.match(text(card()),/暂无可用的上游路径/)
+  await open();assert.equal(n,2);pick('sec-net');assert.match(text(card()),/GitHub\s+64 ms/);pick('sec-bgp');assert.match(text(card()),/暂无可用的上游路径/)
   const stable=browser(()=>snapshotDOM({graph:false}));await run('检测 IPFinal');assert.match(text(card()),/未返回 BGP 拓扑/);assert.equal(stable.disposed,1)
   browser(()=>partial);await run('检测 IPFinal');assert.match(text(card()),/部分检测未完成/);pick('sec-net');assert.doesNotMatch(text(card()),/GitHub/)
   const gate=deferred();n=0;const stat=browser(async()=>{if(++n===1)return partial;await gate.wait;return complete})
