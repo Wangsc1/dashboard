@@ -126,6 +126,63 @@ function mount(c){
   }
   calls.length=0;await api.closeAllConnections(c);assert.deepEqual(method('DELETE').map(x=>x.url),[c.url+'/connections'])
  })
+ await test('切换中立即高亮且不灰显；确认前拦连点，慢订阅与晚到的旧结果不阻塞或覆盖下一次切换',async()=>{
+  const c=device('fast-switch'),confirm=gate(),slow=gate();let actual='A',waiting=false
+  calls.length=0;pref.savePreferences({disconnectOnSwitch:false})
+  responder=(u,i)=>{
+   if(i.method==='PUT'){actual=JSON.parse(i.body).name;return {status:204}}
+   if(u.endsWith('/proxies/G'))return {body:group(actual),responseWait:actual==='B'?confirm.promise:undefined}
+   if(u.includes('/providers/')){if(actual==='B')waiting=true;return {body:providers(0),responseWait:actual==='B'?slow.promise:undefined}}
+   return {body:groups(actual)}
+  }
+  const a=mount(c);await settle();const first=a.draw(),tap=item(first,'B').props.action
+  const highlighted=(t,n)=>nodes(item(t,n),'VStack')[0].props.background.props.fill.light==='rgba(52,133,235,0.11)'
+  tap();tap();const pending=a.draw();assert.ok(highlighted(pending,'B'));assert.ok(['A','B','C'].every(n=>item(pending,n).props.disabled===false))
+  await settle();item(a.draw(),'C').props.action();await settle();assert.equal(method('PUT').length,1);assert.equal(a.data().g.now,'A')
+  confirm.release();await settle();assert.ok(waiting);assert.equal(a.data().g.now,'B');assert.equal(item(a.draw(),'C').props.disabled,false)
+  assert.equal(store.get('dashboard_proxy_snapshot_v1').groups[0].now,'B')
+  item(first,'C').props.action();await settle();assert.equal(method('PUT').length,1)
+  item(a.draw(),'C').props.action();await settle();assert.equal(a.data().g.now,'C');assert.equal(method('PUT').length,2)
+  slow.release();await settle();a.draw();assert.ok(highlighted(a.draw(),'C'));assert.equal(a.data().g.now,'C');assert.equal(store.get('dashboard_proxy_snapshot_v1').groups[0].now,'C');a.close()
+ })
+ await test('确认后可立即切回，慢旧连接核对完成后不得断开已经重新使用的链路',async()=>{
+  const c=device('slow-cleanup'),hold=gate();let actual='A',waiting=false
+  calls.length=0;alerts.length=0;pref.savePreferences({disconnectOnSwitch:true})
+  responder=(u,i)=>{
+   if(i.method==='PUT'){actual=JSON.parse(i.body).name;return {status:204}}
+   if(u.includes('/providers/'))return {body:providers(0)}
+   if(u.endsWith('/connections')){
+    const slow=actual==='B'&&!waiting;if(slow)waiting=true
+    return {body:{connections:[{id:'one',chains:['A','G'],start:new Date(now).toISOString()}]},responseWait:slow?hold.promise:undefined}
+   }
+   return {body:groups(actual)}
+  }
+  const a=mount(c);await settle();item(a.draw(),'B').props.action();await settle();assert.ok(waiting);assert.equal(a.data().g.now,'B')
+  item(a.draw(),'A').props.action();await settle();assert.equal(method('PUT').length,2);assert.equal(a.data().g.now,'A')
+  hold.release();await settle();assert.equal(method('DELETE').length,0);assert.equal(alerts.length,0);a.close()
+ })
+ await test('切换应答与回读不符，恢复实际节点而非盲目回滚，不重试写入',async()=>{
+  const c=device('switch-mismatch');let actual='A';calls.length=0;alerts.length=0;pref.savePreferences({disconnectOnSwitch:false})
+  responder=(u,i)=>{
+   if(i.method==='PUT'){actual='C';return {status:204}}
+   if(u.endsWith('/proxies/G'))return {body:group(actual)}
+   return {body:u.includes('/providers/')?providers(0):groups(actual)}
+  }
+  const a=mount(c);await settle();item(a.draw(),'B').props.action();await settle();a.draw();await settle();const v=a.draw()
+  assert.equal(method('PUT').length,1);assert.equal(a.data().g.now,'C');assert.equal(item(v,'A').props.disabled,false)
+  assert.equal(nodes(item(v,'C'),'VStack')[0].props.background.props.fill.light,'rgba(52,133,235,0.11)');assert.equal(alerts.length,1);a.close()
+ })
+ await test('旧连接断开失败只提示，不撤销已确认的选择',async()=>{
+  const c=device('switch-cleanup-failed'),hold=gate();let actual='A';calls.length=0;alerts.length=0;pref.savePreferences({disconnectOnSwitch:true})
+  responder=(u,i)=>{
+   if(i.method==='PUT'){actual=JSON.parse(i.body).name;return {status:204}}
+   if(i.method==='DELETE')return {status:500,responseWait:hold.promise}
+   if(u.endsWith('/connections'))return {body:{connections:[{id:'one',chains:['A','G'],start:new Date(now).toISOString()}]}}
+   return {body:u.includes('/providers/')?providers(0):groups(actual)}
+  }
+  const a=mount(c);await settle();item(a.draw(),'B').props.action();await settle();assert.equal(method('DELETE').length,1);assert.equal(a.data().g.now,'B');assert.equal(item(a.draw(),'C').props.disabled,false)
+  hold.release();await settle();assert.equal(a.data().g.now,'B');assert.equal(alerts.length,1);assert.match(alerts[0].message,/部分旧连接/);a.close()
+ })
  await test('B5: automatic and manual probes distinguish 401, malformed, transport, 504/zero timeout, cancellation and recovery',async()=>{
   const c=device('delay-errors'),card=owner(pages.GroupSection),g={...group('A'),all:['A','B','C','D','E','F'],delays:{}}
   const input={c,g,expanded:true,onChanged(){}};let recovery=false

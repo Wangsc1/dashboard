@@ -288,7 +288,9 @@ type DisplayGroup=TimedGroup & {selectionUnknown?:boolean}
 // Native tab changes dispose the page, not an accepted switch. A new owner must
 // wait for the original group write and read its own authoritative snapshot.
 const selectionWrites=new Map<string,Map<string,Promise<void>>>()
-type SelectionOwner={alive:boolean;ready:Map<string,DisplayGroup>;read:number;unverified:Set<string>;uncertain:(name:string)=>void}
+type SelectionOwner={alive:boolean;ready:Map<string,DisplayGroup>;read:number;unverified:Set<string>
+  confirm:(g:DisplayGroup,node:string)=>void;uncertain:(name:string)=>void;refresh?:()=>void
+}
 export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hideTimeouts=false,nodeActions,autoTest=true,autoCurrent,autoEpoch=0}:{c:Controller;g:DisplayGroup;onChanged:()=>void;selection?:SelectionOwner;expanded?:boolean;query?:string;hideTimeouts?:boolean;nodeActions?:ProxyNodeActions;autoTest?:boolean;autoCurrent?:()=>boolean;autoEpoch?:number}) {
   const prefs=usePreferences(["nodeSort","collapseGesture","customIcons","proxyStyle","delayGreen","delayRed"]),[busy,setBusy]=useState(false),key=sourceKey(c),prefix=delayPrefix(key),storeKey=prefix+g.name
   const ids=useMemo(()=>Object.fromEntries(g.all.map(n=>[n,delayID(n,g.testTargets?.[n])])),[g.all,g.testTargets])
@@ -373,35 +375,40 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
   },[isOpen,g.all,g.name,delays,prefs.nodeSort,query,hideTimeouts,failed])
   const toggleOpen=()=>{setOpen(v=>!v)}
   const checked=()=>!selection||(selection.alive&&selection.ready.get(g.name)===g&&!selection.unverified.has(g.name)&&autoTest&&(autoCurrent?.()??true))
-  const readOnly=unknown||!checked()||!selectable(g)||selectionWrites.get(key)?.has(g.name)===true
+  const readOnly=unknown||!checked()||!selectable(g)
   async function select(n:string){
     if(readOnly||!checked()||n===now||guard.selecting||selectionWrites.get(key)?.has(g.name)||!sameSource()||!g.all.includes(n))return
-    // Filtering can dispose this card mid-PUT. Only the owning page may reload.
-    const refresh=()=>{if((selection?.alive??guard.alive)&&sourceKey(c)===key)onChanged()}
+    // The write lock survives filtering; it must not dim verified node cards.
     guard.selecting=true
-    if(selection){selection.ready.delete(g.name);selection.read++}
+    if(selection)selection.read++
     const writes=selectionWrites.get(key)??new Map<string,Promise<void>>()
     selectionWrites.set(key,writes)
-    const work=selectProxy(c,g.name,n,selection?g.now:undefined)
-    const settled=work.catch(()=>{}).finally(()=>{
+    const work=selectProxy(c,g.name,n,selection?g.now:undefined,!!selection)
+    const release=()=>{
       writes.delete(g.name)
       if(!writes.size)selectionWrites.delete(key)
-    })
-    writes.set(g.name,settled)
+    }
+    writes.set(g.name,work.then(release,release))
     setNow(n)
-    try{await work;refresh()}
-    catch(e){
-      if(e instanceof ProxySwitchedDisconnectError){guard.selecting=false;refresh();if(sameSource())await Dialog.alert({title:"提示",message:e.message});return}
+    try{
+      const result=await work
+      if(result)void result.cleanup.catch(async e=>{
+        if(sameSource())await Dialog.alert({title:"提示",message:e instanceof ProxySwitchedDisconnectError?e.message:"代理已切换，未能确认旧连接已断开"})
+      })
+      if(sourceKey(c)!==key)return
+      if(selection?.alive){selection.confirm(g,n);selection.refresh?.()}
+      else if(!selection&&guard.alive)onChanged()
+    }catch(e){
       // Failure to receive the PUT response is not proof of rollback. The page
       // owns the independent read even if filtering has disposed this card.
       if(sourceKey(c)!==key)return
       if(sameSource()){setNow("");setUnverified(true)}
-      if(selection?.alive){guard.selecting=false;selection.uncertain(g.name);refresh()}
+      if(selection?.alive){guard.selecting=false;selection.uncertain(g.name);selection.refresh?.()}
       else if(!selection&&sameSource()){
         const actual=await loadGroups(c,{includeGlobal:true}).then(xs=>xs.find(x=>x.name===g.name)?.now).catch(()=>undefined)
         if(actual&&sameSource()){setNow(actual);setUnverified(false)}
       }
-      if(sameSource())await Dialog.alert({title:"切换请求未确认",message:"已尝试重新读取当前节点，未自动断开连接。"})
+      if(sameSource())await Dialog.alert({title:"切换请求未确认",message:e instanceof ProxySwitchedDisconnectError?e.message:"已尝试重新读取当前节点，未自动断开连接。"})
     }finally{guard.selecting=false}
   }
   return <Card><HStack onLongPressGesture={()=>{if(prefs.collapseGesture)toggleOpen()}}><Button buttonStyle="plain" frame={{maxWidth:"infinity",alignment:"leading"}} action={toggleOpen}><HStack spacing={12} frame={{maxWidth:"infinity",alignment:"leading"}} contentShape="rect">{prefs.customIcons ? <GroupIcon g={g}/> : null}<VStack alignment="leading" spacing={4}><Text font={16} fontWeight="semibold">{g.name}</Text><HStack spacing={10}><Text font={12} foregroundStyle="secondaryLabel">{unknown?"当前节点未确认，请重新读取":now||"内核未提供当前节点"}</Text>{d!==undefined?<><Text font={12} foregroundStyle={delayColor(d) as any}>{d>0?`${d}ms`:"超时"}</Text></>:null}</HStack></VStack><Spacer/></HStack></Button><Button title="" systemImage="bolt.fill" tint="systemOrange" action={async()=>{if(busy||guard.testing||!sameSource())return;guard.testing=true;setBusy(true);try{await attempt(async()=>{const order=++delayOrder;await testGroup(c,g,(k,v)=>record(k,v,order),undefined,(k,message)=>probeError(k,message,order));if(sameSource())onChanged()})}finally{guard.testing=false;if(guard.alive)setBusy(false)}}}/><Button buttonStyle="plain" action={toggleOpen}><VStack frame={{width:44,height:44}} contentShape="rect"><GroupChevron expanded={isOpen}/></VStack></Button></HStack>
@@ -565,8 +572,17 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   const [findOpen,setFindOpen]=useState(false),[searchNodes,setSearchNodes]=useState(""),[hideTimeouts,setHideTimeouts]=useState(false)
   const needle=searchNodes.trim().toLowerCase()
   const nodeActions=useProxyNodeActions(active,selected&&scene.active)
-  const selection=useMemo<SelectionOwner>(()=>({alive:true,ready:new Map(),read:0,unverified:new Set((cached?.groups??[]).filter(g=>g.selectionUnknown).map(g=>g.name)),uncertain(name){
-    selection.read++;selection.unverified.add(name)
+  const [providerTick,refreshProviders]=useState(0)
+  const selection=useMemo<SelectionOwner>(()=>({alive:true,ready:new Map(),read:0,unverified:new Set((cached?.groups??[]).filter(g=>g.selectionUnknown).map(g=>g.name)),confirm(g,node){
+    if(selection.ready.get(g.name)!==g)return
+    const next={...g,now:node}
+    selection.ready.set(g.name,next)
+    const replace=(xs:DisplayGroup[])=>xs.map(x=>x===g?next:x)
+    setGroups(replace)
+    const cached=proxyCache.get(cacheKey)
+    if(cached)setProxyCache(cacheKey,{...cached,groups:replace(cached.groups)})
+  },uncertain(name){
+    selection.read++;selection.ready.delete(name);selection.unverified.add(name)
     const invalidate=(xs:DisplayGroup[])=>xs.map(g=>g.name===name?{...g,now:"",selectionUnknown:true}:g)
     setGroups(invalidate)
     const cached=proxyCache.get(cacheKey)
@@ -579,14 +595,15 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   useEffect(()=>{
     if(!active||!selected||!visible||!scene.active)return
     let alive=true
-    const epoch=scene.epoch,read=++selection.read,current=()=>alive&&scene.active&&scene.epoch===epoch&&read===selection.read&&sourceKey(active)===cacheKey
+    const epoch=scene.epoch
+    const current=(read:number)=>alive&&scene.active&&scene.epoch===epoch&&read===selection.read&&sourceKey(active)===cacheKey
     setErr("")
-    const reload=async()=>{
+    const reload=async(read:number)=>{
       const writes=selectionWrites.get(cacheKey)
       if(writes)await Promise.all(writes.values())
-      if(!current())return
+      if(!current(read))return
       const xs=await loadGroups(active,{includeGlobal:globalMode})
-      if(!current())return
+      if(!current(read))return
       const groups=selection.unverified.size?xs.map(g=>{
         if(!selection.unverified.has(g.name))return g
         if(!g.now)return {...g,selectionUnknown:true}
@@ -596,10 +613,15 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
       setGroups(groups);setLoaded(true);setErr("")
       setProxyCache(cacheKey,{groups,providers:proxyCache.get(cacheKey)?.providers??[]})
     }
-    void reload().catch(()=>{if(current())setErr(safeError())})
-    return()=>{alive=false;selection.ready.clear()}
+    const refresh=()=>{
+      const read=++selection.read
+      void reload(read).catch(()=>{if(current(read))setErr(safeError())})
+    }
+    refresh()
+    selection.refresh=()=>{refresh();refreshProviders(n=>n+1)}
+    return()=>{alive=false;selection.refresh=undefined;selection.ready.clear()}
   },[selection,version,tick,p.showHidden,p.showGlobal,globalMode,p.nestedDelay,selected,visible,revision])
-  useEffect(()=>{if(!active||!showProviders||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch,current=()=>alive&&scene.active&&scene.epoch===epoch;setProviderErr("");loadProviders(active,"proxies").then(x=>{if(current()){setProviders(x);setProvidersLoaded(true);setProviderErr("");setProxyCache(cacheKey,{groups:proxyCache.get(cacheKey)?.groups??[],providers:x})}}).catch(e=>{if(current())setProviderErr(providerLoadError(e))});return()=>{alive=false}},[active&&sourceKey(active),version,tick,showProviders,selected,visible,revision])
+  useEffect(()=>{if(!active||!showProviders||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch,current=()=>alive&&scene.active&&scene.epoch===epoch;setProviderErr("");loadProviders(active,"proxies").then(x=>{if(current()){setProviders(x);setProvidersLoaded(true);setProviderErr("");setProxyCache(cacheKey,{groups:proxyCache.get(cacheKey)?.groups??[],providers:x})}}).catch(e=>{if(current())setProviderErr(providerLoadError(e))});return()=>{alive=false}},[active&&sourceKey(active),version,tick,providerTick,showProviders,selected,visible,revision])
   const remote=groupSource===cacheKey?providers.filter(x=>x.vehicleType.toLowerCase()==="http"):[]
   const shownGroups=useMemo(()=>groupSource===cacheKey?groups.filter(g=>(p.showHidden||!g.hidden)&&(g.name!=="GLOBAL"||p.showGlobal||globalMode)&&(!needle||g.name.toLowerCase().includes(needle)||g.all.some(n=>n.toLowerCase().includes(needle)))):[],[groupSource,cacheKey,groups,p.showHidden,p.showGlobal,globalMode,needle])
   const menu=<Menu label={<Image systemName="ellipsis"/>}><Picker title="节点排序" pickerStyle="menu" value={p.nodeSort} onChanged={(v:string)=>updatePreference({nodeSort:v as any})}>{NODE_SORT_OPTIONS.map(([key, label]) => <Text key={key} tag={key}>{label}</Text>)}</Picker><Toggle title="展示全部代理组" value={expanded} onChanged={setExpanded}/><Toggle title="显示代理来源" value={showProviders} onChanged={setShowProviders}/><Toggle title="显示隐藏组" value={p.showHidden} onChanged={(v:boolean)=>updatePreference({showHidden:v})}/><Toggle key="customIcons" title="显示图标" value={p.customIcons} onChanged={(v:boolean)=>updatePreference({customIcons:v})}/><Toggle key="disconnectOnSwitch" title="自动断开旧连接" value={p.disconnectOnSwitch} onChanged={(v:boolean)=>updatePreference({disconnectOnSwitch:v})}/></Menu>

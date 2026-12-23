@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, cpuRowsComplete, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, headerProfile, identityVersion, clearControllerHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.216"
+export const VERSION = "1.217"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -954,7 +954,10 @@ function oldRouteConnections(xs: Conn[], route: string[]) {
   return found
 }
 export class ProxySwitchedDisconnectError extends Error {}
-export async function selectProxy(c0: Controller, group: string, name: string, expected?: string) {
+const pendingProxyCleanup = new Map<string,object>()
+export async function selectProxy(c0: Controller, group: string, name: string, expected?: string, interactive = false) {
+  const cleanupKey = JSON.stringify([c0.id,group])
+  pendingProxyCleanup.delete(cleanupKey)
   const disconnect = getPreferences().disconnectOnSwitch, pin = await pinDashboardKernel(c0), c = pin.controller
   const permitted = () => disconnect && getPreferences().disconnectOnSwitch && pin.current()
   let before: Conn[] | undefined, route: string[] | undefined
@@ -963,33 +966,55 @@ export async function selectProxy(c0: Controller, group: string, name: string, e
     const {proxies} = await http(c, "/proxies")
     const g = isRecord(proxies) && Object.prototype.hasOwnProperty.call(proxies,group) ? proxies[group] : undefined
     if (!Array.isArray(g?.all) || !g.all.includes(name) || typeof g.now !== "string" || !g.now) throw new ControllerHTTPError("策略组已变化，请刷新后重试")
-    if (g.now === name) return
+    if (g.now === name) {
+      if (!pin.current()) throw changedSource()
+      return
+    }
     if (expected !== undefined && expected !== g.now) throw new ControllerHTTPError("当前节点已变化，请刷新后重试")
     route = selectedRoute(proxies,group)
   }
   if (!await pin.verify() || !pin.current()) throw changedSource()
   await http(c, "/proxies/" + pathSegment(group), { method: "PUT", body: { name } })
-  if (!disconnect || !getPreferences().disconnectOnSwitch) return
+  if (!disconnect || !getPreferences().disconnectOnSwitch) {
+    if (interactive) {
+      const g = await http(c, "/proxies/" + pathSegment(group))
+      if (!pin.current() || g.name !== group || g.now !== name || !Array.isArray(g.all) || !g.all.includes(name)) throw new ControllerHTTPError("未确认新节点")
+    }
+    return
+  }
   // Acknowledgement alone does not establish a switch. Never fall back to DELETE /connections.
   if (!await pin.verify() || !permitted()) throw new ProxySwitchedDisconnectError("切换已提交，来源变化，未自动断开连接")
   const after = await http(c,"/proxies").catch(() => undefined)
   const next = isRecord(after?.proxies) ? selectedRoute(after.proxies,group) : undefined
-  if (!next || next[1] !== name) throw new ProxySwitchedDisconnectError("切换已提交，但未核实新节点，未自动断开连接")
-  if (!before || !route) throw new ProxySwitchedDisconnectError("代理已切换，但无法确认旧链路，未自动断开连接")
-  if (route[route.length-1] === next[next.length-1]) return
-  const old = oldRouteConnections(before,route)
-  if (!old.size || !permitted()) return
-  const latest = await loadConnections(c).catch(() => undefined)
-  if (!latest) throw new ProxySwitchedDisconnectError("代理已切换，但无法核对旧连接，未自动断开连接")
-  const ids:string[] = []
-  for (const [id,x] of oldRouteConnections(latest,route)) {
-    const prev = old.get(id)
-    if (prev && prev.start === x.start && prev.src === x.src && prev.dst === x.dst && prev.host === x.host && prev.network === x.network &&
-        JSON.stringify(prev.chains) === JSON.stringify(x.chains)) ids.push(id)
+  if (!pin.current() || !next || next[1] !== name) throw new ProxySwitchedDisconnectError("切换已提交，但未核实新节点，未自动断开连接")
+  const token = {}
+  const canClose = () => pendingProxyCleanup.get(cleanupKey) === token && permitted()
+  const cleanup = async () => {
+    if (!before || !route) throw new ProxySwitchedDisconnectError("代理已切换，但无法确认旧链路，未自动断开连接")
+    if (route[route.length-1] === next[next.length-1]) return
+    const old = oldRouteConnections(before,route)
+    if (!old.size || !canClose()) return
+    const latest = await loadConnections(c).catch(() => undefined)
+    if (!canClose()) return
+    if (!latest) throw new ProxySwitchedDisconnectError("代理已切换，但无法核对旧连接，未自动断开连接")
+    const ids:string[] = []
+    for (const [id,x] of oldRouteConnections(latest,route)) {
+      const prev = old.get(id)
+      if (prev && prev.start === x.start && prev.src === x.src && prev.dst === x.dst && prev.host === x.host && prev.network === x.network &&
+          JSON.stringify(prev.chains) === JSON.stringify(x.chains)) ids.push(id)
+    }
+    if (!canClose()) return
+    const result = await disconnectById(c,ids,canClose)
+    if (!canClose()) return
+    if (result.failed || result.attempted < ids.length) throw new ProxySwitchedDisconnectError("代理已切换，但部分旧连接未能断开，请手动检查连接")
   }
-  if (!getPreferences().disconnectOnSwitch) return
-  const result = await disconnectById(c,ids,permitted)
-  if (result.failed || result.attempted < ids.length) throw new ProxySwitchedDisconnectError("代理已切换，但部分旧连接未能断开，请手动检查连接")
+  pendingProxyCleanup.set(cleanupKey,token)
+  const task = cleanup().finally(()=>{
+    if (pendingProxyCleanup.get(cleanupKey) === token) pendingProxyCleanup.delete(cleanupKey)
+  })
+  if (interactive) return { cleanup: task }
+  await task
+  return
 }
 
 // Only share requests still in flight. Completed measurements are never reused as a new test.
