@@ -199,18 +199,21 @@ export function CpuCard({w,history,running,flipped=false,onFlip}:{w?:WrtInfo;his
 }
 const trafficLines={down:"#47e8ff",up:"#ffb075"}
 const trafficColors={
-  light:{value:"#122039",label:"#53647b",down:"#006e86",up:"#ad4b09"},
-  dark:{value:"#ffffff",label:"#b4c6e1",...trafficLines},
+  light:{value:"#122039",label:"#53647b"},
+  dark:{value:"#ffffff",label:"#b4c6e1"},
 }
 type Scheme=keyof typeof trafficColors
 type Direction="up"|"down"
 export function TrafficCard({direction,rate,scheme="light"}:{direction:Direction;rate?:number;scheme:Scheme}) {
-  const download=direction==="down",colors=trafficColors[scheme],color=colors[direction]
+  const download=direction==="down",colors=trafficColors[scheme],color=trafficLines[direction]
   const valid=rate!==undefined&&Number.isFinite(rate)&&rate>=0
   const [amount,unit]=valid?fmtSpeed(rate).split(" "):["--",""]
   const n=Number(amount)
   return <VStack alignment="leading" spacing={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
-    <HStack spacing={4}><Image systemName={download?"arrow.down":"arrow.up"} font={13} fontWeight="semibold" foregroundStyle={color}/><Text font={12} fontWeight="medium" foregroundStyle={color}>{download?"下载":"上传"}</Text></HStack>
+    <HStack spacing={4} {...(scheme==="light"?{padding:{horizontal:6,vertical:2},background:<RoundedRectangle cornerRadius={6} fill="#334155"/>}:{})}>
+      <Image systemName={download?"arrow.down":"arrow.up"} font={13} fontWeight="semibold" foregroundStyle={color}/>
+      <Text font={12} fontWeight="medium" foregroundStyle={color}>{download?"下载":"上传"}</Text>
+    </HStack>
     <HStack spacing={4} alignment="lastTextBaseline">
       <Text font={30} fontWeight="bold" foregroundStyle={colors.value} lineLimit={1} minScaleFactor={0.65} monospacedDigit>{valid?n.toFixed(n<100?1:0):"--"}</Text>
       {unit?<Text font={11} foregroundStyle={colors.label} lineLimit={1}>{unit}</Text>:null}
@@ -221,8 +224,11 @@ export function TrafficPanel({directions,overview,histories,running,children,sch
   const colors=trafficColors[scheme]
   const first=directions.includes("down")?"down":"up",both=directions.length===2
   const a=histories[first],b=both?histories.up:undefined
-  return <VStack spacing={5} alignment="leading" modifiers={cardFrame(CHART_CARD_HEIGHT).background(<RoundedRectangle cornerRadius={24} fill={CARD_BG} stroke={OVERVIEW_STROKE}/>)}>
-    <Text font={15} fontWeight="semibold" foregroundStyle={colors.value}>速度</Text>
+  return <VStack spacing={3} alignment="leading" modifiers={cardFrame(CHART_CARD_HEIGHT).background(<RoundedRectangle cornerRadius={24} fill={CARD_BG} stroke={OVERVIEW_STROKE}/>)}>
+    <HStack spacing={8}>
+      <HomeBadge icon="arrow.up.arrow.down" color="#2dbf82"/>
+      <Text font={14} fontWeight="semibold" lineLimit={1} foregroundStyle={colors.value}>速度</Text>
+    </HStack>
     <HStack spacing={12}>{children}</HStack>
     <GridPlot samples={a} tone={trafficLines[first]} secondary={b} secondaryTone={both?trafficLines.up:undefined} surface="transparent" windowSize={60} plotHeight={74} area running={running}/>
     <HStack spacing={12}>{directions.map(id=>{

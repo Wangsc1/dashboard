@@ -65,7 +65,7 @@ function slot(n,height){
      const dashboard=home.HomeDashboard({overview,histories,running:true,cpuFlipped:flipped,layout:{...pref.DEFAULTS.homeLayout,hidden}})
      assert.equal(dashboard.props.children.length,4);assert.doesNotMatch(text(dashboard),/已运行|设备概览/);assert.ok(!nodes(dashboard,'Image').some(n=>n.props.systemName==='clock'))
      const cpu=home.CpuCard(nodes(dashboard,home.CpuCard)[0].props),speed=home.TrafficPanel(nodes(dashboard,home.TrafficPanel)[0].props)
-     assert.equal(text(nodes(cpu,'Text')[0]),'CPU');assert.equal(text(speed.props.children[0]),'速度')
+     assert.equal(text(nodes(cpu,'Text')[0]),'CPU');assert.equal(text(speed.props.children[0]).trim(),'速度');assert.equal(speed.props.children[0].props.children[0].type,home.HomeBadge)
      const a=home.HomeCard(cpu.props).props.modifiers.steps,b=speed.props.modifiers.steps
      deep(a.slice(0,3),b.slice(0,3));assert.equal(a[1][1].height+2*a[2][1],home.CHART_CARD_HEIGHT)
      const system=home.CpuSystemCard(nodes(cpu,home.CpuSystemCard)[0].props);assert.ok(text(system).includes('时间'));assert.equal(system.props.frame.maxHeight,a[1][1].height)

@@ -105,11 +105,14 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
      const lines={up:'#ffb075',down:'#47e8ff'}
      assert.equal(grid.tone,lines.down);assert.equal(grid.secondaryTone,lines.up)
      for(const child of nodes(card,home.TrafficCard)){
-       const direction=child.props.direction,labels=nodes(home.TrafficCard(child.props),'Text')
+       const direction=child.props.direction,rate=home.TrafficCard(child.props),labels=nodes(rate,'Text')
        const single=nodes(panel.render({...traffic.props,directions:[direction],children:[child]}),home.GridPlot)[0].props
        assert.equal(single.tone,lines[direction]);assert.equal(single.secondaryTone,undefined);assert.equal(single.samples,d.histories[direction])
-       assert.equal(labels[0].props.foregroundStyle,mode==='dark'?lines[direction]:direction==='up'?'#ad4b09':'#006e86')
-       for(const label of labels)readable(label.props.foregroundStyle,bg)
+       const legend=rate.props.children[0],arrow=nodes(legend,'Image')[0],tone=direction==='down'?grid.tone:grid.secondaryTone
+       assert.equal(arrow.props.systemName,'arrow.'+direction);assert.equal(arrow.props.foregroundStyle,tone)
+       assert.equal(labels[0].props.foregroundStyle,tone);assert.equal(tone,single.tone)
+       readable(tone,legend.props.background?.props.fill??bg)
+       for(const label of labels.slice(1))readable(label.props.foregroundStyle,bg)
      }
      assert.equal(nodes(card,'Button').length,0);assert.doesNotMatch(text(card),/采样|近 (30|60) 点/)
      for(const label of nodes(card,'Text'))readable(label.props.foregroundStyle,bg)
@@ -253,7 +256,9 @@ function fixture(url,init){if(url.endsWith('/cgi-bin/cgi-download'))return {stat
    let v=panel.render(props);assert.match(text(v),/累计下载 4.9 KB.*累计上传 0 B/)
    assert.equal(nodes(v,home.GridPlot).length,1);const g=nodes(v,home.GridPlot)[0].props
    assert.equal(g.samples,histories.down);assert.equal(g.secondary,histories.up);assert.equal(g.windowSize,60)
-   assert.equal(text(v.props.children[0]),'速度');assert.equal(nodes(v,'Button').length,0);assert.doesNotMatch(text(v),/采样|近 (30|60) 点/)
+   const [badge,title]=v.props.children[0].props.children
+   assert.equal(badge.type,home.HomeBadge);assert.equal(badge.props.icon,'arrow.up.arrow.down');assert.equal(badge.props.color,'#2dbf82')
+   assert.equal(text(title),'速度');assert.equal(nodes(v,'Button').length,0);assert.doesNotMatch(text(v),/采样|近 (30|60) 点/)
    const last=Array.from({length:60},(_,i)=>i+1)
    v=panel.render({...props,directions:['up'],histories:{up:last,down:[]}});const single=nodes(v,home.GridPlot)[0].props
    assert.equal(single.windowSize,60);assert.equal(single.samples,last);assert.equal(single.secondary,undefined);assert.equal(nodes(v,'Button').length,0);assert.doesNotMatch(text(v),/采样|近 (30|60) 点/);panel.close()
