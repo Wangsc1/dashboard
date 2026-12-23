@@ -225,7 +225,7 @@ export function TrafficPanel({directions,overview,histories,running,children,sch
   const first=directions.includes("down")?"down":"up",both=directions.length===2
   const a=histories[first],b=both?histories.up:undefined
   return <VStack spacing={3} alignment="leading" modifiers={cardFrame(CHART_CARD_HEIGHT).background(<RoundedRectangle cornerRadius={24} fill={CARD_BG} stroke={OVERVIEW_STROKE}/>)}>
-    <HStack spacing={8}>
+    <HStack spacing={8} padding={{bottom:4}}>
       <HomeBadge icon="arrow.up.arrow.down" color="#2dbf82"/>
       <Text font={14} fontWeight="semibold" lineLimit={1} foregroundStyle={colors.value}>速度</Text>
     </HStack>
