@@ -99,23 +99,27 @@ const props=active=>({active,version:0,selected:true})
    page.close()
   }
  })
- await test('18: consecutive current timeouts hide stale speed in all views; a replaced request cannot expire a fresh sample',async()=>{
+ await test('18: 连续失败第三次才提示，所有视图保留数字，恢复不计断档，替换掉的请求不重复计数',async()=>{
   pref.savePreferences({requestTimeout:8});const c=device('timeouts'),page=owner(pages.ConnectionsPage);let bytes=0
-  const live=()=>({body:{connections:[{id:'one',download:bytes,metadata:{host:'last.invalid',sourceIP:'127.0.0.1'}}]}})
+  const live=()=>({body:{connections:[{id:'one',download:bytes,upload:bytes/2,metadata:{host:'last.invalid',sourceIP:'127.0.0.1'}}]}})
   const poll=()=>[...intervals.values()].find(x=>x.ms===1000).fn()
-  responder=live;page.render(props(c));await settle();bytes=4096;now+=1000;await poll();assert.match(text(page.render()),/4.0 KB\/s/)
-  for(let i=0;i<3;i++){
+  function held(t){assert.match(t,/4\.0 KB\/s/);assert.match(t,/2\.0 KB\/s/);assert.doesNotMatch(t,/快照已过期|暂不可用|0 B\/s/)}
+  responder=live;page.render(props(c));await settle();bytes=4096;now+=1000;await poll();held(text(page.render()))
+  for(let i=1;i<=3;i++){
    const timeout=gate();responder=()=>({responseWait:timeout.promise,throw:'timeout'});const p=poll();await settle();now+=8001;timeout.release();await p
-   assert.match(text(page.render()),/快照已过期/);assert.doesNotMatch(text(page.render()),/B\/s/)
+   const t=text(page.render());held(t);assert.equal(t.includes('连续读取失败'),i===3)
   }
   assert.match(text(page.render()),/last.invalid/);assert.equal(model.historyFor(c).active.length,0)
   const view=v=>nodes(page.render(),'Picker').find(p=>p.props.title==='连接视图').props.onChanged(v)
-  for(const v of ['group','rank','path','list']){view(v);assert.doesNotMatch(text(page.render()),/B\/s/)}
+  for(const v of ['group','rank','path','list']){view(v);held(text(page.render()))}
   button(page.render(),'查看连接详情').props.action();const detail=page.render().props.navigationDestination
-  const preview=owner(pages.ConnectionDetailPage),words=text(preview.render(detail.content.props));assert.match(words,/快照已过期/);assert.doesNotMatch(words,/B\/s/);preview.close()
-  responder=live;detail.onChanged(false);page.render();await settle()
+  const preview=owner(pages.ConnectionDetailPage),words=text(preview.render(detail.content.props));assert.match(words,/上次数据/);assert.doesNotMatch(words,/活跃中/);held(words);preview.close()
+  bytes+=10000000;responder=live;detail.onChanged(false);page.render();await settle();held(text(page.render()));assert.doesNotMatch(text(page.render()),/连续读取失败/)
+  now+=1000;bytes+=3072;await poll();assert.match(text(page.render()),/3\.0 KB\/s/);assert.match(text(page.render()),/1\.5 KB\/s/)
   const old=gate();responder=()=>({responseWait:old.promise,throw:'late'});const late=poll();await settle();now+=8001;responder=live;await poll();old.release();await late
-  assert.doesNotMatch(text(page.render()),/已过期|超时/);assert.match(text(page.render()),/0 B\/s/);page.close()
+  assert.doesNotMatch(text(page.render()),/连续读取失败|已过期|超时/);assert.match(text(page.render()),/3\.0 KB\/s/)
+  responder=()=>({status:503});await poll();await poll();assert.doesNotMatch(text(page.render()),/连续读取失败/);await poll();assert.match(text(page.render()),/连续读取失败/)
+  responder=()=>({body:{connections:[{id:'one',download:bytes,metadata:{host:'replacement.invalid'}}]}});await poll();assert.doesNotMatch(text(page.render()),/连续读取失败|last.invalid|3\.0 KB\/s/);assert.match(text(page.render()),/replacement.invalid/);page.close()
  })
  await test('19: no provider GET can cross an update; an older completion cannot evict the new GET',async()=>{
   const c=device('provider');for(const kind of ['rules','proxies']){

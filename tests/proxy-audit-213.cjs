@@ -226,7 +226,7 @@ function mount(c){
    hold.release();await settle();check(p.render(),'2.0','1.0');p.close()
   }
  })
- await test('速率只留在内存：时钟变化不清空显示，真实读取失败、超时与身份变化不沿用',async()=>{
+ await test('速率只留在内存：时钟变化、偶发失败和超时不清空显示，身份变化不沿用',async()=>{
   for(const mode of ['expired','background','clock','error','source','timeout']){
    const c=device('rate-stop-'+mode),p=owner(pages.ConnectionsPage),hold=gate();let bytes=0;now+=12000
    responder=()=>({body:{connections:[{id:'cached',metadata:{host:'rate.invalid'},download:bytes}]}})
@@ -237,7 +237,7 @@ function mount(c){
    if(mode==='timeout'){responder=()=>({body:{connections:[]},responseWait:hold.promise});const work=p.render().props.refreshable();await settle();now+=9000;hold.release();await work;await settle()}
    p.render({...props(c),selected:false});now+=mode==='expired'?10001:mode==='clock'?-500:500
    const other=mode==='source'?{...c,url:'http://different.invalid'}:c
-   responder=()=>({body:{connections:[]},responseWait:hold.promise});const t=p.render(props(other));if(['error','timeout','source'].includes(mode))assert.doesNotMatch(text(t),/4.0 KB\/s/);else assert.match(text(t),/4.0 KB\/s/)
+   responder=()=>({body:{connections:[]},responseWait:hold.promise});const t=p.render(props(other));if(mode==='source')assert.doesNotMatch(text(t),/4.0 KB\/s/);else assert.match(text(t),/4.0 KB\/s/)
    hold.release();await settle();p.close()
   }
  })
@@ -326,9 +326,11 @@ function mount(c){
   store.set('dashboard_connections_snapshot_v1',{key:model.sourceKey(c),at:now,conns:[{id:'one',host:'cached.invalid',src:'',dst:'',start:now,up:2,down:4,upSpeed:90,downSpeed:30}]})
   responder=()=>({status:503,responseWait:hold.promise})
   const preview=text(p.render(props(c)));assert.match(preview,/cached.invalid/);assert.match(preview,/初始速率.*0 B\/s/);assert.doesNotMatch(preview,/过期|暂不可用|请求未完成|90 B\/s|30 B\/s/)
-  hold.release();await settle();const failed=text(p.render());assert.match(failed,/请求未完成/);assert.doesNotMatch(failed,/B\/s/)
+  hold.release();await settle();assert.doesNotMatch(text(p.render()),/连续读取失败/)
+  await p.render().props.refreshable();assert.doesNotMatch(text(p.render()),/连续读取失败/)
+  await p.render().props.refreshable();const failed=text(p.render());assert.match(failed,/连续读取失败/);assert.match(failed,/初始速率.*0 B\/s/);assert.doesNotMatch(failed,/90 B\/s|30 B\/s/)
   responder=()=>({body:{connections:[{id:'one',metadata:{host:'new.invalid'},download:1024}]}});await p.render().props.refreshable();await settle()
-  const recovered=text(p.render());assert.match(recovered,/new.invalid/);assert.doesNotMatch(recovered,/过期|暂不可用|请求未完成/);p.close()
+  const recovered=text(p.render());assert.match(recovered,/new.invalid/);assert.doesNotMatch(recovered,/过期|暂不可用|请求未完成|连续读取失败/);p.close()
  })
  await test('缓存规则提供者可以立即点按或下拉，核对后才更新，条目消失则不写入',async()=>{
   for(const batch of [false,true])for(const missing of [false,true]){

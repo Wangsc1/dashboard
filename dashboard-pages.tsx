@@ -943,7 +943,7 @@ function connectionRate(value:number|undefined,state:RateState){
   return state==="failed"?"—":fmtSpeed(state==="initial"?0:value??0)
 }
 export function ConnectionDetailPage({x,onDisconnect,stale=false,readFailed=false,rateState=stale?"failed":"ready"}:{x:Conn;onDisconnect:(x:Conn)=>void;stale?:boolean;readFailed?:boolean;rateState?:RateState}) {
-  const status=x.closedAt?"已关闭":!stale?"活跃中":readFailed?"快照已过期":rateState==="initial"?"初始速率":null
+  const status=x.closedAt?"已关闭":!stale?"活跃中":readFailed?"上次数据":rateState==="initial"?"初始速率":null
   const pageScheme = usePageColorScheme()
   const end=x.closedAt??Date.now(),[dstIP,dstPort]=splitHostPort(x.dst)
   return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" tint="systemRed" action={()=>onDisconnect(x)}/>}}>
@@ -1021,7 +1021,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     // Rates may outlive the cached list, but must not revive expired connections.
     return last&&rateSnapshots.get(last)===rows?last:rows
   }
-  const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(firstFrame),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[err,setErr]=useState(""),[query,setQuery]=useState({text:"",exactHost:false}),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
+  const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(firstFrame),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[query,setQuery]=useState({text:"",exactHost:false}),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
   const [view,setView]=useState<ConnectionView>("list"),[axis,setAxis]=useState<Exclude<ConnectionAxis,"path">>("device"),[metric,setMetric]=useState<TransferMetric>("traffic")
   const [expandedKey,setExpandedKey]=useState<string|null>(null),[childLimit,setChildLimit]=useState(60)
   function resetGroups(){setExpandedKey(null);setChildLimit(60);setLimit(60)}
@@ -1034,18 +1034,18 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   const detailShown=!!active&&detail?.key===key
   const visible=selected&&!detailShown
   scene.detail=detailShown
-  const [readFailed,setReadFailed]=useState(false)
+  const [failures,setFailures]=useState(0)
   // Only the actual in-memory sample can supply rates, never a persisted list.
-  const showReadError=readFailed&&!!err&&dataKey===key
-  const rateState:RateState=readFailed||dataKey!==key?"failed":history?.display===conns?"ready":"initial"
+  const showReadError=failures>=3&&dataKey===key
+  const rateState:RateState=dataKey!==key?"failed":history?.display===conns?"ready":"initial"
   const stale=rateState!=="ready"||!history?.hasBaseline(Date.now())
   const [diagnostic]=useState(()=>new ConnectionRefreshDiagnostic())
   diagnostic.observe(selected,visible,foreground,scene.active,scene.epoch)
   // A boolean alone misses background -> active batched into one render (or a
   // repeated active). Every resume needs a new owner after epoch invalidation.
-  useEffect(()=>{const changed=(phase:"active"|"inactive"|"background")=>{scene.active=phase==="active";scene.epoch++;if(!scene.active)history?.resume();diagnostic.add("scene",{scene:scene.active,epoch:scene.epoch});scene.stop?.();setForeground(scene.active);if(scene.active){setResume(n=>n+1);setErr("");setFresh({})}};AppEvents.scenePhase.addListener(changed);return()=>{scene.stop?.();AppEvents.scenePhase.removeListener(changed)}},[history])
+  useEffect(()=>{const changed=(phase:"active"|"inactive"|"background")=>{scene.active=phase==="active";scene.epoch++;if(!scene.active)history?.resume();diagnostic.add("scene",{scene:scene.active,epoch:scene.epoch});scene.stop?.();setForeground(scene.active);if(scene.active){setResume(n=>n+1);setFresh({})}};AppEvents.scenePhase.addListener(changed);return()=>{scene.stop?.();AppEvents.scenePhase.removeListener(changed)}},[history])
   scene.selected=selected
-  useEffect(()=>{diagnostic.add("source-change");setReadFailed(false);setDetail(null);resetGroups();setDataKey(key);setLabelIP("");setLabel("");if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(firstFrame());setClosed(history?.closed??[]);setClient("")},[active&&sourceKey(active)])
+  useEffect(()=>{diagnostic.add("source-change");setFailures(0);setDetail(null);resetGroups();setDataKey(key);setLabelIP("");setLabel("");if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(firstFrame());setClosed(history?.closed??[]);setClient("")},[active&&sourceKey(active)])
   useEffect(()=>{
     // Delays belong to this poll owner, not to the retained page. A restart must
     // reveal rows whose previous owner's callbacks can no longer complete.
@@ -1058,27 +1058,29 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     // Native timeout/abort may settle only after JS resumes. Bound publication
     // by wall-clock age too, and reuse the normal poll to replace expired reads.
     const maxAge=Math.max(1500,prefs.requestTimeout*1000)
-    setErr("");const h=history
-    function expire(){
+    const h=history
+    function missedSample(){
       if(!current()||!currentSource())return
-      h.invalidate();setReadFailed(true);setErr("连接读取超时，等待下一次采样。")
+      h.resume()
+      setFailures(n=>Math.min(3,n+1))
     }
     let flight:Promise<void>|undefined
     async function run(){
       if(!current()){diagnostic.add("drop",{owner:diagnosticOwner,reason:!alive?"owner-stopped":!scene.active?"scene-inactive":epoch!==scene.epoch?"epoch-changed":!scene.selected?"not-selected":"not-visible"});return}
       if(request){
         if(Date.now()-request.at<maxAge)return
-        diagnostic.add("expire",{owner:diagnosticOwner,reason:"request-expired"});request.abort.abort();request=undefined;expire()
+        diagnostic.add("expire",{owner:diagnosticOwner,reason:"request-expired"});request.abort.abort();request=undefined;missedSample()
       }
       const owned={abort:new AbortController(),at:Date.now()};request=owned
       const requestNumber=++diagnosticRequest;diagnostic.add("request-start",{owner:diagnosticOwner,request:requestNumber})
       const dropReason=()=>!alive?"owner-stopped" as const:!scene.active?"scene-inactive" as const:epoch!==scene.epoch?"epoch-changed" as const:!scene.selected?"not-selected" as const:scene.detail?"not-visible" as const:request!==owned?"request-replaced" as const:"request-expired" as const
       const publishable=()=>current()&&request===owned&&Date.now()-owned.at<maxAge&&currentSource()
+      let accepted=false
       try{
         const xs=await loadConnections(active!,owned.abort.signal)
         const diagnosticTotals=diagnostic.received(xs,requestNumber,diagnosticOwner)
         if(publishable()){
-          const published=h.sampleForDisplay(xs,Date.now(),owned.at);diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active,published);setClosed([...h.closed]);setReadFailed(false);setErr("")
+          const published=h.sampleForDisplay(xs,Date.now(),owned.at);diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active,published);setClosed([...h.closed]);accepted=true;setFailures(0)
           const ids=[...h.active.map(x=>"a:"+x.id),...h.closed.map(x=>"c:"+x.id)]
           if(seenBox.init){
             const nw=ids.filter(id=>!seenBox.seen.has(id))
@@ -1099,11 +1101,10 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         }else diagnostic.add("drop",{owner:diagnosticOwner,request:requestNumber,reason:dropReason()})
       }catch{
         diagnostic.add("request-end",{owner:diagnosticOwner,request:requestNumber,reason:"error"})
-        if(publishable()){h.invalidate();setReadFailed(true);setErr(safeError())}
-        else diagnostic.add("drop",{owner:diagnosticOwner,request:requestNumber,reason:dropReason()})
+        if(!publishable())diagnostic.add("drop",{owner:diagnosticOwner,request:requestNumber,reason:dropReason()})
       }finally{
-        // A current request that timed out is not an obsolete response.
-        if(request===owned){if(Date.now()-owned.at>=maxAge)expire();request=undefined}
+        // Replaced requests were already counted by the poll that aborted them.
+        if(request===owned){request=undefined;if(!accepted)missedSample()}
       }
     }
     // One owner for poll and pull: a pull joins the unexpired in-flight read instead of duplicating it.
@@ -1197,7 +1198,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       </HStack>:null}
       {search?listSearch("搜索连接...",query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
       {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
-    </>)}{showReadError?<Hint>{conns.length?"连接快照已过期，速率暂不可用。"+err:err}</Hint>:null}{labelsOpen?<Card>
+    </>)}{showReadError?<Hint>{conns.length?"连续读取失败，显示上次数据，正在重试。":"连续读取失败，正在重试。"}</Hint>:null}{labelsOpen?<Card>
       <HStack spacing={8}><IconBadge icon="tag" color="systemIndigo"/><Text font={15} fontWeight="semibold">客户端标签</Text></HStack>
       <Hint>标签仅保存在本地，按来源 IP 匹配，不修改路由器。</Hint>
       <VStack alignment="leading" spacing={8} padding={10} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={10} fill="tertiarySystemGroupedBackground"/>}>

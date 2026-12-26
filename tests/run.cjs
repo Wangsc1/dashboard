@@ -846,7 +846,7 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       assert.equal(nodes(tree, 'NavigationStack').length, 5)
       for (let i = 0; i < ids.length; i++) { const lazy = ['proxies','rules'].includes(ids[i]) && ids[i] !== id; assert.equal(nodes(tree, types[i]).length, lazy ? 0 : 1); if (!lazy) assert.equal(nodes(tree, types[i])[0].props.selected, ids[i] === id) }
     }
-    assert.equal(api.VERSION, '1.228'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
+    assert.equal(api.VERSION, '1.229'); assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'script.json'))).version, api.VERSION)
   })
   await test('独立导航栈保留业务owner和身份，只有选中页提供可见工具栏', () => {
     pref.savePreferences({ defaultPage: 'overview' })
@@ -2025,10 +2025,14 @@ async function test(title, fn) { await fn(); count++; console.log('PASS', title)
       let tree=render(pages.ConnectionsPage,{active:owner,version:0},true);await flush();tree=render(pages.ConnectionsPage,{active:owner,version:0});assert.ok(text(tree).includes('before-lock.invalid'))
       emitScene('inactive');emitScene('background');now+=7200000;responder=()=>bad;emitScene('active');render(pages.ConnectionsPage,{active:owner,version:0});await flush()
       tree=render(pages.ConnectionsPage,{active:owner,version:0});assert.ok(text(tree).includes('before-lock.invalid'),'last visible/cached rows are not replaced by a fake empty sample')
-      assert.ok(!text(tree).includes('活动中0'));assert.ok(text(tree).includes('请求未完成'))
+      assert.ok(!text(tree).includes('活动中0'));assert.doesNotMatch(text(tree),/请求未完成|连续读取失败/)
+      for(let i=2;i<=3;i++){
+        now+=1000;await [...intervals.values()].find(x=>x.ms===1000).fn();await flush();tree=render(pages.ConnectionsPage,{active:owner,version:0})
+        assert.match(text(tree),/before-lock.invalid/);assert.equal(text(tree).includes('连续读取失败'),i===3)
+      }
       assert.equal(model.historyFor(owner).closed.length,0,'invalid reads cannot fabricate closures')
       responder=()=>({body:{connections:good}});now+=1500;[...intervals.values()].find(x=>x.ms===1000).fn();await flush();tree=render(pages.ConnectionsPage,{active:owner,version:0})
-      assert.ok(text(tree).includes('before-lock.invalid'));assert.ok(!text(tree).includes('请求未完成'));unmount()
+      assert.ok(text(tree).includes('before-lock.invalid'));assert.doesNotMatch(text(tree),/请求未完成|连续读取失败/);unmount()
     }
     responder=()=>({body:{connections:null}});const empty=render(pages.ConnectionsPage,{active:{...owner,id:'connections-real-null'},version:0},true);await flush();assert.ok(text(render(pages.ConnectionsPage,{active:{...owner,id:'connections-real-null'},version:0})).includes('活动中'));unmount()
   })

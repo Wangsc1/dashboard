@@ -53,7 +53,12 @@ const prov={providers:{A:{type:'Rule',vehicleType:'HTTP',ruleCount:1,proxies:[]}
   assert.equal(n,1,'pull joined the in-flight poll read');assert.equal(done,false)
   g.resolve();await p;await settle();tree=page.render(props);assert.equal(n,1,'no duplicate after join');assert.ok(text(tree).includes('c1.invalid'))
   g=gate();g.resolve();await tree.props.refreshable();await settle();tree=page.render(props);assert.equal(n,2,'idle pull reads once');assert.ok(text(tree).includes('c2.invalid'));assert.ok([...intervals.values()].some(x=>x.ms===1000))
-  fail=true;await tree.props.refreshable();await settle();tree=page.render(props);assert.ok(text(tree).includes('c2.invalid'));assert.ok(text(tree).includes('请求未完成'))
+  fail=true
+  for(let i=1;i<=3;i++){
+   await Promise.all([tree.props.refreshable(),tree.props.refreshable()]);await settle();tree=page.render(props)
+   assert.equal(n,2+i);assert.ok(text(tree).includes('c2.invalid'));assert.equal(text(tree).includes('连续读取失败'),i===3)
+   assert.doesNotMatch(text(tree),/请求未完成|快照已过期/)
+  }
   fail=false;emitScene('inactive');emitScene('background');page.render(props);await settle();const before=n;await tree.props.refreshable();assert.equal(n,before)
   page.close()
  })
