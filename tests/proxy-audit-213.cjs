@@ -211,6 +211,36 @@ function mount(c){
   const results=[],errors=[];const cancelled=await api.testGroup(c,g,(...args)=>results.push(args),()=>false,(...args)=>errors.push(args))
   assert.equal(Object.keys(cancelled).length,0);assert.equal(results.length+errors.length,0)
  })
+ await test('连接页短暂切换、详情返回和组件重建：保持 4 KB/s，慢响应后直接变为 2 KB/s',async()=>{
+  for(const mode of ['tab','detail','remount']){
+   const c=device('recent-'+mode),hold=gate();let p=owner(pages.ConnectionsPage),bytes=0,waiting=false
+   responder=()=>({body:{connections:[{id:'one',metadata:{host:'rate.invalid'},download:bytes,upload:bytes/2}]},responseWait:waiting?hold.promise:undefined})
+   p.render(props(c));await settle();bytes=4096;now+=1000;await p.render().props.refreshable();await settle()
+   function check(t,down,up){const row=button(t,'查看连接详情');assert.ok(text(row).includes(down+' KB/s'),text(row));assert.ok(text(row).includes(up+' KB/s'));assert.doesNotMatch(text(row),/—|0 B\/s/)}
+   check(p.render(),'4.0','2.0');waiting=true
+   if(mode==='tab')check(p.render({...props(c),selected:false}),'4.0','2.0')
+   if(mode==='detail'){button(p.render(),'查看连接详情').props.action();const d=p.render().props.navigationDestination;assert.equal(d.content.props.stale,false);d.onChanged(false)}
+   if(mode==='remount'){p.close();p=owner(pages.ConnectionsPage)}
+   assert.equal(intervals.size,0);now+=1300;bytes+=6144
+   check(p.render(props(c)),'4.0','2.0');await settle();now+=1700;check(p.render(),'4.0','2.0')
+   hold.release();await settle();check(p.render(),'2.0','1.0');p.close()
+  }
+ })
+ await test('短期速率仅存内存：超时、后台、失效、读取错误和身份变更不复用',async()=>{
+  for(const mode of ['expired','background','clock','error','source','timeout']){
+   const c=device('rate-stop-'+mode),p=owner(pages.ConnectionsPage),hold=gate();let bytes=0;now+=12000
+   responder=()=>({body:{connections:[{id:'cached',metadata:{host:'rate.invalid'},download:bytes}]}})
+   p.render(props(c));await settle();now+=1000;bytes=4096;await p.render().props.refreshable();await settle();assert.match(text(p.render()),/4.0 KB\/s/)
+   const frozen=store.get('dashboard_connections_snapshot_v1');assert.equal(frozen.key,model.sourceKey(c));assert.equal(frozen.conns[0].downSpeed,0)
+   if(mode==='error'){responder=()=>({status:503});await p.render().props.refreshable();await settle()}
+   if(mode==='background'){emitScene('background');emitScene('active')}
+   if(mode==='timeout'){responder=()=>({body:{connections:[]},responseWait:hold.promise});const work=p.render().props.refreshable();await settle();now+=9000;hold.release();await work;await settle()}
+   p.render({...props(c),selected:false});now+=mode==='expired'?10001:mode==='clock'?-500:500
+   const other=mode==='source'?{...c,url:'http://different.invalid'}:c
+   responder=()=>({body:{connections:[]},responseWait:hold.promise});const t=p.render(props(other));assert.doesNotMatch(text(t),/4.0 KB\/s/)
+   hold.release();await settle();p.close()
+  }
+ })
  await test('B6: selected tab and scene resume are stale before the first live read, including detail opened on that frame',async()=>{
   for(const mode of ['tab','background']){
    const c=device('old-'+mode),p=owner(pages.ConnectionsPage),wait=gate();let bytes=0

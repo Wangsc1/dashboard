@@ -100,7 +100,7 @@ function quotaPanel(q?:Quota) {
     <Hint>{`到期 ${q.expire??"未提供"}`}</Hint>
   </VStack>
 }
-export function ProviderCard({c,p,kind,onChanged,pin,available}:{c:Controller;p:Provider;kind:"proxies"|"rules";onChanged:()=>void;pin?:DashboardKernel|null;available?:()=>boolean}) {
+export function ProviderCard({c,p,kind,onChanged,pin,available,showIcon=true}:{showIcon?:boolean;c:Controller;p:Provider;kind:"proxies"|"rules";onChanged:()=>void;pin?:DashboardKernel|null;available?:()=>boolean}) {
   const [busy,setBusy]=useState(false),[guard]=useState({alive:true,busy:false});useEffect(()=>()=>{guard.alive=false},[])
   const key=sourceKey(c),refreshable=["http","file"].includes(p.vehicleType.toLowerCase()), label=p.vehicleType.toLowerCase()==="http"?"远程订阅":p.vehicleType
   const refresh=async()=>{
@@ -126,7 +126,10 @@ export function ProviderCard({c,p,kind,onChanged,pin,available}:{c:Controller;p:
     <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
     {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
   </Card>
-  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><Text font={16} fontWeight="semibold">{p.name}</Text><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{quotaPanel(p.quota)}{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
+  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><HStack spacing={5}>
+    <Text font={16} fontWeight="semibold">{p.name}</Text>
+    {showIcon?<Image systemName="link" foregroundStyle="systemBlue" font={13} fontWeight="semibold" fixedSize={{horizontal:true,vertical:true}}/>:null}
+  </HStack><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{quotaPanel(p.quota)}{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
 }
 function setBounded<K,V>(map:Map<K,V>,key:K,value:V,max:number){if(!map.has(key)&&map.size>=max)map.delete(map.keys().next().value!);map.set(key,value)}
 // A source can itself extend another source with a |user: or |#auth- suffix.
@@ -647,7 +650,7 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   </HStack>
   {findOpen?listSearch("搜索节点或策略组...",searchNodes,v=>{setSearchNodes(v);setLimit(40)},"清除节点搜索","standalone"):null}
   {hideTimeouts?<Hint>已隐藏超时节点，未测速节点仍显示</Hint>:null}
-  {err?<><Hint>{err}</Hint><Button title="重新读取代理组" action={()=>setTick(t=>t+1)}/></>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} selection={selection} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(p=><ProviderCard key={`${cacheKey}|${p.name}`} c={active} p={p} kind="proxies" onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
+  {err?<><Hint>{err}</Hint><Button title="重新读取代理组" action={()=>setTick(t=>t+1)}/></>:null}{!err&&loaded&&shownGroups.length===0?<Hint>{needle?"暂无匹配节点或策略组":"未读取到策略组"}</Hint>:null}{shownGroups.slice(0,limit).map(g=><GroupSection key={`${cacheKey}|${g.name}`} c={active} g={g} expanded={expanded} query={needle} hideTimeouts={hideTimeouts} autoTest={selected&&visible&&scene.active} autoEpoch={autoEpoch} autoCurrent={()=>scene.active&&scene.epoch===autoEpoch} nodeActions={nodeActions} selection={selection} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownGroups.length} more={()=>setLimit(limit+40)}/>{showProviders?<><SectionTitle>代理来源</SectionTitle>{providerErr?<Hint>{providerErr}</Hint>:providersLoaded&&remote.length===0?<Hint>暂无远程代理来源</Hint>:null}{remote.slice(0,limit).map(provider=><ProviderCard key={`${cacheKey}|${provider.name}`} c={active} p={provider} kind="proxies" showIcon={p.customIcons} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={remote.length} more={()=>setLimit(limit+40)}/></>:null}</>}<ProxyTestSettings /></>})
 }
 function ruleColor(type:string) { return /AND|OR|NOT|MATCH/.test(type)?"systemRed":/PROCESS/i.test(type)?"systemPurple":/IP|GEOIP/i.test(type)?"systemGreen":"systemBlue" }
 const rulesSnap=snapshotStore("dashboard_rules_snapshot_v1"),rulesCache=new Map<string,{rules:Rule[];providers:Provider[]}>()
@@ -992,13 +995,16 @@ function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric
   </Button>
 }
 export function ConnectionsPage({active,version,onClose,selected=true}:{active:Controller|null;version:number;onClose?:()=>void;selected?:boolean}) {
-  const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(()=>active?hydrateConns(sourceKey(active))??[]:[]),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[err,setErr]=useState(""),[query,setQuery]=useState({text:"",exactHost:false}),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
+  const key=active?sourceKey(active):""
+  const history=useMemo(()=>active?historyFor(active):null,[key])
+  const firstFrame=()=>history?.recent(Date.now())??hydrateConns(key)??[]
+  const prefs=usePreferences(["requestTimeout","connectionStyle"]),[conns,setConns]=useState<Conn[]>(firstFrame),[closed,setClosed]=useState<Conn[]>([]),[tab,setTab]=useState("active"),[err,setErr]=useState(""),[query,setQuery]=useState({text:"",exactHost:false}),[search,setSearch]=useState(false),[client,setClient]=useState(""),[labelsOpen,setLabelsOpen]=useState(false),[labels,setLabels]=useState<Record<string,string>>({}),[labelIP,setLabelIP]=useState(""),[label,setLabel]=useState(""),[limit,setLimit]=useState(60),[tick,setTick]=useState(0),[fresh,setFresh]=useState<Record<string,number>>({}),[sort,setSort]=useState("new"),[seenBox]=useState({seen:new Set<string>(),init:false}),[foreground,setForeground]=useState(true),[resume,setResume]=useState(0),[scene]=useState({active:true,epoch:0,stop:undefined as undefined|(()=>void),detail:false,selected:selected,pull:undefined as undefined|(()=>Promise<void>)})
   const [view,setView]=useState<ConnectionView>("list"),[axis,setAxis]=useState<Exclude<ConnectionAxis,"path">>("device"),[metric,setMetric]=useState<TransferMetric>("traffic")
   const [expandedKey,setExpandedKey]=useState<string|null>(null),[childLimit,setChildLimit]=useState(60)
   function resetGroups(){setExpandedKey(null);setChildLimit(60);setLimit(60)}
   const [detail,setDetail]=useState<{key:string;x:Conn}|null>(null)
-  const key=active?sourceKey(active):"",[dataKey,setDataKey]=useState(key)
-  const owner=useMemo(()=>({alive:true,closing:new Set<string>(),detail,sampledAt:0,sampleEpoch:-1}),[key])
+  const [dataKey,setDataKey]=useState(key)
+  const owner=useMemo(()=>({alive:true,closing:new Set<string>(),detail}),[key])
   owner.detail=detail
   useEffect(()=>()=>{owner.alive=false},[owner])
   const currentSource=()=>owner.alive&&scene.selected&&scene.active&&!!active&&key===sourceKey(active)
@@ -1006,25 +1012,21 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   const visible=selected&&!detailShown
   scene.detail=detailShown
   const [readFailed,setReadFailed]=useState(false)
-  // Retained native tabs can reveal the previous frame before the effects run.
-  // A list remains a snapshot until a successful sample in this visible session.
-  if(!selected)owner.sampleEpoch=-1
-  const age=Date.now()-owner.sampledAt
+  // Only the actual in-memory sample can supply rates, never a persisted list.
   const showReadError=readFailed&&!!err&&dataKey===key
-  const stale=readFailed||conns.length>0&&(owner.sampleEpoch!==scene.epoch||age<0||age>CONN_SNAPSHOT_MAX_AGE)
+  const stale=readFailed||conns.length>0&&(dataKey!==key||history?.recent(Date.now())!==conns)
   const [diagnostic]=useState(()=>new ConnectionRefreshDiagnostic())
   diagnostic.observe(selected,visible,foreground,scene.active,scene.epoch)
   // A boolean alone misses background -> active batched into one render (or a
   // repeated active). Every resume needs a new owner after epoch invalidation.
-  useEffect(()=>{const changed=(phase:"active"|"inactive"|"background")=>{scene.active=phase==="active";scene.epoch++;diagnostic.add("scene",{scene:scene.active,epoch:scene.epoch});scene.stop?.();setForeground(scene.active);if(scene.active){setResume(n=>n+1);setErr("");setFresh({})}};AppEvents.scenePhase.addListener(changed);return()=>{scene.stop?.();AppEvents.scenePhase.removeListener(changed)}},[])
+  useEffect(()=>{const changed=(phase:"active"|"inactive"|"background")=>{scene.active=phase==="active";scene.epoch++;if(!scene.active)history?.resume();diagnostic.add("scene",{scene:scene.active,epoch:scene.epoch});scene.stop?.();setForeground(scene.active);if(scene.active){setResume(n=>n+1);setErr("");setFresh({})}};AppEvents.scenePhase.addListener(changed);return()=>{scene.stop?.();AppEvents.scenePhase.removeListener(changed)}},[history])
   scene.selected=selected
-  useEffect(()=>{diagnostic.add("source-change");setReadFailed(false);setDetail(null);resetGroups();setDataKey(key);setLabelIP("");setLabel("");if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(hydrateConns(sourceKey(active))??[]);setClosed(historyFor(active).closed);setClient("")},[active&&sourceKey(active)])
-  useEffect(()=>{if(active&&selected&&visible&&foreground)historyFor(active).resume()},[active&&sourceKey(active),selected,visible,foreground,resume])
+  useEffect(()=>{diagnostic.add("source-change");setReadFailed(false);setDetail(null);resetGroups();setDataKey(key);setLabelIP("");setLabel("");if(!active)return;seenBox.seen.clear();seenBox.init=false;setFresh({});setLabels(clientLabels(active));setConns(firstFrame());setClosed(history?.closed??[]);setClient("")},[active&&sourceKey(active)])
   useEffect(()=>{
     // Delays belong to this poll owner, not to the retained page. A restart must
     // reveal rows whose previous owner's callbacks can no longer complete.
     setFresh({})
-    if(!active||!selected||!visible||!foreground){diagnostic.add("effect-skip",{reason:!active?"no-source":!selected?"not-selected":!visible?"not-visible":"not-foreground"});return}
+    if(!active||!history||!selected||!visible||!foreground){diagnostic.add("effect-skip",{reason:!active?"no-source":!selected?"not-selected":!visible?"not-visible":"not-foreground"});return}
     const diagnosticOwner=diagnostic.start();let diagnosticRequest=0
     let alive=true,request: {abort:AbortController;at:number}|undefined
     const timers=new Set<ReturnType<typeof setTimeout>>()
@@ -1032,7 +1034,8 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     // Native timeout/abort may settle only after JS resumes. Bound publication
     // by wall-clock age too, and reuse the normal poll to replace expired reads.
     const maxAge=Math.max(1500,prefs.requestTimeout*1000)
-    setErr("");const h=historyFor(active)
+    setErr("");const h=history
+    if(!h.recent(Date.now()))h.resume()
     function expire(){
       if(!current()||!currentSource())return
       h.resume();setReadFailed(true);setErr("连接读取超时，等待下一次采样。")
@@ -1052,8 +1055,9 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         const xs=await loadConnections(active!,owned.abort.signal)
         const diagnosticTotals=diagnostic.received(xs,requestNumber,diagnosticOwner)
         if(publishable()){
-          owner.sampledAt=Date.now();owner.sampleEpoch=scene.epoch
-          h.sample(xs,owner.sampledAt);const published=[...h.active];diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active);setClosed([...h.closed]);setReadFailed(false);setErr("")
+          const sampledAt=Date.now()
+          if(!h.recent(sampledAt))h.resume()
+          h.sample(xs,sampledAt);const published=h.active;diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active);setClosed([...h.closed]);setReadFailed(false);setErr("")
           const ids=[...h.active.map(x=>"a:"+x.id),...h.closed.map(x=>"c:"+x.id)]
           if(seenBox.init){
             const nw=ids.filter(id=>!seenBox.seen.has(id))
@@ -1074,7 +1078,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         }else diagnostic.add("drop",{owner:diagnosticOwner,request:requestNumber,reason:dropReason()})
       }catch{
         diagnostic.add("request-end",{owner:diagnosticOwner,request:requestNumber,reason:"error"})
-        if(publishable()){setReadFailed(true);setErr(safeError())}
+        if(publishable()){h.resume();setReadFailed(true);setErr(safeError())}
         else diagnostic.add("drop",{owner:diagnosticOwner,request:requestNumber,reason:dropReason()})
       }finally{
         // A current request that timed out is not an obsolete response.
@@ -1127,7 +1131,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   // ScrollView can emit disappear while its selected native tab is still visible.
   // Only the tab/scene and explicit root navigation binding own polling visibility.
   function openDetail(x:Conn){if(!currentSource())return;scene.detail=true;scene.stop?.();setDetail({key,x})}
-  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;owner.sampleEpoch=-1;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage readFailed={showReadError} stale={(stale||!conns.includes(detail!.x))&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
+  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage readFailed={showReadError} stale={(stale||!conns.includes(detail!.x))&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
   const now=Date.now()
   function connectionCard(x:Conn){
       const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""

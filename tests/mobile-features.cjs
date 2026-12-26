@@ -50,6 +50,16 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   assert.equal(p.quota.used,400);assert.equal(p.quota.remaining,600);assert.ok(p.quota.expire)
   const card=render(pages.ProviderCard,{c:device,p,kind:'proxies',onChanged(){}},true);assert.ok(text(card).includes('剩余 600 B'));assert.ok(text(card).includes('40.0%'));unmount()
  })
+ await test('代理来源名称紧跟蓝色链接图标，右侧刷新按钮独立，关闭图标或规则提供者不显示',()=>{
+  const p={name:'Example / 长名称',type:'Proxy',vehicleType:'HTTP',count:8,updatedAt:''}
+  for(const kind of ['proxies','rules'])for(const showIcon of [true,false]){
+   const tree=render(pages.ProviderCard,{c:device,p,kind,showIcon,onChanged(){}},true)
+   const icons=nodes(tree,'Image').filter(n=>n.props.systemName==='link')
+   assert.equal(icons.length,Number(kind==='proxies'&&showIcon))
+   if(icons.length){const row=nodes(tree,'HStack').find(n=>n.props.children[1]?.props?.systemName==='link');assert.ok(row);assert.equal(text(row.props.children[0]),p.name);assert.equal(icons[0].props.foregroundStyle,'systemBlue')}
+   assert.equal(nodes(tree,'Button').length,1);assert.equal(nodes(nodes(tree,'Button')[0],'Image')[0].props.systemName,'arrow.triangle.2.circlepath');unmount()
+  }
+ })
  await test('节点与策略组搜索保持原测速目标和选中状态，隐藏超时不隐藏未知',async()=>{
   const groups=[{name:'Video',type:'Selector',now:'Osaka',all:['Tokyo','Osaka','Tokyo2','Tokyo3'],delays:{Tokyo:35,Osaka:99,Tokyo2:0}},{name:'Music',all:['Paris'],delays:{Paris:10},now:'Paris',type:'Selector'}]
   const original=api.loadGroups;api.loadGroups=async()=>groups;responder=url=>({body:url.endsWith('/configs')?{mode:'rule'}:{providers:{}}})

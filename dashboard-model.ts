@@ -49,6 +49,10 @@ export function rankTransfers(groups:ConnectionBucket[],metric:TransferMetric) {
 
 export class ConnectionHistory {
   active: Conn[] = []; closed: Conn[] = []; private at = 0
+  recent(now:number) {
+    const age=now-this.at
+    return this.at>0&&age>=0&&age<=10000?this.active:undefined
+  }
   sample(xs: Conn[], at: number) {
     const prev = new Map(this.active.map(x => [x.id, x])), ids = new Set(xs.map(x => x.id)), dt = (at - this.at) / 1000
     // Head insertion used to move the whole history once per disappeared row.
