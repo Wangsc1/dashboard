@@ -98,9 +98,24 @@ function mount(c){
   responder=(u,i)=>i.method!=='GET'?{status:204}:u.includes('/providers/')?{body:providers(0)}:u.endsWith('/connections')?{body:{connections:[]}}:{body:groups(actual),responseWait:fail?wait.promise:undefined,status:fail?500:200}
   const a=mount(c);await settle();a.close();actual='B';fail=true
   const b=mount(c);await settle();const preview=b.draw();assert.equal(nodes(preview,'Text').filter(n=>text(n)==='A').length,2);assert.doesNotMatch(text(preview),/快照待核验/)
-  const frozen=item(preview,'B').props;assert.equal(frozen.disabled,true);frozen.action();wait.release();await settle();assert.equal(item(b.draw(),'B').props.disabled,true);b.close()
+  const frozen=item(preview,'B').props;assert.equal(frozen.disabled,false);frozen.action();wait.release();await settle();assert.equal(item(b.draw(),'B').props.disabled,true);b.close()
   fail=false;await api.selectProxy(c,'G','B','A');await assert.rejects(api.selectProxy(c,'G','C','A'),/当前节点已变化/)
   assert.equal(method('PUT').length,0);assert.equal(method('DELETE').length,0)
+ })
+ await test('代理缓存首帧、返回标签与前台时不灰显，慢刷新期间点选仍先核对当前节点',async()=>{
+  const c=device('entry-choice'),slow=gate();let actual='A',lag=false,changed=false
+  calls.length=0;pref.savePreferences({disconnectOnSwitch:false})
+  responder=(u,i)=>{
+   if(i.method==='PUT'){actual=JSON.parse(i.body).name;return {status:204}}
+   if(u.endsWith('/proxies/G'))return {body:group(actual)}
+   if(u.includes('/providers/'))return {body:providers(0),responseWait:lag?slow.promise:undefined}
+   return {body:groups(changed?'C':actual)}
+  }
+  const a=mount(c);await settle();a.close();lag=true;const b=mount(c);await settle()
+  const choose=n=>{const btn=item(b.draw(),n);assert.equal(btn.props.disabled,false);btn.props.action()}
+  choose('B');await settle();assert.equal(method('PUT').length,1);assert.equal(b.data().g.now,'B')
+  emitScene('background');b.draw();emitScene('active');assert.equal(item(b.draw(),'A').props.disabled,false)
+  changed=true;choose('A');await settle();assert.equal(method('PUT').length,1);slow.release();await settle();assert.equal(b.data().g.now,'C');b.close()
  })
  await test('B4: exact old route, stable unique IDs only; explicit disconnect-all remains separate',async()=>{
   const c=device('precise'),raw=(id,chains=['Leaf','A','G'],offset=0)=>({id,chains,start:new Date(now+offset).toISOString()})
@@ -205,9 +220,21 @@ function mount(c){
    now+=3600000;if(mode==='background')emitScene('active')
    responder=()=>({body:{connections:[]},responseWait:wait.promise});const first=p.render(props(c));assert.match(text(first),/old.invalid/);assert.doesNotMatch(text(first),/快照|暂不可用|B\/s/)
    button(first,'查看连接详情').props.action();const dest=p.render().props.navigationDestination;wait.release();await settle();const detail=owner(pages.ConnectionDetailPage)
-   const words=text(detail.render(dest.content.props));assert.equal(dest.content.props.stale,true);assert.match(words,/old.invalid/);assert.doesNotMatch(words,/快照|暂不可用|活跃中|B\/s/);detail.close()
+   const words=text(detail.render(dest.content.props));assert.equal(dest.content.props.stale,true);assert.match(words,/old.invalid/);assert.ok(nodes(detail.render(dest.content.props),'Text').filter(n=>text(n)==='—').length>=2);assert.doesNotMatch(words,/快照|暂不可用|活跃中|B\/s/);detail.close()
    dest.onChanged(false);p.render();await settle();assert.doesNotMatch(text(p.render()),/old.invalid|快照已过期/);p.close()
   }
+ })
+ await test('连接缓存保留列表、分组、拓扑和排行速率行，未采样不伪造速率或名次',async()=>{
+  const c=device('entry-rate'),p=owner(pages.ConnectionsPage),hold=gate()
+  store.set('dashboard_connections_snapshot_v1',{key:model.sourceKey(c),at:now,conns:[{id:'one',host:'cached.invalid',src:'',dst:'',start:now,up:2,down:4,upSpeed:90,downSpeed:30}]})
+  responder=()=>({body:{connections:[{id:'one',metadata:{host:'cached.invalid'},download:1024}]},responseWait:hold.promise})
+  p.render(props(c));await settle()
+  const pick=(title,value)=>nodes(p.render(),'Picker').find(n=>n.props.title===title).props.onChanged(value)
+  for(const view of ['list','group','path','rank']){
+   pick('连接视图',view);if(view==='rank')pick('排行指标','downSpeed')
+   const t=p.render();assert.match(text(t),/速率.*—.*—/);assert.doesNotMatch(text(t),/B\/s|#1/)
+  }
+  hold.release();await settle();const t=p.render();assert.equal(nodes(t,'Picker').find(n=>n.props.title==='排行指标').props.value,'downSpeed');assert.match(text(t),/B\/s/);p.close()
  })
  await test('Silent connection hydration hides stale rates until success and still reports failed reads',async()=>{
   const c=device('silent-snapshot'),p=owner(pages.ConnectionsPage),hold=gate()
@@ -217,6 +244,18 @@ function mount(c){
   hold.release();await settle();const failed=text(p.render());assert.match(failed,/请求未完成/);assert.doesNotMatch(failed,/B\/s/)
   responder=()=>({body:{connections:[{id:'one',metadata:{host:'new.invalid'},download:1024}]}});await p.render().props.refreshable();await settle()
   const recovered=text(p.render());assert.match(recovered,/new.invalid/);assert.doesNotMatch(recovered,/过期|暂不可用|请求未完成/);p.close()
+ })
+ await test('缓存规则提供者可以立即点按或下拉，核对后才更新，条目消失则不写入',async()=>{
+  for(const batch of [false,true])for(const missing of [false,true]){
+   const c=device('entry-provider-'+batch+missing),hold=gate(),page=owner(pages.RulesPage),card=owner(pages.ProviderCard)
+   let slow=false;calls.length=0;alerts.length=0
+   responder=(u,i)=>i.method==='PUT'?{status:204}:u.includes('/providers/')?{body:providers(missing&&slow?0:1),responseWait:slow?hold.promise:undefined}:{body:{rules:[]}}
+   const seed=owner(pages.RulesPage);seed.render(props(c));await settle();seed.close();slow=true
+   page.render(props(c));await settle();item(page.render(),'providers').props.action();const tree=page.render()
+   const view=card.render(nodes(tree,pages.ProviderCard)[0].props),btn=button(view,'更新规则提供者')
+   assert.equal(btn.props.disabled,false);const action=batch?tree.props.refreshable():btn.props.action();await settle();assert.equal(method('PUT').length,0)
+   hold.release();await action;await settle();assert.equal(method('PUT').length,missing?0:1);assert.equal(alerts.length,Number(missing));card.close();page.close()
+  }
  })
  await test('B7: single refresh and pull share only the same pending write and can retry after success or failure',async()=>{
   for(const fail of [false,true]){

@@ -44,6 +44,18 @@ export function GroupIcon({g}:{g:Group}) {
   return image ? <Image image={image} resizable scaleToFit frame={{width:28,height:28}}/> : <Image systemName={symbol || "point.3.connected.trianglepath.dotted"} font={14} fontWeight="semibold" foregroundStyle="systemBlue" frame={{width:28,height:28}} background={<RoundedRectangle cornerRadius={8} fill={tintSurface("systemBlue")}/>}/>
 }
 type DashboardKernel = Awaited<ReturnType<typeof pinDashboardKernel>>
+async function matchRuleProviders(c:Controller,items:Provider[],current:()=>boolean){
+  const pin=await pinDashboardKernel(c)
+  if(!current())return
+  const live=await loadProviders(pin.controller,"rules")
+  if(!current())return
+  const names=new Map(live.map(p=>[p.name,p]))
+  if(!pin.current()||items.some(p=>{
+    const item=names.get(p.name)
+    return !item||item.vehicleType!==p.vehicleType||item.type!==p.type||item.behavior!==p.behavior||item.format!==p.format
+  }))throw new Error("规则提供者已变化，请刷新后重试")
+  return pin
+}
 async function updateAllProviders(pin:DashboardKernel,kind:"proxies"|"rules",ps:Provider[],live:()=>boolean){
   const list=ps.filter(x=>["http","file"].includes(x.vehicleType.toLowerCase()))
   if(!list.length)return
@@ -93,21 +105,23 @@ export function ProviderCard({c,p,kind,onChanged,pin,available}:{c:Controller;p:
   const key=sourceKey(c),refreshable=["http","file"].includes(p.vehicleType.toLowerCase()), label=p.vehicleType.toLowerCase()==="http"?"远程订阅":p.vehicleType
   const refresh=async()=>{
     const current=()=>guard.alive&&sourceKey(c)===key&&(available?.()??true)
-    if(guard.busy||!current()||!refreshable||pin===null)return
+    if(guard.busy||!current()||!refreshable)return
     guard.busy=true;setBusy(true)
     try{
-      if(pin&&!await pin.verify()){
+      const target=pin===null?await matchRuleProviders(c,[p],current):pin
+      if(!current()||pin===null&&!target)return
+      if(target&&!await target.verify()){
         if(current()){onChanged();await Dialog.alert({title:"未更新",message:"内核来源已改变或无法核验，请重新确认。"})}
         return
       }
-      await updateProvider(pin?.controller??c,kind,p.name,()=>current()&&(!pin||pin.current()))
+      await updateProvider(target?.controller??c,kind,p.name,()=>current()&&(!target||target.current()))
       if(current())onChanged()
     }
     catch(e){if(current())await Dialog.alert({title:"更新未完成",message:providerUpdateError(e,kind)})}
     finally{guard.busy=false;if(guard.alive)setBusy(false)}
   }
   if(kind==="rules")return <Card>
-    <HStack spacing={10}><IconBadge icon="square.stack.3d.up" color="systemIndigo"/><Text font={16} fontWeight="semibold" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{p.name}</Text><Button accessibilityLabel="更新规则提供者" disabled={busy || !refreshable || pin===null} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button></HStack>
+    <HStack spacing={10}><IconBadge icon="square.stack.3d.up" color="systemIndigo"/><Text font={16} fontWeight="semibold" frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{p.name}</Text><Button accessibilityLabel="更新规则提供者" disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button></HStack>
     <HStack spacing={6}><MiniPill text={label}/>{p.behavior?<MiniPill text={p.behavior} color="systemIndigo"/>:null}<Spacer/><MiniPill text={p.count===null?"数量未提供":`${p.count} 条规则`} color={p.count===null?undefined:"systemBlue"}/></HStack>
     <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
     {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
@@ -374,8 +388,8 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
     return sortedNodes(g,delays).filter(n=>(groupMatch||n.toLowerCase().includes(query))&&(!hideTimeouts||guard.issues.has(ids[n])||!(delays[n]===0||delays[n]===undefined&&failed.has(ids[n]))))
   },[isOpen,g.all,g.name,delays,prefs.nodeSort,query,hideTimeouts,failed])
   const toggleOpen=()=>{setOpen(v=>!v)}
-  const checked=()=>!selection||(selection.alive&&selection.ready.get(g.name)===g&&!selection.unverified.has(g.name)&&autoTest&&(autoCurrent?.()??true))
-  const readOnly=unknown||!checked()||!selectable(g)
+  const checked=()=>!selection||(selection.alive&&!!selection.refresh&&selection.ready.get(g.name)===g&&!selection.unverified.has(g.name)&&autoTest&&(autoCurrent?.()??true))
+  const readOnly=unknown||!selectable(g)||!!selection&&selection.ready.get(g.name)!==g
   async function select(n:string){
     if(readOnly||!checked()||n===now||guard.selecting||selectionWrites.get(key)?.has(g.name)||!sameSource()||!g.all.includes(n))return
     // The write lock survives filtering; it must not dim verified node cards.
@@ -383,7 +397,7 @@ export function GroupSection({c,g,onChanged,selection,expanded=false,query="",hi
     if(selection)selection.read++
     const writes=selectionWrites.get(key)??new Map<string,Promise<void>>()
     selectionWrites.set(key,writes)
-    const work=selectProxy(c,g.name,n,selection?g.now:undefined,!!selection)
+    const work=selectProxy(c,g.name,n,selection?g.now:undefined,!!selection,selection?g.type:undefined)
     const release=()=>{
       writes.delete(g.name)
       if(!writes.size)selectionWrites.delete(key)
@@ -573,7 +587,9 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
   const needle=searchNodes.trim().toLowerCase()
   const nodeActions=useProxyNodeActions(active,selected&&scene.active)
   const [providerTick,refreshProviders]=useState(0)
-  const selection=useMemo<SelectionOwner>(()=>({alive:true,ready:new Map(),read:0,unverified:new Set((cached?.groups??[]).filter(g=>g.selectionUnknown).map(g=>g.name)),confirm(g,node){
+  // Cache identity permits a tap, not a write. selectProxy checks the live group before PUT.
+  const selection=useMemo<SelectionOwner>(()=>({alive:true,ready:new Map((cached?.groups??[])
+    .filter(g=>!g.selectionUnknown&&!selectionWrites.get(cacheKey)?.has(g.name)).map(g=>[g.name,g])),read:0,unverified:new Set((cached?.groups??[]).filter(g=>g.selectionUnknown).map(g=>g.name)),confirm(g,node){
     if(selection.ready.get(g.name)!==g)return
     const next={...g,now:node}
     selection.ready.set(g.name,next)
@@ -615,11 +631,11 @@ export function ProxiesPage({active,version,onClose,selected=true}:{active:Contr
     }
     const refresh=()=>{
       const read=++selection.read
-      void reload(read).catch(()=>{if(current(read))setErr(safeError())})
+      void reload(read).catch(()=>{if(current(read)){selection.ready.clear();setErr(safeError())}})
     }
     refresh()
     selection.refresh=()=>{refresh();refreshProviders(n=>n+1)}
-    return()=>{alive=false;selection.refresh=undefined;selection.ready.clear()}
+    return()=>{alive=false;selection.refresh=undefined}
   },[selection,version,tick,p.showHidden,p.showGlobal,globalMode,p.nestedDelay,selected,visible,revision])
   useEffect(()=>{if(!active||!showProviders||!selected||!visible||!scene.active)return;let alive=true;const epoch=scene.epoch,current=()=>alive&&scene.active&&scene.epoch===epoch;setProviderErr("");loadProviders(active,"proxies").then(x=>{if(current()){setProviders(x);setProvidersLoaded(true);setProviderErr("");setProxyCache(cacheKey,{groups:proxyCache.get(cacheKey)?.groups??[],providers:x})}}).catch(e=>{if(current())setProviderErr(providerLoadError(e))});return()=>{alive=false}},[active&&sourceKey(active),version,tick,providerTick,showProviders,selected,visible,revision])
   const remote=groupSource===cacheKey?providers.filter(x=>x.vehicleType.toLowerCase()==="http"):[]
@@ -774,9 +790,13 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     if(session.pull)return session.pull
     lock();session.read++
     const epoch=scene.epoch,visit=session.visit,current=()=>live()&&scene.epoch===epoch&&session.visit===visit
-    // No target for a hydrated-only list: first read, never write from a cached provider name.
-    const update=providerRead.pin&&providerRead.items===providers?updateAllProviders(providerRead.pin,"rules",providers,current):Promise.resolve()
-    const p=update.then(()=>reloadRules(current)).finally(()=>{if(session.pull===p)session.pull=undefined})
+    const update=async()=>{
+      if(!providers.length)return
+      const pin=providerRead.items===providers?providerRead.pin:await matchRuleProviders(active,providers,current)
+      if(pin&&current())await updateAllProviders(pin,"rules",providers,current)
+    }
+    const p=update().catch(()=>{if(current())return Dialog.alert({title:"未更新",message:"无法核对规则提供者，请刷新后重新确认。"})})
+      .then(()=>reloadRules(current)).finally(()=>{if(session.pull===p)session.pull=undefined})
     session.pull=p;return p
   }
   const toggleRule=(r:Rule,disabled:boolean)=>{
@@ -864,6 +884,7 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
     if(filters.order)matches.sort((a,b)=>compareHits(a,b,filters.order)||a.no-b.no)
     return matches
   },[rules,qRules,filters])
+  const fromCache=providerRead.items!==providers
   const shownProviders=useMemo(()=>{const needle=qProv.toLowerCase();return needle?providers.filter(p=>[p.name,p.type,p.vehicleType].join(" ").toLowerCase().includes(needle)):providers},[providers,qProv])
   return Shell({title:active?.name??"规则",refresh:pullRules,onAppear:()=>{scene.vis.appear();setVisible(true)},onDisappear:()=>{if(scene.vis.disappear(Date.now())){session.visible=false;session.visit++;setVisible(false)}},toolbar:rootToolbar("rules",onClose,<Menu label={<Image systemName="ellipsis"/>}><Toggle title="禁用规则时打断连接" value={prefs.interruptOnRuleDisable} onChanged={(v:boolean)=>updatePreference({interruptOnRuleDisable:v})}/></Menu>),children:<>{!active?<Empty/>:dataKey!==rulesKey?null:<>{listControls(<>
       <HStack spacing={6}>
@@ -878,7 +899,7 @@ export function RulesPage({active,version,onClose,selected=true}:{active:Control
         <HStack>{rulePicker("规则状态",filters.status,[["","全部状态"],["on","已启用"],["off","已禁用"],["never","从未命中"]],status=>updateFilters({status}))}<Spacer/>{rulePicker("规则排序",filters.order,[["","默认顺序"],["most","命中最多"],["least","命中最少"],["recent","最近命中"]],order=>updateFilters({order}))}</HStack>
       </VStack>:null}
       {tab==="rules"&&filtered?<HStack><Hint>{`匹配 ${shown.length} 条`}</Hint><Spacer/><Button title="重置筛选与排序" action={()=>updateFilters(defaultRuleFilters)}/></HStack>:null}
-    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={`${rulesKey}|${p.name}`} c={active} p={p} kind="rules" pin={providerRead.items===providers?providerRead.pin:null} available={()=>live()&&!session.pull&&providerRead.items===providers} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
+    </>)}{err?<Hint>{err}</Hint>:providerErr?<Hint>{providerErr}</Hint>:null}{tab==="providers"?<>{shownProviders.slice(0,limit).map(p=><ProviderCard key={`${rulesKey}|${p.name}`} c={active} p={p} kind="rules" pin={fromCache?null:providerRead.pin} available={()=>live()&&!session.pull&&(fromCache||providerRead.items===providers)} onChanged={()=>setTick(t=>t+1)}/>)}<Pages hideCount limit={limit} total={shownProviders.length} more={()=>setLimit(limit+80)}/></>:<>{shown.slice(0,limit).map(r=>{
       const pending=pendingRules.get(r.index as number)
       const state=pending?"locked":ready&&session.ready?"ready":err?"locked":"checking"
       return ruleListCard(sameRule(pending,r)?{...r,disabled:pending.disabled}:r,state,v=>toggleRule(r,!v))
@@ -896,6 +917,9 @@ export function splitHostPort(addr:string):[string,string] {
 function DetailRow({title,value,color,stacked=false}:{title:string;value:string;color?:string;stacked?:boolean}) {
   const content=<Text font={13} foregroundStyle={(color??"secondaryLabel") as any} multilineTextAlignment={stacked?"leading":"trailing"} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:stacked?"leading":"trailing"}}>{value||"未提供"}</Text>
   return stacked?<VStack alignment="leading" spacing={4} padding={{vertical:2}}><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">{title}</Text>{content}</VStack>:<HStack spacing={10}><Text font={13} fixedSize={{horizontal:true,vertical:false}}>{title}</Text>{content}</HStack>
+}
+function connectionRate(value:number|undefined,waiting:boolean){
+  return waiting?"—":fmtSpeed(value??0)
 }
 export function ConnectionDetailPage({x,onDisconnect,stale=false,readFailed=false}:{x:Conn;onDisconnect:(x:Conn)=>void;stale?:boolean;readFailed?:boolean}) {
   const status=x.closedAt?"已关闭":!stale?"活跃中":readFailed?"快照已过期":null
@@ -917,12 +941,12 @@ export function ConnectionDetailPage({x,onDisconnect,stale=false,readFailed=fals
           <VStack alignment="leading" spacing={4} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={tintSurface("systemBlue",0.09,0.18)} stroke={CARD_STROKE}/>)}>
             <HStack spacing={5}><Image systemName="arrow.up.circle.fill" font={12} foregroundStyle="systemBlue"/><Text font={11.5} foregroundStyle="secondaryLabel">上传</Text></HStack>
             <Text font={18} fontWeight="semibold" foregroundStyle="label">{fmtBytes(x.up)}</Text>
-            {stale?null:<Text font={12} fontWeight="medium" foregroundStyle="systemBlue">{fmtSpeed(x.upSpeed??0)}</Text>}
+            <Text font={12} fontWeight="medium" foregroundStyle="systemBlue">{connectionRate(x.upSpeed,stale)}</Text>
           </VStack>
           <VStack alignment="leading" spacing={4} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={tintSurface("systemGreen",0.09,0.18)} stroke={CARD_STROKE}/>)}>
             <HStack spacing={5}><Image systemName="arrow.down.circle.fill" font={12} foregroundStyle="systemGreen"/><Text font={11.5} foregroundStyle="secondaryLabel">下载</Text></HStack>
             <Text font={18} fontWeight="semibold" foregroundStyle="label">{fmtBytes(x.down)}</Text>
-            {stale?null:<Text font={12} fontWeight="medium" foregroundStyle="systemGreen">{fmtSpeed(x.downSpeed??0)}</Text>}
+            <Text font={12} fontWeight="medium" foregroundStyle="systemGreen">{connectionRate(x.downSpeed,stale)}</Text>
           </VStack>
         </HStack>
       </VStack>
@@ -947,12 +971,12 @@ type ConnectionView="list"|"group"|"rank"|"path"
 const connectionViews={list:"列表",group:"分组",rank:"排行",path:"拓扑"}
 const axes={device:"设备",host:"域名",node:"节点"}
 const rankMetrics={traffic:"总流量",down:"下载流量",up:"上传流量",count:"连接数",downSpeed:"下载速率",upSpeed:"上传速率"}
-function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric,rank:number,active:boolean,open:boolean,toggle:()=>void){
-  const n=transferValue(g,metric),value=metric==="count"?`${n} 条`:metric.endsWith("Speed")?fmtSpeed(n):fmtBytes(n)
+function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric,rank:number,active:boolean,stale:boolean,open:boolean,toggle:()=>void){
+  const n=transferValue(g,metric),value=metric==="count"?`${n} 条`:metric.endsWith("Speed")?connectionRate(n,stale):fmtBytes(n)
   return <Button key={`bucket:${g.key}`} buttonStyle="plain" accessibilityLabel={`展开连接分组 ${g.title}`} action={toggle}>
     <VStack frame={{minWidth:0,maxWidth:"infinity"}} contentShape="rect"><Card compact>
       <HStack spacing={7}>
-        {view==="rank"?<MiniPill text={`#${rank}`} color={rank<=3?"systemOrange":"secondaryLabel"}/>:null}
+        {view==="rank"?<MiniPill text={stale&&metric.endsWith("Speed")?"—":`#${rank}`} color={rank<=3?"systemOrange":"secondaryLabel"}/>:null}
         <Text font={14} fontWeight="semibold" lineLimit={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{g.title}</Text>
         <MiniPill text={`${g.items.length} 条`} color="systemBlue"/>
         <Image systemName={open?"chevron.up":"chevron.down"} font={11} foregroundStyle="secondaryLabel"/>
@@ -962,7 +986,7 @@ function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric
         <Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>
       </HStack>):null}
       {view==="rank"?<HStack><Hint>{rankMetrics[metric]}</Hint><Spacer/><Text font={15} fontWeight="semibold" foregroundStyle="systemBlue" monospacedDigit>{value}</Text></HStack>:null}
-      {active?connectionTraffic("速率",fmtSpeed(g.downSpeed),fmtSpeed(g.upSpeed)):null}
+      {active?connectionTraffic("速率",connectionRate(g.downSpeed,stale),connectionRate(g.upSpeed,stale)):null}
       {connectionTraffic("累计",fmtBytes(g.down),fmtBytes(g.up))}
     </Card></VStack>
   </Button>
@@ -1073,12 +1097,12 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
     const source=(tab==="active"?conns:closed).filter(x=>!fresh[(tab==="active"?"a:":"c:")+x.id])
     return [...filterConnections(source,query.text,client,labels,query.exactHost)].sort(CONN_SORT_FNS[sort])
   },[conns,closed,tab,fresh,query,client,labels,sort])
-  const ranking=(tab==="closed"||stale)&&metric.endsWith("Speed")?"traffic":metric
+  const ranking=tab==="closed"&&metric.endsWith("Speed")?"traffic":metric
   const groups=useMemo(()=>{
     if(view==="list")return []
     const buckets=groupConnections(shown,view==="path"?"path":axis,labels)
-    return view==="rank"?rankTransfers(buckets,ranking):buckets
-  },[shown,view,axis,labels,ranking])
+    return view==="rank"&&!(stale&&ranking.endsWith("Speed"))?rankTransfers(buckets,ranking):buckets
+  },[shown,view,axis,labels,ranking,stale])
   diagnostic.render(conns,shown.length,Object.keys(fresh).length)
   const clients=useMemo(()=>Array.from(new Set([...conns,...closed].map(x=>x.sourceIP??"").filter(Boolean))),[conns,closed])
   async function close(x?:Conn,fromDetail?:typeof detail){
@@ -1123,7 +1147,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
                 <HStack spacing={5}><MiniPill text={x.network||"未提供"} color="systemGreen"/>{x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}<Spacer minLength={0}/><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{x.start?formatAgo(x.start,now):"时间未提供"}</Text>{x.closedAt&&dur?<MiniPill text={dur}/>:null}</HStack>
                 {prefs.connectionStyle==="standard"?<HStack spacing={6}><Image systemName="laptopcomputer" font={11} foregroundStyle="secondaryLabel"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src}</Text></HStack>:null}
                 <VStack alignment="leading" spacing={4} padding={{horizontal:8,vertical:5}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemGroupedBackground"/>}>
-                  {!x.closedAt&&!stale?connectionTraffic("速率",fmtSpeed(x.downSpeed??0),fmtSpeed(x.upSpeed??0)):null}
+                  {!x.closedAt?connectionTraffic("速率",connectionRate(x.downSpeed,stale),connectionRate(x.upSpeed,stale)):null}
                   {connectionTraffic("累计",fmtBytes(x.down),fmtBytes(x.up))}
                 </VStack>
               </VStack>
@@ -1144,7 +1168,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       {view==="group"||view==="rank"?<HStack spacing={8}>
         <Picker title="分组依据" pickerStyle="menu" value={axis} onChanged={(v:typeof axis)=>{setAxis(v);resetGroups()}}>{Object.entries(axes).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}</Picker>
         <Spacer/>
-        {view==="rank"?<Picker title="排行指标" pickerStyle="menu" value={ranking} onChanged={(v:TransferMetric)=>{setMetric(v);resetGroups()}}>{Object.entries(rankMetrics).filter(([key])=>tab==="active"&&!stale||!key.endsWith("Speed")).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}</Picker>:null}
+        {view==="rank"?<Picker title="排行指标" pickerStyle="menu" value={ranking} onChanged={(v:TransferMetric)=>{setMetric(v);resetGroups()}}>{Object.entries(rankMetrics).filter(([key])=>tab==="active"||!key.endsWith("Speed")).map(([key,title])=><Text key={key} tag={key}>{title}</Text>)}</Picker>:null}
       </HStack>:null}
       {search?listSearch("搜索连接...",query.text,v=>{setQuery({text:v,exactHost:false});setLimit(60)},"清除连接搜索"):null}
       {client?<HStack spacing={8} padding={{horizontal:10,vertical:6}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.10,0.20)}/>}><Image systemName="line.3.horizontal.decrease.circle.fill" font={13} foregroundStyle="systemBlue"/><Text font={12.5} fontWeight="medium" foregroundStyle="systemBlue" lineLimit={1}>{`同源筛选：${labels[client]?`${labels[client]} (${client})`:client}`}</Text><Spacer/><Button buttonStyle="plain" accessibilityLabel="清除同源筛选" action={()=>{setClient("");setLimit(60)}}><HStack spacing={3}><Text font={12} fontWeight="semibold" foregroundStyle="systemBlue">清除</Text><Image systemName="xmark.circle.fill" font={13} foregroundStyle="systemBlue"/></HStack></Button></HStack>:null}
@@ -1166,7 +1190,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       {groups.slice(0,limit).map((g,i)=>{
         const open=g.key===expandedKey
         return <VStack key={g.key} spacing={8}>
-          {bucketCard(g,view,ranking,i+1,tab==="active"&&!stale,open,()=>{setExpandedKey(open?null:g.key);setChildLimit(60)})}
+          {bucketCard(g,view,ranking,i+1,tab==="active",stale,open,()=>{setExpandedKey(open?null:g.key);setChildLimit(60)})}
           {open?<>{g.items.slice(0,childLimit).map(connectionCard)}<Pages hideCount limit={childLimit} total={g.items.length} more={()=>setChildLimit(childLimit+60)}/></>:null}
         </VStack>
       })}

@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, cpuRowsComplete, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, headerProfile, identityVersion, clearControllerHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.217"
+export const VERSION = "1.218"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -955,7 +955,7 @@ function oldRouteConnections(xs: Conn[], route: string[]) {
 }
 export class ProxySwitchedDisconnectError extends Error {}
 const pendingProxyCleanup = new Map<string,object>()
-export async function selectProxy(c0: Controller, group: string, name: string, expected?: string, interactive = false) {
+export async function selectProxy(c0: Controller, group: string, name: string, expected?: string, interactive = false, expectedType?: string) {
   const cleanupKey = JSON.stringify([c0.id,group])
   pendingProxyCleanup.delete(cleanupKey)
   const disconnect = getPreferences().disconnectOnSwitch, pin = await pinDashboardKernel(c0), c = pin.controller
@@ -965,7 +965,7 @@ export async function selectProxy(c0: Controller, group: string, name: string, e
   if (disconnect || expected !== undefined) {
     const {proxies} = await http(c, "/proxies")
     const g = isRecord(proxies) && Object.prototype.hasOwnProperty.call(proxies,group) ? proxies[group] : undefined
-    if (!Array.isArray(g?.all) || !g.all.includes(name) || typeof g.now !== "string" || !g.now) throw new ControllerHTTPError("策略组已变化，请刷新后重试")
+    if (!Array.isArray(g?.all) || (expectedType !== undefined && g.type !== expectedType) || !g.all.includes(name) || typeof g.now !== "string" || !g.now) throw new ControllerHTTPError("策略组已变化，请刷新后重试")
     if (g.now === name) {
       if (!pin.current()) throw changedSource()
       return
