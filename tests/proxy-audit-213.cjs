@@ -226,7 +226,7 @@ function mount(c){
    hold.release();await settle();check(p.render(),'2.0','1.0');p.close()
   }
  })
- await test('短期速率仅存内存：超时、后台、失效、读取错误和身份变更不复用',async()=>{
+ await test('速率只留在内存：时钟变化不清空显示，真实读取失败、超时与身份变化不沿用',async()=>{
   for(const mode of ['expired','background','clock','error','source','timeout']){
    const c=device('rate-stop-'+mode),p=owner(pages.ConnectionsPage),hold=gate();let bytes=0;now+=12000
    responder=()=>({body:{connections:[{id:'cached',metadata:{host:'rate.invalid'},download:bytes}]}})
@@ -237,22 +237,45 @@ function mount(c){
    if(mode==='timeout'){responder=()=>({body:{connections:[]},responseWait:hold.promise});const work=p.render().props.refreshable();await settle();now+=9000;hold.release();await work;await settle()}
    p.render({...props(c),selected:false});now+=mode==='expired'?10001:mode==='clock'?-500:500
    const other=mode==='source'?{...c,url:'http://different.invalid'}:c
-   responder=()=>({body:{connections:[]},responseWait:hold.promise});const t=p.render(props(other));assert.doesNotMatch(text(t),/4.0 KB\/s/)
+   responder=()=>({body:{connections:[]},responseWait:hold.promise});const t=p.render(props(other));if(['error','timeout','source'].includes(mode))assert.doesNotMatch(text(t),/4.0 KB\/s/);else assert.match(text(t),/4.0 KB\/s/)
    hold.release();await settle();p.close()
   }
  })
- await test('B6: selected tab and scene resume are stale before the first live read, including detail opened on that frame',async()=>{
+ await test('B6: old snapshots retain last rates but do not claim active status before the live read, including detail',async()=>{
   for(const mode of ['tab','background']){
    const c=device('old-'+mode),p=owner(pages.ConnectionsPage),wait=gate();let bytes=0
    responder=()=>({body:{connections:[{id:'old',download:bytes,metadata:{host:'old.invalid'}}]}})
    p.render(props(c));await settle();now+=1000;bytes=4096;await p.render().props.refreshable();assert.match(text(p.render()),/4.0 KB\/s/)
    if(mode==='tab')p.render({...props(c),selected:false});else emitScene('background')
    now+=3600000;if(mode==='background')emitScene('active')
-   responder=()=>({body:{connections:[]},responseWait:wait.promise});const first=p.render(props(c));assert.match(text(first),/old.invalid/);assert.doesNotMatch(text(first),/快照|暂不可用|B\/s/)
+   responder=()=>({body:{connections:[]},responseWait:wait.promise});const first=p.render(props(c));assert.match(text(first),/old.invalid/);assert.doesNotMatch(text(first),/快照|暂不可用/);assert.match(text(first),/4.0 KB\/s/)
    button(first,'查看连接详情').props.action();const dest=p.render().props.navigationDestination;wait.release();await settle();const detail=owner(pages.ConnectionDetailPage)
-   const words=text(detail.render(dest.content.props));assert.equal(dest.content.props.stale,true);assert.match(words,/old.invalid/);assert.ok(nodes(detail.render(dest.content.props),'Text').filter(n=>text(n)==='—').length>=2);assert.doesNotMatch(words,/快照|暂不可用|活跃中|B\/s/);detail.close()
+   const words=text(detail.render(dest.content.props));assert.equal(dest.content.props.stale,true);assert.match(words,/old.invalid/);assert.match(words,/4.0 KB\/s/);assert.doesNotMatch(words,/快照|暂不可用|活跃中/);detail.close()
    dest.onChanged(false);p.render();await settle();assert.doesNotMatch(text(p.render()),/old.invalid|快照已过期/);p.close()
   }
+ })
+ await test('显示不设时限：离开超过十秒、一小时、一天或后台重建后不闪横线或假零，重新采样不计离开期间流量',async()=>{
+  for(const [mode,gap] of [['tab',10001],['background',3600000],['tab',86400000],['remount',120000],['expired-list',86400000]]){
+   const c=device('indefinite-'+mode+'-'+gap),hold=gate();let p=owner(pages.ConnectionsPage),waiting=false,bytes=1000
+   responder=()=>({responseWait:waiting?hold.promise:undefined,body:{connections:[{id:'one',metadata:{host:'saved.invalid'},download:bytes,upload:bytes/2}]}})
+   p.render(props(c));await settle();bytes+=4096;now+=1000;await p.render().props.refreshable();await settle()
+   if(mode==='tab')p.render({...props(c),selected:false});else if(mode==='background')emitScene('background');else {p.close();p=owner(pages.ConnectionsPage)}
+   now+=gap;bytes+=10000000;waiting=true;if(mode==='background')emitScene('active')
+   function held(t){assert.match(text(t),/4.0 KB\/s/);assert.match(text(t),/2.0 KB\/s/);assert.doesNotMatch(text(t),/速率.*—/)}
+   const first=p.render(props(c));if(mode==='expired-list')assert.doesNotMatch(text(first),/saved.invalid/);else held(first);await settle()
+   const pick=(title,value)=>nodes(p.render(),'Picker').find(n=>n.props.title===title).props.onChanged(value)
+   if(mode!=='expired-list')for(const v of ['group','path','rank','list']){pick('连接视图',v);if(v==='rank')pick('排行指标','downSpeed');held(p.render())}
+   hold.release();waiting=false;await settle();held(p.render());assert.equal(model.historyFor(c).active[0].downSpeed,0)
+   now+=1000;bytes+=3072;await p.render().props.refreshable();await settle();const t=text(p.render());assert.match(t,/3.0 KB\/s/);assert.match(t,/1.5 KB\/s/);assert.doesNotMatch(t,/4.0 KB\/s/);p.close()
+  }
+ })
+ await test('重建采样时，同 ID 不同连接、计数器重置和已消失的连接不能继承速率',()=>{
+  const h=new model.ConnectionHistory(),x={id:'same',start:3,host:'one.invalid',src:'s',dst:'d',network:'tcp',up:10,down:20}
+  for(const patch of [{host:'other.invalid'},{start:4},{dst:'other'},{up:0}]){
+   h.sampleForDisplay([x],now);now+=1000;h.sampleForDisplay([{...x,down:120}],now);now+=20000
+   assert.equal(h.sampleForDisplay([{...x,down:999,...patch}],now)[0].downSpeed,0);h.invalidate()
+  }
+  h.sampleForDisplay([x],now);h.resume();assert.deepEqual(Array.from(h.sampleForDisplay([],now+86400000)),[])
  })
  await test('连接缓存保留列表、分组、拓扑和排行速率行，未采样不伪造速率或名次',async()=>{
   const c=device('entry-rate'),p=owner(pages.ConnectionsPage),hold=gate()

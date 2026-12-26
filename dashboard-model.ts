@@ -49,10 +49,24 @@ export function rankTransfers(groups:ConnectionBucket[],metric:TransferMetric) {
 
 export class ConnectionHistory {
   active: Conn[] = []; closed: Conn[] = []; private at = 0
-  recent(now:number) {
+  display?: Conn[]
+  hasBaseline(now:number) {
     const age=now-this.at
-    return this.at>0&&age>=0&&age<=10000?this.active:undefined
+    return this.at>0&&age>=0&&age<=10000
   }
+  sampleForDisplay(xs:Conn[],at:number){
+    // Resetting the counter baseline must not erase the last displayed rates.
+    if(!this.hasBaseline(at))this.resume()
+    const previous=!this.at&&this.display?.length?new Map(this.display.map(x=>[x.id,x])):undefined
+    this.sample(xs,at)
+    this.display=previous?this.active.map(x=>{
+      const p=previous.get(x.id)
+      if(!p||p.start!==x.start||p.src!==x.src||p.dst!==x.dst||p.host!==x.host||p.network!==x.network||p.up>x.up||p.down>x.down)return x
+      return {...x,upSpeed:p.upSpeed,downSpeed:p.downSpeed}
+    }):this.active
+    return this.display
+  }
+  invalidate(){this.resume();this.display=undefined}
   sample(xs: Conn[], at: number) {
     const prev = new Map(this.active.map(x => [x.id, x])), ids = new Set(xs.map(x => x.id)), dt = (at - this.at) / 1000
     // Head insertion used to move the whole history once per disappeared row.
