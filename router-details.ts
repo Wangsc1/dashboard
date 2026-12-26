@@ -11,7 +11,7 @@ export const detailReads = {
   frp: (c:Controller) => api.loadFrp(c), installed: (c:Controller) => api.loadInstalledPkgs(c),
   available: (c:Controller) => api.loadAvailablePkgs(c,true), disk: (c:Controller) => api.loadDiskUsage(c),
 }
-export type DetailKey = keyof typeof detailReads | "luciMenu" | `panel:${api.WrtPanel}` | `container:${string}`
+export type DetailKey = keyof typeof detailReads | "luciMenu" | `log:${api.NikkiLogKind}` | `panel:${api.WrtPanel}` | `container:${string}`
 type Entry = { updated?: number; value?: any; pending?: Promise<any>; epoch:number; readers?: Set<()=>boolean>; requestPhase?:number }
 const snapshots = new Map<string, Map<string,Entry>>()
 const sourceByControllerId = new Map<string, Set<string>>()
@@ -45,9 +45,9 @@ function pump(prune=true){
 }
 const stale=()=>new Error('路由器详情来源或读取代次已改变')
 export function peekDetail<T>(c:Controller,key:DetailKey):T|undefined{return entry(c,key).value}
-export function invalidateDetails(c:Controller,group:'docker'|'frp'|'software',source=api.overviewSource(c)){
+export function invalidateDetails(c:Controller,group:'docker'|'frp'|'software'|'debugLog',source=api.overviewSource(c)){
   const resources=snapshots.get(source);if(!resources)return
-  const keys=group==='docker'?['docker','containers','images','dockerSettings']:group==='frp'?['frp']:['installed','available','disk']
+  const keys=group==='debugLog'?['log:debug']:group==='docker'?['docker','containers','images','dockerSettings']:group==='frp'?['frp']:['installed','available','disk']
   for(const [key,e]of resources)if(keys.includes(key)||(group==='docker'&&key.startsWith('container:'))){e.epoch++;e.value=undefined;e.pending=undefined;for(const notify of invalidations)notify(source,key)}
   pump()
 }

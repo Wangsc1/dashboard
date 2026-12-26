@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm')
 const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => {')[0]
 vm.runInNewContext(harness+String.raw`
-const logs=load('nikki-logs'),c={id:'nikki-log-test',kind:'openwrt',plugin:'nikki',name:'Router',url:'http://offline.invalid'}
+const logs=load('nikki-logs'),details=load('router-details'),c={id:'nikki-log-test',kind:'openwrt',plugin:'nikki',name:'Router',url:'http://offline.invalid'}
 let body='PRIVATE log body',failure=false,size=20,downloads=0
 const blocks=tree=>nodes(nodes(tree,'Section')[1],'Text').filter(n=>n.props.fixedSize?.vertical).map(text)
 function respond(url,init){
@@ -118,7 +118,7 @@ function respond(url,init){
   responder=respond
  })
  await test('page loads actual snapshots, refreshes, retains navigation; hidden/background pauses and source isolates',async()=>{
-  responder=respond;let initial=render(logs.NikkiLogPage,{c,kind:'app'},true);assert.ok(!text(initial).includes('读取中'));assert.equal(nodes(initial,'ScrollView').length,0);const empty=nodes(initial,'Text').find(n=>text(n)==='尚无可显示的日志');assert.equal(empty.props.frame.minHeight,32);assert.equal(empty.props.frame.alignment,'leading');await flush();let t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes(body));assert.equal(nodes(t,'ScrollView').length,0);assert.equal(blocks(t).join(''),body);assert.ok(text(t).includes('更新时间：'));assert.ok(!text(t).includes('文件修改时间'));assert.ok(!text(t).includes('已读取日志快照'));assert.ok(!text(t).includes('/var/log/nikki'));assert.ok(nodes(t,'Section').every(x=>!x.props.footer))
+  details.selectDetailsSource(c);responder=respond;let initial=render(logs.NikkiLogPage,{c,kind:'app'},true);assert.ok(!text(initial).includes('读取中'));assert.equal(nodes(initial,'ScrollView').length,0);const empty=nodes(initial,'ProgressView')[0];assert.doesNotMatch(text(initial),/尚未读取|正在读取|尚无可显示/);assert.equal(empty.props.frame.minHeight,32);assert.equal(empty.props.frame.alignment,'leading');await flush();let t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes(body));assert.equal(nodes(t,'ScrollView').length,0);assert.equal(blocks(t).join(''),body);assert.ok(text(t).includes('更新时间：'));assert.ok(!text(t).includes('文件修改时间'));assert.ok(!text(t).includes('已读取日志快照'));assert.ok(!text(t).includes('/var/log/nikki'));assert.ok(nodes(t,'Section').every(x=>!x.props.footer))
   t.props.onDisappear();let n=calls.length;await button(t,'刷新').props.action();await flush();assert.equal(calls.length,n)
   t.props.onAppear();await flush();assert.ok(calls.length>n)
   for(const fn of [...sceneListeners])fn('background');n=calls.length;await button(render(logs.NikkiLogPage,{c,kind:'app'}),'刷新').props.action();await flush();assert.equal(calls.length,n)
@@ -148,11 +148,12 @@ function respond(url,init){
  })
  await test('核心日志 2479 行：分块限高、首尾翻页、超长行、完整检索和恢复',async()=>{
   const original=body,oldSize=size,draw=()=>render(logs.NikkiLogPage,{c,kind:'core'})
+  body='cached-core-line';draw();await flush();unmount()
   const rows=Array.from({length:2479},(_,i)=>'line-'+(i+1)+' 中文 '+(i===23?'a'.repeat(1188)+'🙂'.repeat(3200):'x'.repeat(i%80))+(i%2?'\r\n':'\n'))
   body=rows.join('');size=require('node:buffer').Buffer.byteLength(body);let release;const wait=new Promise(r=>release=r)
   responder=(u,i)=>({...respond(u,i),wait})
   try{
-   draw();await flush();assert.ok(text(draw()).includes('正在读取日志'));release();await flush();await flush()
+   const cached=blocks(draw()).join('');assert.equal(cached,'cached-core-line');await flush();assert.equal(blocks(draw()).join(''),cached);assert.equal(nodes(draw(),'ProgressView').length,0);release();await flush();await flush()
    let tree=draw();assert.ok(text(tree).includes('共 2479 行'));assert.equal(nodes(tree,'ScrollView').length,0)
    const before=calls.length;let content='',pages=0
    while(true){
@@ -193,6 +194,58 @@ function respond(url,init){
    return respond(url,init)
   }
  }
+ const settleLogs=async()=>{for(let i=0;i<5;i++)await flush()}
+ await test('进入日志中心预取三种文件，首帧区分正文、空文件和缺失报告，重进无重复下载',async()=>{
+  const dev={...c,id:'log-warm'},before=confirms.length
+  details.selectDetailsSource(dev);calls.length=0
+  responder=(url,init)=>{
+   if(url.endsWith('/ubus')&&JSON.parse(init.body).params[3]?.path?.endsWith('/debug.log'))return {body:{result:[4]}}
+   if(url.endsWith('/cgi-bin/cgi-download'))return {text:init.body.includes('core.log')?'':'private-plugin-entry'}
+   return respond(url,init)
+  }
+  try{
+   const center=render(logs.LogCenterPage,{c:dev},true);await flush();assert.equal(calls.length,0)
+   center.props.onAppear();await settleLogs();const n=calls.length
+   assert.equal(rpcCalls().filter(x=>x[1]==='stat').length,3);assert.equal(calls.filter(x=>x.url.endsWith('/cgi-bin/cgi-download')).length,2)
+   assert.ok(rpcCalls().every(([o,m])=>o==='file'&&m==='stat'||o==='session'&&m==='login'))
+   assert.equal(confirms.length,before);center.props.onDisappear();center.props.onAppear();await settleLogs();assert.equal(calls.length,n)
+   for(const [kind,expected] of [['app','private-plugin-entry'],['core','（空日志）'],['debug','未找到调试报告']]){
+    const draw=()=>render(logs.NikkiLogPage,{c:dev,kind})
+    for(let i=0;i<2;i++){
+     unmount();const first=draw();assert.ok(text(first).includes(expected),kind+': '+text(first));assert.equal(nodes(first,'ProgressView').length,0)
+     await settleLogs();assert.equal(calls.length,n);assert.equal(nodes(draw(),'ProgressView').length,0)
+    }
+   }
+   assert.ok(!JSON.stringify([...store]).includes('private-plugin-entry'));assert.ok(!pref.exportLogs().includes('private-plugin-entry'))
+   now+=60000;let release;const wait=new Promise(r=>release=r)
+   responder=(u,i)=>u.endsWith('/cgi-bin/cgi-download')?{text:'new-plugin-entry',responseWait:wait}:respond(u,i)
+   const page=()=>render(logs.NikkiLogPage,{c:dev,kind:'app'});unmount();assert.match(text(page()),/private-plugin-entry/);await flush();assert.equal(nodes(page(),'ProgressView').length,0)
+   release();await settleLogs();assert.match(text(page()),/new-plugin-entry/)
+   secrets.set('neko_secret_'+dev.id,'rotated');assert.doesNotMatch(text(page()),/new-plugin-entry/);assert.equal(nodes(page(),'ProgressView').length,1)
+  }finally{unmount();responder=respond;details.selectDetailsSource(c)}
+ })
+ await test('三种日志在途预取可由详情接管，不重复下载，切后台或切控制器后拒绝旧结果',async()=>{
+  const observe=details.observeDetailsPhase()
+  try{
+   for(const kind of ['app','core','debug'])for(const action of ['open','background','switch']){
+    const dev={...c,id:'log-flight-'+kind+action};details.selectDetailsSource(dev);calls.length=0
+    let release;const hold=new Promise(r=>release=r),target=kind+'.log'
+    const match=(u,i)=>u.endsWith('/cgi-bin/cgi-download')&&i.body.includes(target)
+    responder=(u,i)=>match(u,i)?{text:'delayed-'+kind,responseWait:hold}:respond(u,i)
+    const center=render(logs.LogCenterPage,{c:dev},true);await flush();center.props.onAppear();await settleLogs()
+    const hits=()=>calls.filter(x=>match(x.url,x.init)).length;assert.equal(hits(),1)
+    if(action==='open'){
+     center.props.onDisappear();const draw=()=>render(logs.NikkiLogPage,{c:dev,kind});unmount();draw();await flush()
+     const refresh=button(draw(),'刷新').props.action();await flush();assert.equal(hits(),1);release();await refresh;await settleLogs()
+     assert.equal(blocks(draw()).join(''),'delayed-'+kind);assert.equal(hits(),1);assert.equal(nodes(draw(),'ProgressView').length,0)
+    }else{
+     if(action==='background')emitScene('background');else details.selectDetailsSource(c)
+     release();await settleLogs();assert.equal(details.peekDetail(dev,'log:'+kind),undefined);unmount();emitScene('active')
+    }
+    assert.equal(writes().length,0);unmount()
+   }
+  }finally{unmount();emitScene('active');observe();responder=respond;details.selectDetailsSource(c)}
+ })
  await test('三种文件日志打开和恢复期间始终保持刷新按钮亮度，连点合并为同一次读取',async()=>{
   for(const kind of ['app','core','debug']){
    const draw=()=>render(logs.NikkiLogPage,{c,kind});let hold,release;calls.length=0

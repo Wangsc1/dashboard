@@ -1,6 +1,6 @@
-import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Menu, Picker, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
+import { AppEvents, NavigationLink, Button, Form, HStack, Image, LazyVStack, Menu, Picker, ProgressView, Section, Text, TextField, ScrollView, RoundedRectangle, VStack, useEffect, useMemo, useState } from "scripting"
 import { Controller, NikkiLogError, NikkiLogKind, generateNikkiDebug, controllerAuthTag, openCoreLogs, readNikkiLog, overviewSource } from "./api"
-import { useDetailPage } from "./router-details"
+import { invalidateDetails, peekDetail, readDetail, useDetailPage } from "./router-details"
 import { KernelLogLevel, LogsPage } from "./settings-ui"
 import { pageBars, HOME_BG, CARD_BG, IconBadge, StatusPill, tintSurface, usePageColorScheme } from "./home-ui"
 
@@ -51,9 +51,46 @@ function logEntry(title:string,subtitle:string,icon:string,color:string){
     </VStack>
   </HStack>
 }
+const LOG_KINDS=["app","core","debug"] as const
+function readLogFile(c:Controller,kind:NikkiLogKind,current:()=>boolean,prefetch=false){
+  return readDetail(c,`log:${kind}`,async valid=>{
+    try{
+      const result=await readNikkiLog(c,kind,valid)
+      return {...result,loaded:true,status:result.text?"":"日志文件为空",detail:"",updated:Date.now(),prefetch}
+    }catch(error){
+      if(!(error instanceof NikkiLogError)||!["尚未生成","未找到文件"].includes(error.status))throw error
+      return {text:"",mtime:null,loaded:false,status:error.status,detail:error.message,updated:Date.now(),prefetch}
+    }
+  },current,prefetch)
+}
+type LogSnapshot=Awaited<ReturnType<typeof readLogFile>>
+function recentLog(value?:LogSnapshot){
+  const age=Date.now()-(value?.updated??-Infinity)
+  return age>=0&&age<10000
+}
+function useLogPrefetch(c:Controller|null){
+  const source=c?.kind==="openwrt"&&c.plugin==="nikki"?overviewSource(c):""
+  const [owner]=useState({visible:false,foreground:true})
+  const warm=()=>{
+    if(!c||!source||!owner.visible||!owner.foreground||source!==overviewSource(c))return
+    for(const kind of LOG_KINDS){
+      if(recentLog(peekDetail<LogSnapshot>(c,`log:${kind}`)))continue
+      void readLogFile(c,kind,()=>owner.visible&&owner.foreground,true).catch(()=>{})
+    }
+  }
+  useEffect(()=>{
+    const phase=(value:string)=>{owner.foreground=value==="active";if(owner.foreground)warm()}
+    AppEvents.scenePhase.addListener(phase)
+    warm()
+    return()=>AppEvents.scenePhase.removeListener(phase)
+  },[source])
+  useEffect(()=>()=>{owner.visible=false},[])
+  return {onAppear:()=>{owner.visible=true;warm()},onDisappear:()=>{owner.visible=false}}
+}
 export function LogCenterPage({c}:{c:Controller|null}){
   const scheme=usePageColorScheme(),nikki=c?.kind==="openwrt"&&c.plugin==="nikki"
-  return <Form {...pageBars(scheme)} preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="日志中心" navigationBarTitleDisplayMode="inline">
+  const prefetch=useLogPrefetch(c)
+  return <Form {...prefetch} {...pageBars(scheme)} preferredColorScheme={scheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle="日志中心" navigationBarTitleDisplayMode="inline">
     {c?<Section header={<Text>内核设置</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
       <KernelLogLevel c={c}/>
     </Section>:null}
@@ -63,7 +100,7 @@ export function LogCenterPage({c}:{c:Controller|null}){
       </NavigationLink>
     </Section>:null}
     {nikki?<Section header={<Text>Nikki 日志文件</Text>} listRowBackground={<RoundedRectangle cornerRadius={0} fill={CARD_BG}/>}>
-      {(["app","core","debug"] as const).map(kind=><NavigationLink key={kind} destination={<NikkiLogPage c={c} kind={kind}/>}>
+      {LOG_KINDS.map(kind=><NavigationLink key={kind} destination={<NikkiLogPage c={c} kind={kind}/>}>
         {logEntry(nikkiLogTitles[kind],LOG_DESCRIPTIONS[kind],...LOG_META[kind])}
       </NavigationLink>)}
     </Section>:null}
@@ -75,9 +112,10 @@ export function LogCenterPage({c}:{c:Controller|null}){
   </Form>
 }
 export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
-  const page=useDetailPage(),source=`${overviewSource(c)}:${kind}`
-  const supported=c.kind==="openwrt"&&c.plugin==="nikki"
-  const initial={source,text:"",status:supported?"尚未读取":"当前来源不支持",detail:"",loaded:false,busy:false,generating:false,mtime:null as number|null}
+  const page=useDetailPage(),origin=overviewSource(c)
+  const supported=c.kind==="openwrt"&&c.plugin==="nikki",source=`${origin}:${c.plugin}:${kind}`
+  const cached=supported?peekDetail<LogSnapshot>(c,`log:${kind}`):undefined
+  const initial={source,text:"",status:supported?"":"当前来源不支持",detail:"",loaded:false,busy:supported&&!cached,generating:false,mtime:null as number|null,...cached}
   const [view,setView]=useState(initial)
   const [owner]=useState({source,foreground:true,refresh:async(_generate:boolean)=>{}})
   const [pageIndex,setPageIndex]=useState(0)
@@ -90,13 +128,15 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
       try{
         if(generate){
           setView(v=>({...v,busy:true,generating:true,status:"生成中",detail:""}))
-          await generateNikkiDebug(c,()=>valid(at))
+          try{await generateNikkiDebug(c,()=>valid(at))}
+          finally{invalidateDetails(c,"debugLog",origin)}
           if(!valid(at))return
           generated=true
           setPageIndex(0)
-        }else setView(v=>({...v,source,busy:true,generating:false,status:"",detail:""}))
-        const result=await readNikkiLog(c,kind,()=>valid(at))
-        if(valid(at))setView({source,text:result.text,loaded:true,busy:false,generating:false,status:result.text?"":"日志文件为空",detail:"",mtime:result.mtime})
+        }else setView(v=>({...v,source,busy:true,generating:false}))
+        const result=await readLogFile(c,kind,()=>valid(at))
+        if(generated&&!result.loaded)throw new NikkiLogError(result.status,result.detail)
+        if(valid(at))setView({source,...result,busy:false,generating:false})
       }catch(error){
         if(!valid(at))return
         const failure=error instanceof NikkiLogError?error:new NikkiLogError(generate?"操作失败":"读取失败","请检查连接或稍后重试。")
@@ -113,7 +153,7 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
           const accepted=await Dialog.confirm({title:"生成调试报告？",message:`目标：${c.name}\n将在路由器上生成或覆盖调试报告，可能包含网络、配置等敏感信息。仅限 Nikki 已启用并正在运行时操作，生成期间请勿停用服务。`,confirmLabel:"生成并读取",cancelLabel:"取消"}).catch(()=>false)
           if(!accepted||!valid(at))return
           if(flight)await flight
-          if(!valid(at)||`${overviewSource(c)}:${kind}`!==source)return
+          if(!valid(at)||overviewSource(c)!==origin)return
           await start(true,at)
         }finally{confirming=false}
       }else if(flight)return flight
@@ -135,10 +175,11 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
     owner.refresh=refresh
     setView(initial)
     setPageIndex(0)
-    page.listeners.add(visibility);AppEvents.scenePhase.addListener(phase);void refresh()
+    page.listeners.add(visibility);AppEvents.scenePhase.addListener(phase)
+    if(!cached?.prefetch||!recentLog(cached))void refresh()
     return()=>{alive=false;epoch++;page.listeners.delete(visibility);AppEvents.scenePhase.removeListener(phase)}
   },[source,page,supported])
-  const shown=view.source===source?view:null
+  const shown=view.source===source?view:initial
   const [search,setSearch]=useState({source,value:""})
   const query=search.source===source?search.value:""
   const selectPage=(index:number)=>{if(owner.source===source)setPageIndex(index)}
@@ -180,7 +221,9 @@ export function NikkiLogPage({c,kind}:{c:Controller;kind:NikkiLogKind}){
       {pageCount?<VStack key={String(activePage)} alignment="leading" spacing={0} padding={{vertical:4}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
         {filtered.blocks.slice(start,start+BLOCKS_PER_PAGE).map((part,i)=><Text key={String(start+i)} font={12} foregroundStyle="label" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>)}
       </VStack>:
-        <Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown?.text?"没有匹配的日志":shown?.busy?(shown.generating?"正在生成调试报告…":"正在读取日志…"):shown?.detail||(shown?.loaded?"（空日志）":"尚无可显示的日志")}</Text>}
+        shown.busy&&!shown.generating&&!shown.loaded&&!shown.detail?
+          <ProgressView controlSize="small" accessibilityLabel="加载日志" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}/>:
+          <Text font={12} foregroundStyle="secondaryLabel" frame={{maxWidth:"infinity",minHeight:32,alignment:"leading"}}>{shown.text?"没有匹配的日志":shown.generating?"正在生成调试报告…":shown.detail||(shown.loaded?"（空日志）":"尚无可显示的日志")}</Text>}
     </Section>
   </Form>
 }

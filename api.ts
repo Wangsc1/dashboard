@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, cpuRowsComplete, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, headerProfile, identityVersion, clearControllerHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.225"
+export const VERSION = "1.226"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
