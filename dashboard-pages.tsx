@@ -697,8 +697,13 @@ function setConnCache(key:string,xs:Conn[],display?:Conn[]){
 const connPrefetch=new Set<string>(),connPrefetched=new Set<string>()
 export function prefetchConnections(active:Controller|null){
   if(!active)return;const key=sourceKey(active);hydrateConns(key);if(connPrefetched.has(key)||connPrefetch.has(key))return;connPrefetch.add(key)
-  const baseline=connCache.get(key)
-  void loadConnections(active).then(xs=>{if(connCache.get(key)!==baseline||!connPrefetch.has(key)||sourceKey(active)!==key)return;connPrefetched.add(key);setConnCache(key,xs)}).catch(()=>{}).finally(()=>{connPrefetch.delete(key)})
+  const baseline=connCache.get(key),started=Date.now()
+  void loadConnections(active).then(xs=>{
+    if(connCache.get(key)!==baseline||!connPrefetch.has(key)||sourceKey(active)!==key)return
+    connPrefetched.add(key);setConnCache(key,xs)
+    const entry=connCache.get(key)
+    if(entry&&entry.at>=started&&entry.at-started<10000)historyFor(active).prefetch(entry.conns,entry.at)
+  }).catch(()=>{}).finally(()=>{connPrefetch.delete(key)})
 }
 function listControls(children:any) {
   return <VStack spacing={8} padding={8} background={<RoundedRectangle cornerRadius={16} fill={CARD_BG} stroke={CARD_STROKE}/>}>{children}</VStack>
@@ -933,11 +938,12 @@ function DetailRow({title,value,color,stacked=false}:{title:string;value:string;
   const content=<Text font={13} foregroundStyle={(color??"secondaryLabel") as any} multilineTextAlignment={stacked?"leading":"trailing"} fixedSize={{horizontal:false,vertical:true}} frame={{minWidth:0,maxWidth:"infinity",alignment:stacked?"leading":"trailing"}}>{value||"未提供"}</Text>
   return stacked?<VStack alignment="leading" spacing={4} padding={{vertical:2}}><Text font={11.5} fontWeight="medium" foregroundStyle="secondaryLabel">{title}</Text>{content}</VStack>:<HStack spacing={10}><Text font={13} fixedSize={{horizontal:true,vertical:false}}>{title}</Text>{content}</HStack>
 }
-function connectionRate(value:number|undefined,waiting:boolean){
-  return waiting?"—":fmtSpeed(value??0)
+type RateState="initial"|"ready"|"failed"
+function connectionRate(value:number|undefined,state:RateState){
+  return state==="failed"?"—":fmtSpeed(state==="initial"?0:value??0)
 }
-export function ConnectionDetailPage({x,onDisconnect,stale=false,readFailed=false,hideRates=stale}:{x:Conn;onDisconnect:(x:Conn)=>void;stale?:boolean;readFailed?:boolean;hideRates?:boolean}) {
-  const status=x.closedAt?"已关闭":!stale?"活跃中":readFailed?"快照已过期":null
+export function ConnectionDetailPage({x,onDisconnect,stale=false,readFailed=false,rateState=stale?"failed":"ready"}:{x:Conn;onDisconnect:(x:Conn)=>void;stale?:boolean;readFailed?:boolean;rateState?:RateState}) {
+  const status=x.closedAt?"已关闭":!stale?"活跃中":readFailed?"快照已过期":rateState==="initial"?"初始速率":null
   const pageScheme = usePageColorScheme()
   const end=x.closedAt??Date.now(),[dstIP,dstPort]=splitHostPort(x.dst)
   return <Form {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} scrollContentBackground="hidden" navigationTitle={x.host} navigationBarTitleDisplayMode="inline" toolbar={x.closedAt?undefined:{topBarTrailing:<Button title="断开" tint="systemRed" action={()=>onDisconnect(x)}/>}}>
@@ -956,12 +962,12 @@ export function ConnectionDetailPage({x,onDisconnect,stale=false,readFailed=fals
           <VStack alignment="leading" spacing={4} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={tintSurface("systemBlue",0.09,0.18)} stroke={CARD_STROKE}/>)}>
             <HStack spacing={5}><Image systemName="arrow.up.circle.fill" font={12} foregroundStyle="systemBlue"/><Text font={11.5} foregroundStyle="secondaryLabel">上传</Text></HStack>
             <Text font={18} fontWeight="semibold" foregroundStyle="label">{fmtBytes(x.up)}</Text>
-            <Text font={12} fontWeight="medium" foregroundStyle="systemBlue">{connectionRate(x.upSpeed,hideRates)}</Text>
+            <Text font={12} fontWeight="medium" foregroundStyle="systemBlue">{connectionRate(x.upSpeed,rateState)}</Text>
           </VStack>
           <VStack alignment="leading" spacing={4} modifiers={modifiers().padding(12).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).background(<RoundedRectangle cornerRadius={13} fill={tintSurface("systemGreen",0.09,0.18)} stroke={CARD_STROKE}/>)}>
             <HStack spacing={5}><Image systemName="arrow.down.circle.fill" font={12} foregroundStyle="systemGreen"/><Text font={11.5} foregroundStyle="secondaryLabel">下载</Text></HStack>
             <Text font={18} fontWeight="semibold" foregroundStyle="label">{fmtBytes(x.down)}</Text>
-            <Text font={12} fontWeight="medium" foregroundStyle="systemGreen">{connectionRate(x.downSpeed,hideRates)}</Text>
+            <Text font={12} fontWeight="medium" foregroundStyle="systemGreen">{connectionRate(x.downSpeed,rateState)}</Text>
           </VStack>
         </HStack>
       </VStack>
@@ -980,18 +986,18 @@ function connectionTransfer(icon:string,color:string,value:string) {
   return <HStack spacing={4}><Image systemName={icon} font={10.5} foregroundStyle={color as any}/><Text font={11} fontWeight="medium" foregroundStyle={color as any} monospacedDigit lineLimit={1} minScaleFactor={0.75} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{value}</Text></HStack>
 }
 function connectionTraffic(title:string,down:string,up:string) {
-  return <HStack spacing={8}><Text font={11} foregroundStyle="secondaryLabel" frame={{width:44,alignment:"leading"}}>{title}</Text>{connectionTransfer("arrow.down","systemBlue",down)}{connectionTransfer("arrow.up","systemGreen",up)}</HStack>
+  return <HStack spacing={8}><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.75} frame={{width:44,alignment:"leading"}}>{title}</Text>{connectionTransfer("arrow.down","systemBlue",down)}{connectionTransfer("arrow.up","systemGreen",up)}</HStack>
 }
 type ConnectionView="list"|"group"|"rank"|"path"
 const connectionViews={list:"列表",group:"分组",rank:"排行",path:"拓扑"}
 const axes={device:"设备",host:"域名",node:"节点"}
 const rankMetrics={traffic:"总流量",down:"下载流量",up:"上传流量",count:"连接数",downSpeed:"下载速率",upSpeed:"上传速率"}
-function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric,rank:number,active:boolean,hideRates:boolean,open:boolean,toggle:()=>void){
-  const n=transferValue(g,metric),value=metric==="count"?`${n} 条`:metric.endsWith("Speed")?connectionRate(n,hideRates):fmtBytes(n)
+function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric,rank:number,active:boolean,rateState:RateState,open:boolean,toggle:()=>void){
+  const n=transferValue(g,metric),value=metric==="count"?`${n} 条`:metric.endsWith("Speed")?connectionRate(n,rateState):fmtBytes(n)
   return <Button key={`bucket:${g.key}`} buttonStyle="plain" accessibilityLabel={`展开连接分组 ${g.title}`} action={toggle}>
     <VStack frame={{minWidth:0,maxWidth:"infinity"}} contentShape="rect"><Card compact>
       <HStack spacing={7}>
-        {view==="rank"?<MiniPill text={hideRates&&metric.endsWith("Speed")?"—":`#${rank}`} color={rank<=3?"systemOrange":"secondaryLabel"}/>:null}
+        {view==="rank"?<MiniPill text={rateState!=="ready"&&metric.endsWith("Speed")?"—":`#${rank}`} color={rank<=3?"systemOrange":"secondaryLabel"}/>:null}
         <Text font={14} fontWeight="semibold" lineLimit={2} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>{g.title}</Text>
         <MiniPill text={`${g.items.length} 条`} color="systemBlue"/>
         <Image systemName={open?"chevron.up":"chevron.down"} font={11} foregroundStyle="secondaryLabel"/>
@@ -1001,7 +1007,7 @@ function bucketCard(g:ConnectionBucket,view:ConnectionView,metric:TransferMetric
         <Text font={12} foregroundStyle="secondaryLabel" fixedSize={{horizontal:false,vertical:true}}>{part}</Text>
       </HStack>):null}
       {view==="rank"?<HStack><Hint>{rankMetrics[metric]}</Hint><Spacer/><Text font={15} fontWeight="semibold" foregroundStyle="systemBlue" monospacedDigit>{value}</Text></HStack>:null}
-      {active?connectionTraffic("速率",connectionRate(g.downSpeed,hideRates),connectionRate(g.upSpeed,hideRates)):null}
+      {active?connectionTraffic(rateState==="initial"?"初始速率":"速率",connectionRate(g.downSpeed,rateState),connectionRate(g.upSpeed,rateState)):null}
       {connectionTraffic("累计",fmtBytes(g.down),fmtBytes(g.up))}
     </Card></VStack>
   </Button>
@@ -1031,8 +1037,8 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   const [readFailed,setReadFailed]=useState(false)
   // Only the actual in-memory sample can supply rates, never a persisted list.
   const showReadError=readFailed&&!!err&&dataKey===key
-  const hideRates=readFailed||conns.length>0&&(dataKey!==key||history?.display!==conns)
-  const stale=hideRates||!history?.hasBaseline(Date.now())
+  const rateState:RateState=readFailed||dataKey!==key?"failed":history?.display===conns?"ready":"initial"
+  const stale=rateState!=="ready"||!history?.hasBaseline(Date.now())
   const [diagnostic]=useState(()=>new ConnectionRefreshDiagnostic())
   diagnostic.observe(selected,visible,foreground,scene.active,scene.epoch)
   // A boolean alone misses background -> active batched into one render (or a
@@ -1072,7 +1078,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
         const xs=await loadConnections(active!,owned.abort.signal)
         const diagnosticTotals=diagnostic.received(xs,requestNumber,diagnosticOwner)
         if(publishable()){
-          const published=h.sampleForDisplay(xs,Date.now());diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active,published);setClosed([...h.closed]);setReadFailed(false);setErr("")
+          const published=h.sampleForDisplay(xs,Date.now(),owned.at);diagnostic.publish(published,requestNumber,diagnosticOwner,diagnosticTotals);setConns(published);setConnCache(key,h.active,published);setClosed([...h.closed]);setReadFailed(false);setErr("")
           const ids=[...h.active.map(x=>"a:"+x.id),...h.closed.map(x=>"c:"+x.id)]
           if(seenBox.init){
             const nw=ids.filter(id=>!seenBox.seen.has(id))
@@ -1120,8 +1126,8 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   const groups=useMemo(()=>{
     if(view==="list")return []
     const buckets=groupConnections(shown,view==="path"?"path":axis,labels)
-    return view==="rank"&&!(hideRates&&ranking.endsWith("Speed"))?rankTransfers(buckets,ranking):buckets
-  },[shown,view,axis,labels,ranking,hideRates])
+    return view==="rank"&&!(rateState!=="ready"&&ranking.endsWith("Speed"))?rankTransfers(buckets,ranking):buckets
+  },[shown,view,axis,labels,ranking,rateState])
   diagnostic.render(conns,shown.length,Object.keys(fresh).length)
   const clients=useMemo(()=>Array.from(new Set([...conns,...closed].map(x=>x.sourceIP??"").filter(Boolean))),[conns,closed])
   async function close(x?:Conn,fromDetail?:typeof detail){
@@ -1146,7 +1152,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
   // ScrollView can emit disappear while its selected native tab is still visible.
   // Only the tab/scene and explicit root navigation binding own polling visibility.
   function openDetail(x:Conn){if(!currentSource())return;scene.detail=true;scene.stop?.();setDetail({key,x})}
-  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage readFailed={showReadError} hideRates={(hideRates||!conns.includes(detail!.x))&&!detail!.x.closedAt} stale={(stale||!conns.includes(detail!.x))&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
+  const destination={isPresented:detailShown,onChanged:(value:boolean)=>{if(!value){scene.detail=false;setDetail(null);setResume(n=>n+1)}},content:detailShown?<ConnectionDetailPage readFailed={showReadError} rateState={detail!.x.closedAt?"ready":conns.includes(detail!.x)?rateState:"failed"} stale={(stale||!conns.includes(detail!.x))&&!detail!.x.closedAt} x={detail!.x} onDisconnect={(y:Conn)=>void close(y,detail)}/>:<Text/>}
   const now=Date.now()
   function connectionCard(x:Conn){
       const dh=x.host,[,rawPort]=splitHostPort(x.dst),dp=rawPort?":"+rawPort:"",chain=x.chains??[],dur=x.start?fmtUptime(Math.max(0,((x.closedAt??now)-x.start)/1000)):""
@@ -1166,7 +1172,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
                 <HStack spacing={5}><MiniPill text={x.network||"未提供"} color="systemGreen"/>{x.inboundType?<MiniPill text={x.inboundType} color="systemBlue"/>:null}<Spacer minLength={0}/><Text font={11} foregroundStyle="secondaryLabel" lineLimit={1}>{x.start?formatAgo(x.start,now):"时间未提供"}</Text>{x.closedAt&&dur?<MiniPill text={dur}/>:null}</HStack>
                 {prefs.connectionStyle==="standard"?<HStack spacing={6}><Image systemName="laptopcomputer" font={11} foregroundStyle="secondaryLabel"/><Text font={11.5} foregroundStyle="secondaryLabel" lineLimit={1} truncationMode="middle">{labels[x.sourceIP??""]?`${labels[x.sourceIP??""]} · ${x.src}`:x.src}</Text></HStack>:null}
                 <VStack alignment="leading" spacing={4} padding={{horizontal:8,vertical:5}} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={8} fill="tertiarySystemGroupedBackground"/>}>
-                  {!x.closedAt?connectionTraffic("速率",connectionRate(x.downSpeed,hideRates),connectionRate(x.upSpeed,hideRates)):null}
+                  {!x.closedAt?connectionTraffic(rateState==="initial"?"初始速率":"速率",connectionRate(x.downSpeed,rateState),connectionRate(x.upSpeed,rateState)):null}
                   {connectionTraffic("累计",fmtBytes(x.down),fmtBytes(x.up))}
                 </VStack>
               </VStack>
@@ -1209,7 +1215,7 @@ export function ConnectionsPage({active,version,onClose,selected=true}:{active:C
       {groups.slice(0,limit).map((g,i)=>{
         const open=g.key===expandedKey
         return <VStack key={g.key} spacing={8}>
-          {bucketCard(g,view,ranking,i+1,tab==="active",hideRates,open,()=>{setExpandedKey(open?null:g.key);setChildLimit(60)})}
+          {bucketCard(g,view,ranking,i+1,tab==="active",rateState,open,()=>{setExpandedKey(open?null:g.key);setChildLimit(60)})}
           {open?<>{g.items.slice(0,childLimit).map(connectionCard)}<Pages hideCount limit={childLimit} total={g.items.length} more={()=>setChildLimit(childLimit+60)}/></>:null}
         </VStack>
       })}

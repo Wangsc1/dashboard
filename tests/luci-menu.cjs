@@ -96,6 +96,10 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   assert.equal(dest.type,app.SettingsPage);const screen=()=>render(dest.type,dest.props)
   unmount();const start=screen();await settle();start.props.onAppear();await settle();const group=section(screen(),'服务')
   const nikki=button(group,'Nikki');assert.equal(nikki.props.key,'services/nikki');assert.ok(!nodes(group,'NavigationLink').some(n=>n.props.key==='services/nikki'))
+  const label=nikki.props.children[0];assert.equal(label.type,'HStack');assert.equal(label.props.children.length,2)
+  for(const node of [nikki,label]){assert.equal(node.props.frame.maxWidth,'infinity');assert.equal(node.props.contentShape,'rect')}
+  assert.ok(label.props.frame.minHeight>=44);assert.match(text(label.props.children[0]),/Nikki/)
+  assert.equal(label.props.children[1].props.systemName,'chevron.right');assert.equal(nodes(label,'Button').length,0)
   const before=requests.length;api.setActive(second.id);nikki.props.action();assert.equal(selection.value,'home');api.setActive(first.id)
   nikki.props.action();assert.equal(selection.value,'more');assert.equal(requests.length,before);assert.equal(opened.length+openedURLs.length,0);unmount()
   menus.children.admin.children.services.children.nikki.readonly=true

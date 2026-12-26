@@ -1219,11 +1219,11 @@ function SettingsPage({ active, onChanged, isHomeSelected, onOpenMore }: { activ
       </NavigationLink>
     }
     if (id === "services/nikki" && !item.readonly && c.plugin === "nikki")
-      return <Button key={id} accessibilityLabel="Nikki" buttonStyle="plain" action={() => {
+      return <Button key={id} accessibilityLabel="Nikki" buttonStyle="plain" frame={{ minWidth: 0, maxWidth: "infinity", alignment: "leading" }} contentShape="rect" action={() => {
         const current = getActive()
         if (isHomeSelected?.() !== false && current?.plugin === "nikki" && overviewSource(current) === source) onOpenMore()
       }}>
-        <HStack spacing={8}>
+        <HStack spacing={8} frame={{ minWidth: 0, maxWidth: "infinity", minHeight: 44, alignment: "leading" }} contentShape="rect">
           <SettingsRow icon="point.3.connected.trianglepath.dotted" color="systemPurple" title="Nikki" subtitle="运行状态、配置、订阅与规则"/>
           <Image systemName="chevron.right" font={12} fontWeight="semibold" foregroundStyle="tertiaryLabel"/>
         </HStack>

@@ -277,6 +277,38 @@ function mount(c){
   }
   h.sampleForDisplay([x],now);h.resume();assert.deepEqual(Array.from(h.sampleForDisplay([],now+86400000)),[])
  })
+ await test('冷启动先进入代理再打开连接，首帧上下行有数字，预取计数直接参与首次速率计算',async()=>{
+  for(const mode of ['early','late','disk','reused','expired','too-close','reset']){
+   const c=device('cold-'+mode),p=owner(pages.ConnectionsPage),hold=gate();let bytes=100,host='initial.invalid',loading=false
+   const start=new Date(now-30000).toISOString();calls.length=0;now+=15000
+   const recent={id:'one',host,src:'',dst:'',start:Date.parse(start),up:2,down:4,upSpeed:90,downSpeed:30}
+   store.set('dashboard_connections_snapshot_v1',{key:model.sourceKey(c),at:now,conns:[recent]})
+   responder=()=>({body:{connections:[{id:'one',start,metadata:{host},download:bytes,upload:bytes/2}]},responseWait:loading?hold.promise:undefined})
+   const inactive={...props(c),selected:false}
+   if(mode==='late'){p.render(inactive);await settle()}
+   if(mode!=='disk'){pages.prefetchConnections(c);await settle()}
+   if(mode!=='late'){p.render(inactive);await settle()}
+   assert.equal(intervals.size,0);assert.equal(calls.length,mode==='disk'?0:1)
+   now+=mode==='too-close'?50:mode==='expired'?12000:2000;bytes=mode==='reset'?20:8292;loading=true
+   if(mode==='reused')host='other.invalid'
+   const check=t=>{const v=text(button(t,'查看连接详情'));assert.match(v,/初始速率.*0 B\/s.*0 B\/s/);assert.doesNotMatch(v,/—|90 B\/s|30 B\/s/)}
+   check(p.render(inactive));check(p.render(props(c)));await settle();check(p.render());assert.equal(calls.length,mode==='disk'?1:2)
+   hold.release();await settle();const current=text(button(p.render(),'查看连接详情'));assert.doesNotMatch(current,/初始速率|—/)
+   if(mode==='early'||mode==='late')assert.match(current,/4.0 KB\/s.*2.0 KB\/s/)
+   else assert.match(current,/0 B\/s.*0 B\/s/)
+   assert.equal(model.historyFor(c).closed.length,0);p.close()
+  }
+ })
+ await test('重叠预取不计算速率，首帧详情不采用存储中的速率值',async()=>{
+  const h=new model.ConnectionHistory(),c=device('cold-detail'),hold=gate(),p=owner(pages.ConnectionsPage)
+  const row={id:'one',host:'initial.invalid',start:now,up:2,down:4,upSpeed:90,downSpeed:30,src:'',dst:''}
+  h.prefetch([row],now);assert.equal(h.sampleForDisplay([{...row,down:4096}],now+1000,now-300)[0].downSpeed,0)
+  store.set('dashboard_connections_snapshot_v1',{key:model.sourceKey(c),at:now,conns:[row]})
+  responder=()=>({body:{connections:[]},responseWait:hold.promise})
+  button(p.render(props(c)),'查看连接详情').props.action();const d=p.render().props.navigationDestination.content,detail=owner(d.type)
+  const t=text(detail.render(d.props));assert.match(t,/初始速率/);assert.equal((t.match(/\b0 B\/s/g)||[]).length,2);assert.doesNotMatch(t,/90 B\/s|30 B\/s|活跃中/)
+  hold.release();await settle();detail.close();p.close()
+ })
  await test('连接缓存保留列表、分组、拓扑和排行速率行，未采样不伪造速率或名次',async()=>{
   const c=device('entry-rate'),p=owner(pages.ConnectionsPage),hold=gate()
   store.set('dashboard_connections_snapshot_v1',{key:model.sourceKey(c),at:now,conns:[{id:'one',host:'cached.invalid',src:'',dst:'',start:now,up:2,down:4,upSpeed:90,downSpeed:30}]})
@@ -285,7 +317,7 @@ function mount(c){
   const pick=(title,value)=>nodes(p.render(),'Picker').find(n=>n.props.title===title).props.onChanged(value)
   for(const view of ['list','group','path','rank']){
    pick('连接视图',view);if(view==='rank')pick('排行指标','downSpeed')
-   const t=p.render();assert.match(text(t),/速率.*—.*—/);assert.doesNotMatch(text(t),/B\/s|#1/)
+   const t=p.render();assert.match(text(t),/初始速率.*0 B\/s.*0 B\/s/);assert.doesNotMatch(text(t),/90 B\/s|30 B\/s|#1/)
   }
   hold.release();await settle();const t=p.render();assert.equal(nodes(t,'Picker').find(n=>n.props.title==='排行指标').props.value,'downSpeed');assert.match(text(t),/B\/s/);p.close()
  })
@@ -293,7 +325,7 @@ function mount(c){
   const c=device('silent-snapshot'),p=owner(pages.ConnectionsPage),hold=gate()
   store.set('dashboard_connections_snapshot_v1',{key:model.sourceKey(c),at:now,conns:[{id:'one',host:'cached.invalid',src:'',dst:'',start:now,up:2,down:4,upSpeed:90,downSpeed:30}]})
   responder=()=>({status:503,responseWait:hold.promise})
-  const preview=text(p.render(props(c)));assert.match(preview,/cached.invalid/);assert.doesNotMatch(preview,/过期|暂不可用|请求未完成|B\/s/)
+  const preview=text(p.render(props(c)));assert.match(preview,/cached.invalid/);assert.match(preview,/初始速率.*0 B\/s/);assert.doesNotMatch(preview,/过期|暂不可用|请求未完成|90 B\/s|30 B\/s/)
   hold.release();await settle();const failed=text(p.render());assert.match(failed,/请求未完成/);assert.doesNotMatch(failed,/B\/s/)
   responder=()=>({body:{connections:[{id:'one',metadata:{host:'new.invalid'},download:1024}]}});await p.render().props.refreshable();await settle()
   const recovered=text(p.render());assert.match(recovered,/new.invalid/);assert.doesNotMatch(recovered,/过期|暂不可用|请求未完成/);p.close()

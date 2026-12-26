@@ -54,14 +54,24 @@ export class ConnectionHistory {
     const age=now-this.at
     return this.at>0&&age>=0&&age<=10000
   }
-  sampleForDisplay(xs:Conn[],at:number){
+  private seed?:{rows:Conn[];at:number}
+  prefetch(rows:Conn[],at:number){
+    if(!this.display&&!this.at)this.seed={rows,at}
+  }
+  sampleForDisplay(xs:Conn[],at:number,requestedAt=at){
     // Resetting the counter baseline must not erase the last displayed rates.
+    const seed=this.seed
+    this.seed=undefined
     if(!this.hasBaseline(at))this.resume()
-    const previous=!this.at&&this.display?.length?new Map(this.display.map(x=>[x.id,x])):undefined
+    const elapsed=seed?(at-seed.at)/1000:0
+    const useSeed=!!seed&&seed.at<=requestedAt&&!this.at&&!this.display&&elapsed>=0.25&&elapsed<=10
+    const prior=this.display??(useSeed?seed?.rows:undefined)
+    const previous=!this.at&&prior?.length?new Map(prior.map(x=>[x.id,x])):undefined
     this.sample(xs,at)
     this.display=previous?this.active.map(x=>{
       const p=previous.get(x.id)
       if(!p||p.start!==x.start||p.src!==x.src||p.dst!==x.dst||p.host!==x.host||p.network!==x.network||p.up>x.up||p.down>x.down)return x
+      if(useSeed)return {...x,upSpeed:(x.up-p.up)/elapsed,downSpeed:(x.down-p.down)/elapsed}
       return {...x,upSpeed:p.upSpeed,downSpeed:p.downSpeed}
     }):this.active
     return this.display
@@ -84,7 +94,7 @@ export class ConnectionHistory {
     this.closed = closed; this.at = at
   }
 
-  resume() { this.active = []; this.at = 0 }
+  resume() { this.active = []; this.at = 0; this.seed=undefined }
   clear() { this.closed = [] }
 }
 // Native views can report onDisappear for app lock/background without a matching
