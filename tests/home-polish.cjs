@@ -16,6 +16,14 @@ function contrast(a,b){return (Math.max(lum(a),lum(b))+0.05)/(Math.min(lum(a),lu
  await test('RAM条仍按段计数',()=>{
    const ram=home.CapacityBars({fraction:0.04,tone:'#a179d1'});assert.equal(nodes(ram,'RoundedRectangle').length,24);assert.equal(nodes(ram,'RoundedRectangle').filter(n=>n.props.fill.opacity===0.85).length,1)
  })
+ await test('磁盘数字和百分号浅色黑、深色白，容量条仍按用量变色',()=>{
+   for(const [used,tone] of [[24,'#00a8b5'],[80,'#f59e0b'],[92,'#ef4444']]){
+     const card=home.DiskCard({w:{disk:{used,size:100,avail:100-used}}})
+     const label=home.MetricNumber(nodes(card,home.MetricNumber)[0].props)
+     assert.equal(text(label),used+'.0%');assert.deepEqual(clone(label.props.foregroundStyle),{light:'#000000',dark:'#ffffff'})
+     assert.equal(nodes(card,home.DiskCapacityBar)[0].props.tone,tone)
+   }
+ })
  await test('磁盘青色50段圆角条：24%为12段；零/部分段/满/未知保留真实比例',()=>{
    for(const width of [25,120,336])for(const r of [0,0.001,0.012345,0.24,0.333333,1,1.5]){
      const row=geo(home.DiskCapacityBar({used:r*10000,size:10000}),width)

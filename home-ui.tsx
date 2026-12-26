@@ -316,7 +316,7 @@ export function DiskCard({w}:{w?:WrtInfo}) {
   return <VStack spacing={7} alignment="leading" padding={13} frame={{minWidth:0,maxWidth:"infinity",alignment:"leading"}}>
     <HStack spacing={6}><HomeBadge icon="internaldrive" color="#00a8b5"/><Text font={14} fontWeight="semibold">磁盘</Text><Spacer/></HStack>
     {d?<>
-      <HStack spacing={4}><MetricNumber value={fraction===undefined?undefined:fraction*100} digits={1} unit="%" pointSize={21} tone={tone}/><Spacer/><Text font={10} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.7}>{d.mount||"--"}</Text></HStack>
+      <HStack spacing={4}><MetricNumber value={fraction===undefined?undefined:fraction*100} digits={1} unit="%" pointSize={21} tone={{light:"#000000",dark:"#ffffff"}}/><Spacer/><Text font={10} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.7}>{d.mount||"--"}</Text></HStack>
       <DiskCapacityBar used={d.used} size={d.size} tone={tone}/>
       <Text font={11} foregroundStyle="secondaryLabel" monospacedDigit lineLimit={1} minScaleFactor={0.7}>{`${fmtBytes(d.used)} / ${fmtBytes(d.size)}`}</Text>
       <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.7}>{`${d.device||"文件系统"} · 可用 ${fmtBytes(d.avail)}`}</Text>
