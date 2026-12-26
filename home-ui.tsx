@@ -320,7 +320,7 @@ export function DiskCard({w}:{w?:WrtInfo}) {
       <DiskCapacityBar used={d.used} size={d.size} tone={tone}/>
       <Text font={11} foregroundStyle="secondaryLabel" monospacedDigit lineLimit={1} minScaleFactor={0.7}>{`${fmtBytes(d.used)} / ${fmtBytes(d.size)}`}</Text>
       <Text font={10} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.7}>{`${d.device||"文件系统"} · 可用 ${fmtBytes(d.avail)}`}</Text>
-    </>:<Text font={12} foregroundStyle="secondaryLabel">LuCI未提供挂载点容量，或当前账号无只读权限。</Text>}
+    </>:<Text font={12} foregroundStyle="secondaryLabel">{d===null?"LuCI未提供挂载点容量，或当前账号无只读权限。":"--"}</Text>}
   </VStack>
 }
 // Composite the original blue ramp on white once so a dark card cannot change its color.

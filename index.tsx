@@ -55,10 +55,51 @@ function useForeground() {
   return foreground
 }
 
-// Root collects real foreground history before a lazy native home tab mounts.
-interface OverviewFrame { overview: Overview; histories: OverviewHistory; lastUptime?: number }
-// Process-local display snapshots survive lazy native tab unmounts. Source keys
-// include authentication identity; neither samples nor history are persisted.
+const HOME_SNAPSHOT = "dashboard_home_snapshot_v1"
+// Only the front-card values survive a relaunch. Never seed the samplers or
+// their charts with this preview, or treat it as a successful connection.
+function homePreviewValues(o: Overview): Overview | undefined {
+  const w=o?.wrt
+  if(!w||!Array.isArray(w.load)||!Array.isArray(w.cpus))return
+  const num=(v:unknown,max=Number.MAX_SAFE_INTEGER,min=0)=>typeof v==="number"&&Number.isFinite(v)&&v>=min&&v<=max?v:undefined
+  const name=(v:unknown)=>typeof v==="string"&&v.length<=120&&!/[\x00-\x1f]/.test(v)?v:""
+  const row=w.cpus.find(x=>x?.id==="cpu"),usage=num(row?.usage,100)
+  const cores=w.cpus.filter(x=>typeof x?.id==="string"&&/^cpu[0-9]{1,5}$/.test(x.id)).slice(0,512).map(({id})=>({id}))
+  const up=num(o.traffic?.up),down=num(o.traffic?.down)
+  if(usage===undefined&&up===undefined&&down===undefined&&num(w.uptime)===undefined&&num(w.memTotal)===undefined&&num(o.connCount)===undefined)return
+  const d=w.disk,size=num(d?.size),used=num(d?.used,size),avail=num(d?.avail,size)
+  const disk=d&&size&&used!==undefined&&avail!==undefined?{size,used,avail,
+    mount:d.mount==="/overlay"||d.mount==="/"?d.mount:undefined,
+    device:typeof d.device==="string"&&/^\/dev\/[a-zA-Z0-9._-]{1,48}$/.test(d.device)?d.device:undefined}:undefined
+  return {version:"",mode:"",traffic:{up,down},upTotal:num(o.upTotal),downTotal:num(o.downTotal),connCount:num(o.connCount),
+    wrt:{model:"",release:"",wan:name(w.wan),uptime:num(w.uptime),temperature:num(w.temperature,150,-40),cpuModel:name(w.cpuModel),
+      cpu:usage,cpus:[{id:"cpu",usage,user:num(row?.user,100),system:num(row?.system,100),steal:num(row?.steal,100)},...cores],
+      load:w.load.slice(0,3).map(v=>num(v)),memTotal:num(w.memTotal),memFree:num(w.memFree),disk}}
+}
+function readHomePreview(c:Controller|null){
+  if(c?.kind!=="openwrt")return
+  try{
+    const saved=Storage.get<{key:string;at:number;overview:Overview}>(HOME_SNAPSHOT)
+    if(!saved||saved.key!==sourceKey(c)||!Number.isFinite(saved.at)||saved.at>Date.now())return
+    return homePreviewValues(saved.overview)
+  }catch{return}
+}
+function previewUntilSample(live:Overview|null,preview:Overview|undefined,baseline:boolean):Overview|null{
+  if(!live)return preview??null
+  const w=live.wrt,old=preview?.wrt
+  if(!w||!old||!preview||w.uptime===undefined||old.uptime===undefined||w.uptime<old.uptime)return live
+  const sameWan=!!w.wan&&w.wan===old.wan
+  const traffic={...live.traffic}
+  if(sameWan&&live.upTotal!==undefined&&preview.upTotal!==undefined&&live.upTotal>=preview.upTotal)traffic.up??=preview.traffic.up
+  if(sameWan&&live.downTotal!==undefined&&preview.downTotal!==undefined&&live.downTotal>=preview.downTotal)traffic.down??=preview.traffic.down
+  const sameCpu=baseline&&w.cpus?.length===old.cpus?.length&&w.cpus?.every((row,i)=>row.id===old.cpus?.[i]?.id)
+  const lastCpu=sameCpu?old.cpus?.find(row=>row.id==="cpu"):undefined
+  if(traffic.up===live.traffic.up&&traffic.down===live.traffic.down&&
+    !(lastCpu?.usage!==undefined&&w.cpus?.some(row=>row.id==="cpu"&&row.usage===undefined)))return live
+  const cpus=w.cpus?.map(row=>row.id==="cpu"&&row.usage===undefined&&lastCpu?.usage!==undefined?lastCpu:row)
+  return {...live,traffic,wrt:{...w,cpus,cpu:cpus?.find(row=>row.id==="cpu")?.usage,cpuModel:w.cpuModel||(sameCpu?old.cpuModel:undefined)}}
+}
+interface OverviewFrame { overview: Overview; histories: OverviewHistory; lastUptime?: number; warming:number; previous?:Overview }
 const overviewPrime = new Map<string, OverviewFrame>()
 const overviewErrors = new Map<string,string>()
 const overviewSourcesById = new Map<string, Set<string>>()
@@ -83,7 +124,9 @@ function saveOverviewFrame(source: string, o: Overview, baseline: boolean): Over
   if (keepCpu) histories.cpu=h.cpu
   histories.connections=typeof o.connCount==="number"&&Number.isFinite(o.connCount)&&o.connCount>=0
     ? [...(h.connections??[]),o.connCount].slice(-16) : []
-  const frame = {overview,histories,lastUptime:uptime??lastUptime}
+  // A slow first response may invalidate the first rate delta on coarse clocks.
+  const warming=reboot?0:baseline?2:Math.max(0,(previous?.warming??0)-1)
+  const frame = {overview,histories,lastUptime:uptime??lastUptime,warming,previous:baseline&&!reboot?previous?.overview:warming?previous?.previous:undefined}
   overviewPrime.set(source,frame)
   return frame
 }
@@ -95,7 +138,7 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
   let tracked = overviewSourcesById.get(active.id); if (!tracked) { tracked = new Set(); overviewSourcesById.set(active.id, tracked) } tracked.add(source)
   let disposed = false, running = false, busy = false, baseline = true
   let eligibleAt = -Infinity, lastEnd = -Infinity, timer: ReturnType<typeof setInterval> | undefined
-  let generation = 0
+  let generation = 0, lastSaved = -Infinity
   const publish = (frame?: OverviewFrame, error?: string) => {
     for (const fn of overviewPrimeListeners) fn(source, frame, error)
   }
@@ -112,6 +155,18 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
       baseline = false
       overviewErrors.delete(source)
       publish(frame, "")
+      const now=Date.now()
+      if(wasBaseline||now<lastSaved||now-lastSaved>=5000){
+        try{
+          const prior=frame.warming?frame.previous??readHomePreview(active):undefined
+          const overview=homePreviewValues(o)
+          const pending=!!prior&&previewUntilSample(o,prior,wasBaseline)!==o
+          if(overview&&!pending){
+            Storage.set(HOME_SNAPSHOT,{key:sourceKey(active),at:now,overview})
+            if(!wasBaseline)lastSaved=now
+          }
+        }catch{}
+      }
     } catch (e) {
       if (!disposed && running && epoch === generation && overviewSource(active) === source) {
         const reason = msg(e)
@@ -155,7 +210,7 @@ function startOverviewSampling(active: Controller, foreground: boolean): () => v
     const next = overviewSource(active)
     if (disposed || source === next) return
     const restart = running
-    pause(); source = next; tracked.add(source)
+    pause(); source = next; lastSaved = -Infinity; tracked.add(source)
     resetOverviewSampling(active, source)
     if (restart) { running = true; eligibleAt = -Infinity; timer = setInterval(refresh, 1000) }
   })
@@ -204,8 +259,14 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, o
     return()=>{overviewPrimeListeners.delete(receive)}
   },[source,showCharts])
   useEffect(()=>{if(selected){setVisible(true);requestPlotKick("selected")}else setCpuFlipped(false)},[selected])
-  const currentFrame=showCharts?overviewPrime.get(source):undefined
-  const shownOv=currentFrame?.overview??(sampleSource===source?ov:null)
+  const currentFrame=selected?overviewPrime.get(source):undefined
+  const live=currentFrame?.overview??(sampleSource===source?ov:null)
+  const saved=useMemo(()=>readHomePreview(active),[source,active?.plugin,active?.auto,active?.cport])
+  const preview=currentFrame?.previous??saved
+  const currentError = selected || sampleSource!==source ? overviewErrors.get(source) ?? "" : err
+  const warming=!!preview&&!currentError&&(!live||!!currentFrame?.warming)
+  const shownOv=useMemo(()=>warming?previewUntilSample(live,preview,currentFrame?.warming===2):live,[live,preview,warming,currentFrame?.warming])
+  const updating=shownOv!==live
   const shownHistory=currentFrame?.histories??(sampleSource===source?histories:newHistory())
   const toggleCpu=useMemo(()=>()=>setCpuFlipped(v=>!v),[])
   const scheme = usePageColorScheme()
@@ -218,9 +279,8 @@ function OverviewPage({ active, version, onSwitch, onClose, onOpenConnections, o
   const homeContent = useMemo(() => <HomeDashboard overview={shownOv} scheme={scheme} key={source} histories={shownHistory} running={showCharts&&visible}
     cpuFlipped={sampleSource===source && cpuFlipped} onToggleCpu={toggleCpu} onOpenConnections={onOpenConnections}/>,
     [scheme, shownOv, source, shownHistory, showCharts&&visible, sampleSource, cpuFlipped, toggleCpu, onOpenConnections])
-  const currentError = showCharts || sampleSource!==source ? overviewErrors.get(source) ?? "" : err
   const shownError = active && active.kind !== "openwrt" ? "主页仅支持 OpenWrt 路由器数据，请在设置添加 OpenWrt" : currentError
-  const statusText = shownError ? "连接失败" : shownOv ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : shownOv ? "systemGreen" : "systemOrange"
+  const statusText = shownError ? "连接失败" : updating ? "更新中" : shownOv ? "运行正常" : "连接中", statusColor = shownError ? "systemRed" : shownOv && !updating ? "systemGreen" : "systemOrange"
   const toolbar = useMemo(() => ({ ...rootToolbar("home", onClose, <NavigationLink destination={<SettingsPage active={active} onChanged={onSwitch} isHomeSelected={isHomeSelected} onOpenMore={onOpenMore} />}><Image systemName="ellipsis" /></NavigationLink>),
     // Status is an overlay: only the single title participates in toolbar layout,
     // so adding the subtitle does not lift the title above other tabs' baseline.

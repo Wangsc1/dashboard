@@ -1,7 +1,7 @@
 // Effective Root -> real API/ubus -> CPU/rate sampler -> OverviewPage lifecycle.
 // Only transport/native hooks/time are mocked; no router or device IO.
 const fs=require('node:fs'),vm=require('node:vm')
-const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => {')[0]
+const harness=fs.readFileSync(__dirname+'/run.cjs','utf8').split(';(async () => {')[0].replace('Root, AppearanceRoot };','Root, AppearanceRoot, overviewPrime, overviewErrors };')
 const checks=String.raw`
 const writes=new WeakMap()
 scripting.useState=function(v){const slots=hooks,i=hookIndex++;if(!(i in slots))slots[i]=typeof v==='function'?v():v;return [slots[i],v=>{writes.set(slots,(writes.get(slots)||0)+1);slots[i]=typeof v==='function'?v(slots[i]):v}]}
@@ -122,6 +122,51 @@ const equal=(a,b)=>assert.equal(JSON.stringify(a),JSON.stringify(b))
   const c=device();active(c);root.render();await settle();await tick(30);root.close();await settle();const before=batches
   const second=owner(app.Root);second.render();await settle();assert.equal(batches,before+1);let tree=page.render(props(c));equal(frame(tree).histories.cpu.cpu,[30]);await tick(40);tree=page.render(props(c));equal(frame(tree).histories.cpu.cpu,[30,40]);assert.equal(polls().length,1)
   await settle();page.close();second.close();await settle();clean()
+ })
+ const key='dashboard_home_snapshot_v1',status=t=>text(t.props.toolbar.principal.props.overlay.content).trim()
+ const relaunch=()=>{app.overviewPrime.clear();app.overviewErrors.clear();now+=12000}
+ await test('录屏：默认主页和代理切回都在慢响应前显示上次读数，首批保留差分值，第二批直接更新',async()=>{
+  const original=responder;let precise=false
+  responder=(url,init)=>{
+   if(url.includes('cgi-download'))return fixture(url,init)
+   const q=JSON.parse(init.body),[,o,m]=q.params
+   if(precise&&o==='file'&&q.params[3]?.path==='/proc/uptime')return {body:{id:q.id,result:[0,{data:uptime+'.00 0.00'}]}}
+   if(o==='luci'&&m==='getMountPoints')return {body:{id:q.id,result:[0,{result:[{mount:'/overlay',device:'/dev/sda1',size:1000,avail:926}]}]}}
+   return fixture(url,init)
+  }
+  try{for(const launch of ['overview','proxies']){
+   precise=launch==='overview';pref.savePreferences({defaultPage:launch});const c=device();active(c);const prior=owner(app.Root);prior.render();await settle()
+   assert.equal(store.get(key).overview.wrt.disk.used,74);assert.equal(store.get(key).overview.traffic.down,undefined)
+   await tick(37);const saved=store.get(key);assert.equal(saved.overview.wrt.cpu,37);assert.equal(saved.overview.traffic.up,2000)
+   assert.doesNotMatch(JSON.stringify(saved),/Fixture board|root-sampling-session|cpuMeta|histories/)
+   prior.close();await settle();clean();relaunch()
+   const root=owner(app.Root),page=owner(app.OverviewPage),held=delay(),tab=root.render().props.selection;await settle()
+   assert.equal(tab.value,launch==='overview'?'home':'proxies')
+   if(launch==='proxies'){const hidden=page.render(props(c,false));hidden.props.onDisappear();tab.setValue('home');root.render()}
+   let tree=page.render(props(c)),f=frame(tree);assert.equal(status(tree),'更新中');assert.equal(f.overview.connCount,saved.overview.connCount)
+   assert.equal(f.overview.wrt.disk.used,74);assert.equal(f.overview.wrt.memFree,500);assert.equal(f.overview.wrt.cpu,37);assert.equal(f.overview.traffic.down,1000);equal(f.histories.up,[])
+   now+=3000;held.release();await settle();tree=page.render(props(c));f=frame(tree);assert.equal(status(tree),'更新中');assert.equal(f.overview.wrt.cpu,37);assert.equal(f.overview.traffic.up,2000);equal(f.histories.up,[])
+   rx+=4000;await tick(12);tree=page.render(props(c));f=frame(tree);assert.equal(f.overview.wrt.cpu,12);equal(f.histories.cpu.cpu,[12])
+   if(precise){assert.equal(f.overview.traffic.down,5000);equal(f.histories.down,[5000])}
+   else{
+    assert.equal(status(tree),'更新中');assert.equal(f.overview.traffic.down,1000);equal(f.histories.down,[])
+    const lazy=owner(app.OverviewPage);assert.equal(frame(lazy.render(props(c))).overview.traffic.down,1000);lazy.close()
+    rx+=2000;await tick(18);tree=page.render(props(c));f=frame(tree);assert.equal(f.overview.traffic.down,3000);equal(f.histories.down,[3000])
+   }
+   assert.equal(status(tree),'运行正常')
+   page.close();root.close();await settle();clean()
+  }}finally{responder=original}
+ })
+ await test('首次无数据不报权限错误，部分读数可复用；换地址、换密码、重启和删除控制器不沿用旧数',async()=>{
+  const c=device();active(c);const rt=owner(app.Root);rt.render();await settle();rt.close();await settle();relaunch()
+  assert.doesNotMatch(text(home.DiskCard({})),/权限/);assert.match(text(home.DiskCard({w:{disk:null}})),/权限/)
+  const first=dev=>{const page=owner(app.OverviewPage),v=frame(page.render(props(dev))).overview;page.close();return v}
+  assert.equal(first(c).wrt.memTotal,1000);assert.equal(first(c).wrt.cpu,undefined);assert.equal(first({...c,url:'http://other.invalid'}),null)
+  secrets.set('neko_secret_'+c.id,'rotated');assert.equal(first(c),null);secrets.delete('neko_secret_'+c.id)
+  const warm=owner(app.Root);warm.render();await settle();await tick(44);warm.close();await settle();relaunch();assert.equal(first(c).wrt.cpu,44)
+  const old=uptime;uptime=1;const restarted=owner(app.Root),view=owner(app.OverviewPage);view.render(props(c));restarted.render();await settle()
+  const live=frame(view.render(props(c))).overview;assert.equal(live.wrt.cpu,undefined);assert.equal(live.traffic.down,undefined);assert.equal(store.get(key).overview.wrt.uptime,1)
+  view.close();restarted.close();await settle();uptime=old;api.removeController(c.id);assert.ok(!store.has(key));clean()
  })
  const exported=pref.exportLogs();assert.ok(!exported.includes('主页诊断'));assert.ok(!exported.includes('plot-state'));assert.ok(!fs.readFileSync(path.join(root,'index.tsx'),'utf8').includes('homeDiagnostic'))
  console.log(count+' Root foreground sampling groups passed; real API differential lifecycle, mocked transport/native, no device claims')

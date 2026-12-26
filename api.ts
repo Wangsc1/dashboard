@@ -1,7 +1,7 @@
 import { CpuSampler, CpuUsage, CpuMeta, parseCpuInfo, cpuRowsComplete, thermalCelsius } from "./openwrt-metrics"
 
 import { getPreferences, customHeaders, headerProfile, identityVersion, clearControllerHeaders, recordEvent, controllerHealth } from "./preferences"
-export const VERSION = "1.227"
+export const VERSION = "1.228"
 
 export type Kind = "clash" | "openwrt"
 export type Plugin = "openclash" | "nikki" | "mihomo"
@@ -137,7 +137,7 @@ export function removeController(id: string) {
   if (removed) {
     const prefix = `${id}|`
     try { Storage.remove(`dashboard_clients_${[removed.id, removed.url, removed.plugin, removed.auto, removed.cport].join("|")}`) } catch { cleaned = false }
-    for (const snapKey of ["dashboard_proxy_snapshot_v1", "dashboard_rules_snapshot_v1", "dashboard_connections_snapshot_v1"]) {
+    for (const snapKey of ["dashboard_proxy_snapshot_v1", "dashboard_rules_snapshot_v1", "dashboard_connections_snapshot_v1", "dashboard_home_snapshot_v1"]) {
       try { const raw = Storage.get<any>(snapKey); if (typeof raw?.key === "string" && raw.key.startsWith(prefix)) Storage.remove(snapKey) } catch { cleaned = false }
     }
     for (const snapKey of ["dashboard_mode_snapshot_v1", "dashboard_versions_snapshot_v1"]) {
