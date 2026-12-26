@@ -299,7 +299,7 @@ function useKernelConfigSession(c: Controller) {
       void final.finally(() => { if (finishingConfigWrites.get(source) === final) finishingConfigWrites.delete(source) })
     }
   }, [session])
-  const provided = (key: string) => key === "tun" ? typeof session.cfg?.tun?.enable === "boolean" : key === "tun.stack" ? typeof (session.cfg as any)?.tun?.stack === "string" : (session.cfg as any)?.[key] !== undefined
+  const provided = (key: string) => key === "log-level" ? LOG_LEVELS.includes(session.cfg?.["log-level"] ?? "") : key === "tun" ? typeof session.cfg?.tun?.enable === "boolean" : key === "tun.stack" ? typeof (session.cfg as any)?.tun?.stack === "string" : (session.cfg as any)?.[key] !== undefined
   async function drain() {
     if (!sameSource() || session.loading || session.saving) return
     session.refreshId++
@@ -429,8 +429,8 @@ export function KernelLogLevel({ c }: { c: Controller }) {
     <HStack spacing={12} padding={{vertical:4}}>
       <IconBadge icon="doc.text" color="systemGray" size={30}/>
       <Text font={15} foregroundStyle="label">日志级别</Text><Spacer/>
-      <Menu disabled={session.loading || !supported} label={<HStack spacing={6}><Text foregroundStyle="secondaryLabel">{label}</Text><Image systemName="chevron.up.chevron.down" font={12} foregroundStyle="secondaryLabel"/></HStack>}>
-        {LOG_LEVELS.map(value => <Button key={value} title={logLevelMap[value]} action={() => { if (!session.loading && supported) change("log-level",value) }}/>) }
+      <Menu disabled={!supported} label={<HStack spacing={6}><Text foregroundStyle="secondaryLabel">{label}</Text><Image systemName="chevron.up.chevron.down" font={12} foregroundStyle="secondaryLabel"/></HStack>}>
+        {LOG_LEVELS.map(value => <Button key={value} title={logLevelMap[value]} action={() => { if (supported) change("log-level",value) }}/>) }
       </Menu>
     </HStack>
     {session.saving ? <Text font={12} foregroundStyle="secondaryLabel">保存中…</Text> : null}

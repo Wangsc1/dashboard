@@ -2112,26 +2112,34 @@ export function prefetchNikkiManagement(c:Controller|null){
 const managementPrefetch=new Map<string,object>()
 export function NikkiManagementPage({c,kind,isMoreSelected}:NikkiPageProps) {
   const pageScheme = usePageColorScheme()
-  const work=useWork(c,"",refreshAfterWrite),[data,setData]=useState<NikkiManagement|null>(()=>c.kind==="openwrt"&&c.plugin==="nikki"?managementCache.get(source(c))??null:null),[fresh,setFresh]=useState(false),[error,setError]=useState(""),[tick,setTick]=useState(0),[visible,setVisible]=useState(true),[edit,setEdit]=useState<EditTarget|null>(null),[navigation]=useState({entry:0,read:0,base:null as NikkiManagement|null}),[updatingSubscription,setUpdatingSubscription]=useState<string|null>(null)
+  const work=useWork(c,"",refreshAfterWrite),[data,setData]=useState<NikkiManagement|null>(()=>c.kind==="openwrt"&&c.plugin==="nikki"?managementCache.get(source(c))??null:null),[available,setAvailable]=useState(!!data),[error,setError]=useState(""),[tick,setTick]=useState(0),[visible,setVisible]=useState(true),[edit,setEdit]=useState<EditTarget|null>(null),[navigation]=useState({entry:0,read:0,base:data}),[updatingSubscription,setUpdatingSubscription]=useState<string|null>(null)
   const supported=c.kind==="openwrt"&&c.plugin==="nikki",title={profile:"配置文件",subscription:"订阅管理",rule:"附加规则"}[kind]
   const refresh=()=>setTick(t=>t+1)
   // After a write the cached copy is stale: drop it and block actions until the re-read lands.
   function refreshAfterWrite(){
     managementCache.delete(work.guard.origin);managementPrefetch.delete(work.guard.origin)
     navigation.base=null;navigation.read++
-    if(work.guard.alive){setFresh(false);refresh()}
+    if(work.guard.alive){setAvailable(false);refresh()}
   }
   work.guard.restore=()=>{work.onAppear();setVisible(true)}
   useEffect(()=>{
     if(!supported||work.changed||!visible)return
     const read=++navigation.read,current=()=>read===navigation.read&&work.current()
-    navigation.base=null;setFresh(false);setError("")
+    // Only a successful same-source snapshot may remain interactive during refresh.
+    const cached=managementCache.get(work.guard.origin)
+    if(cached&&cached!==navigation.base){navigation.base=cached;setData(cached);setAvailable(true)}
+    if(!cached&&navigation.base){navigation.base=null;setAvailable(false)}
+    setError("")
     loadNikkiManagement(work.owner).then(d=>{
-      if(current()){navigation.base=d;setData(d);setFresh(true);rememberManagement(work.owner,d)}
-    }).catch(e=>{if(current())setError(errorText(e))})
+      if(current()){navigation.base=d;setData(d);setAvailable(true);rememberManagement(work.owner,d)}
+    }).catch(e=>{
+      if(!current())return
+      if(managementCache.get(work.guard.origin)===navigation.base)managementCache.delete(work.guard.origin)
+      navigation.base=null;setAvailable(false);setError(errorText(e))
+    })
     return()=>{navigation.read++}
   },[source(c),kind,tick,visible])
-  const writable=()=>fresh&&!!data&&navigation.base===data&&!work.guard.busy&&work.guard.active&&work.current()
+  const writable=()=>available&&!!data&&navigation.base===data&&!work.guard.busy&&work.guard.active&&work.current()
   const done=(saved=false,entry=navigation.entry)=>{if(work.guard.alive&&entry===navigation.entry)setEdit(null);if(saved)refreshAfterWrite()}
   // Freeze both the object and its UCI snapshot at navigation entry. Native destinations
   // can be prebuilt/reused; identity must represent an opening, not only a component type.
@@ -2156,7 +2164,7 @@ export function NikkiManagementPage({c,kind,isMoreSelected}:NikkiPageProps) {
     refreshAfterWrite()
     if(work.current())work.setNotice("配置选择已提交；系统可能已自动重载。请核实运行效果，未生效时可在服务管理单独重载")
   }))}
-  const toolbar=!supported||work.changed?undefined:kind==="rule"?{topBarTrailing:<Menu accessibilityLabel="操作" label={<Image systemName="ellipsis"/>}><Button title="排序列表" disabled={!data||!fresh||work.busy||data.rules.length<2} action={()=>openEdit({kind:"sort"})}/><Button title={data?.appendRules?"禁用规则":"启用规则"} disabled={!data||!fresh||work.busy} action={()=>writable()?work.run(()=>work.commitConfirm(`将${data!.appendRules?"禁用":"启用"} Nikki 附加规则总开关。`,async()=>{await setNikkiRulesEnabled(work.owner,data!,!data!.appendRules);refreshAfterWrite();if(work.current())work.setNotice("规则总开关已提交；系统可能已自动重载")})):undefined}/><Button title="添加规则" disabled={!data||!fresh||work.busy} action={()=>openEdit({kind:"rule",value:null})}/></Menu>}:kind==="subscription"?{topBarTrailing:<Button title="添加订阅" systemImage="plus" labelStyle="iconOnly" disabled={!data||!fresh||work.busy} action={()=>openEdit({kind:"subscription",value:null})}/>}:{topBarTrailing:<Button accessibilityLabel="刷新" disabled={work.busy} action={refresh}><Image systemName="arrow.triangle.2.circlepath"/></Button>}
+  const toolbar=!supported||work.changed?undefined:kind==="rule"?{topBarTrailing:<Menu accessibilityLabel="操作" label={<Image systemName="ellipsis"/>}><Button title="排序列表" disabled={!data||!available||work.busy||data.rules.length<2} action={()=>openEdit({kind:"sort"})}/><Button title={data?.appendRules?"禁用规则":"启用规则"} disabled={!data||!available||work.busy} action={()=>writable()?work.run(()=>work.commitConfirm(`将${data!.appendRules?"禁用":"启用"} Nikki 附加规则总开关。`,async()=>{await setNikkiRulesEnabled(work.owner,data!,!data!.appendRules);refreshAfterWrite();if(work.current())work.setNotice("规则总开关已提交；系统可能已自动重载")})):undefined}/><Button title="添加规则" disabled={!data||!available||work.busy} action={()=>openEdit({kind:"rule",value:null})}/></Menu>}:kind==="subscription"?{topBarTrailing:<Button title="添加订阅" systemImage="plus" labelStyle="iconOnly" disabled={!data||!available||work.busy} action={()=>openEdit({kind:"subscription",value:null})}/>}:{topBarTrailing:<Button accessibilityLabel="刷新" disabled={work.busy} action={refresh}><Image systemName="arrow.triangle.2.circlepath"/></Button>}
   return <ScrollView {...pageBars(pageScheme)} preferredColorScheme={pageScheme} background={HOME_BG} navigationTitle={title} navigationBarTitleDisplayMode="inline" toolbar={toolbar} onAppear={()=>{work.onAppear();setVisible(true)}} onDisappear={()=>{work.guard.sceneVis.disappear(Date.now());work.onDisappear();setVisible(false)}} navigationDestination={{isPresented:edit!==null&&!work.changed,onChanged:destinationChanged,content}}>
     <VStack spacing={16} modifiers={scrollSurface(16)}>
       {!supported?<Note>不可用：当前来源不是 OpenWrt 上的 Nikki，不会向其他插件发送管理请求。</Note>:work.changed?<Note error>来源已改变，请返回后重新进入；不会沿用上一来源的草稿。</Note>:<>
@@ -2188,14 +2196,14 @@ export function NikkiManagementPage({c,kind,isMoreSelected}:NikkiPageProps) {
               </HStack>
               <Divider/>
               <HStack spacing={10}>
-                <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={work.busy||!fresh} action={()=>openEdit({kind:"rule",value:r})}>
+                <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={work.busy||!available} action={()=>openEdit({kind:"rule",value:r})}>
                   <HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemBlue",0.11,0.22)}/>}>
                     <Image systemName="pencil" font={12} foregroundStyle="systemBlue"/>
                     <Text font={13} fontWeight="medium" foregroundStyle="systemBlue">编辑</Text>
                   </HStack>
                 </Button>
                 <Spacer/>
-                <Button accessibilityLabel="删除规则" buttonStyle="plain" disabled={work.busy||!fresh} action={()=>{if(!writable())return;void work.run(()=>work.commitConfirm(`删除规则「${r.type} · ${r.matcher}」？`,async()=>{await deleteNikkiRule(work.owner,data,r.id);refreshAfterWrite()}))}}>
+                <Button accessibilityLabel="删除规则" buttonStyle="plain" disabled={work.busy||!available} action={()=>{if(!writable())return;void work.run(()=>work.commitConfirm(`删除规则「${r.type} · ${r.matcher}」？`,async()=>{await deleteNikkiRule(work.owner,data,r.id);refreshAfterWrite()}))}}>
                   <HStack spacing={5} padding={{horizontal:12,vertical:7}} background={<RoundedRectangle cornerRadius={10} fill={tintSurface("systemRed",0.11,0.22)}/>}>
                     <Image systemName="trash" font={12} foregroundStyle="systemRed"/>
                     <Text font={13} fontWeight="medium" foregroundStyle="systemRed">删除规则</Text>
@@ -2205,19 +2213,19 @@ export function NikkiManagementPage({c,kind,isMoreSelected}:NikkiPageProps) {
             </Panel>)}
           </>}
         </>:null}
-        {data&&kind==="subscription"?<>{data.subscriptions.length===0?<Panel><VStack spacing={12} padding={{vertical:28}} frame={{maxWidth:"infinity",alignment:"center"}}><IconBadge icon="icloud.and.arrow.down" color="systemIndigo" size={48}/><Text font={18} fontWeight="semibold">暂无订阅</Text><Note>暂无订阅，请点击右上角 + 添加</Note></VStack></Panel>:data.subscriptions.map(s=>subscriptionCard({s,busy:work.busy||!fresh,updating:updatingSubscription===s.id,edit:()=>openEdit({kind:"subscription",value:s}),update:()=>update(s),remove:()=>removeSubscription(s)}))}</>:null}
+        {data&&kind==="subscription"?<>{data.subscriptions.length===0?<Panel><VStack spacing={12} padding={{vertical:28}} frame={{maxWidth:"infinity",alignment:"center"}}><IconBadge icon="icloud.and.arrow.down" color="systemIndigo" size={48}/><Text font={18} fontWeight="semibold">暂无订阅</Text><Note>暂无订阅，请点击右上角 + 添加</Note></VStack></Panel>:data.subscriptions.map(s=>subscriptionCard({s,busy:work.busy||!available,updating:updatingSubscription===s.id,edit:()=>openEdit({kind:"subscription",value:s}),update:()=>update(s),remove:()=>removeSubscription(s)}))}</>:null}
         {data&&kind==="profile"?<>
           {data.filesError?<Note error>部分目录无读取权限，文件列表或元信息可能不完整。</Note>:null}
           {data.files.length===0?<Panel><VStack spacing={12} padding={{vertical:28}} frame={{maxWidth:"infinity",alignment:"center"}}><IconBadge icon="doc.badge.gearshape" color="systemBlue" size={48}/><Text font={18} fontWeight="semibold">没有配置文件</Text><Note>请先在订阅管理添加并更新订阅，或通过原有设备文件管理上传本地配置。</Note></VStack></Panel>:<>{data.files.map(f=>{
-            const activeFile=fresh&&data.profile===f.key
+            const activeFile=available&&data.profile===f.key
             return <VStack key={f.key} alignment="leading" spacing={12} padding={16} frame={{maxWidth:"infinity",alignment:"leading"}} background={<RoundedRectangle cornerRadius={CARD_RADIUS} fill={CARD_BG} stroke={activeFile?{shapeStyle:{light:"rgba(34,160,107,0.52)",dark:"rgba(52,211,153,0.58)"},strokeStyle:{lineWidth:1.2}}:CARD_STROKE}/>}>
-              <Button buttonStyle="plain" disabled={work.busy||!fresh} action={()=>enable(f)}>
+              <Button buttonStyle="plain" disabled={work.busy||!available} action={()=>enable(f)}>
                 <VStack alignment="leading" spacing={10} frame={{maxWidth:"infinity",alignment:"topLeading"}}>
                   <HStack spacing={8}>
                     <IconBadge icon={f.origin==="subscription"?"icloud.and.arrow.down":"doc.text"} color={f.origin==="subscription"?"systemIndigo":"systemBlue"} size={28}/>
                     <MiniPill text={f.origin==="subscription"?"订阅":"本地"} color={f.origin==="subscription"?"systemIndigo":"systemBlue"}/>
                     <Spacer/>
-                    {activeFile?<HStack spacing={4} padding={{horizontal:8,vertical:3}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemGreen",0.11,0.22)}/>}><Image systemName="checkmark.circle.fill" font={11.5} foregroundStyle="systemGreen"/><Text font={11} fontWeight="medium" foregroundStyle="systemGreen">使用中</Text></HStack>:<MiniPill text={fresh?"点击启用":"状态未确认"}/>}
+                    {activeFile?<HStack spacing={4} padding={{horizontal:8,vertical:3}} background={<RoundedRectangle cornerRadius={9} fill={tintSurface("systemGreen",0.11,0.22)}/>}><Image systemName="checkmark.circle.fill" font={11.5} foregroundStyle="systemGreen"/><Text font={11} fontWeight="medium" foregroundStyle="systemGreen">使用中</Text></HStack>:<MiniPill text={available?"点击启用":"状态未确认"}/>}
                   </HStack>
                   <Text font={18} fontWeight="semibold" foregroundStyle="label" lineLimit={2}>{f.name}</Text>
                 </VStack>
@@ -2228,7 +2236,7 @@ export function NikkiManagementPage({c,kind,isMoreSelected}:NikkiPageProps) {
                   <Note>{`更新于 ${f.mtime&&f.mtime>0?new Date(f.mtime*1000).toLocaleString():"未提供"}`}</Note>
                   <Note>{f.size===null?"文件大小未提供（可能尚未下载）":fmtBytes(f.size)}</Note>
                 </VStack>
-                <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={work.busy||!fresh||f.size===null} action={()=>openEdit({kind:"file",value:f})}>{nikkiEditLabel()}</Button>
+                <Button accessibilityLabel="编辑" buttonStyle="plain" disabled={work.busy||!available||f.size===null} action={()=>openEdit({kind:"file",value:f})}>{nikkiEditLabel()}</Button>
               </HStack>
             </VStack>
           })}</>}

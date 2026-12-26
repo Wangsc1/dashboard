@@ -11,6 +11,7 @@ function respond(url,init){
  assert.equal(p[1],'file');assert.equal(p[2],'stat');return {body:{result:[0,{type:'file',size,mtime:1700000000}]}}
 }
 ;(async()=>{
+ const incomplete=()=>{console.error('incomplete after '+count);process.exitCode=1};process.once('beforeExit',incomplete)
  await test('three official paths: authenticated read-only CGI download, content only in memory',async()=>{
   responder=respond
   for(const kind of ['app','core','debug']){calls.length=0;const r=await api.readNikkiLog(c,kind);assert.equal(r.text,body);assert.equal(r.mtime,1700000000)
@@ -102,6 +103,20 @@ function respond(url,init){
    click(tree,'信息');click(next,'调试');await flush();assert.equal(calls.length,before)
   }finally{unmount();responder=previous}
  })
+ await test('日志级别已缓存时慢读不灰显；选中立即显示，只在确认内核仍支持后写一次',async()=>{
+  for(const mode of ['ok','missing','unknown','failed']){
+   const dev={...c,id:'warm-level-'+mode,kind:'clash'},draw=()=>render(ui.KernelLogLevel,{c:dev})
+   responder=()=>({body:{'log-level':'info'}});await api.loadConfig(dev);calls.length=0
+   let release;const hold=new Promise(r=>release=r)
+   responder=(url,init)=>init.method==='PATCH'?{status:204}:{status:mode==='failed'?503:200,body:{'log-level':mode==='ok'?'info':mode==='unknown'?'invalid':undefined},responseWait:hold}
+   const first=nodes(draw(),'Menu')[0];assert.equal(first.props.disabled,false);await flush()
+   button(nodes(draw(),'Menu')[0],'调试').props.action();await flush();assert.equal(text(nodes(draw(),'Menu')[0].props.label).trim(),'调试')
+   assert.equal(calls.length,1);release();await flush();const writes=calls.filter(x=>x.init.method==='PATCH');assert.equal(writes.length,Number(mode==='ok'))
+   if(mode==='ok')assert.deepEqual(JSON.parse(writes[0].init.body),{'log-level':'debug'});else assert.equal(nodes(draw(),'Menu')[0].props.disabled,true)
+   unmount()
+  }
+  responder=respond
+ })
  await test('page loads actual snapshots, refreshes, retains navigation; hidden/background pauses and source isolates',async()=>{
   responder=respond;let initial=render(logs.NikkiLogPage,{c,kind:'app'},true);assert.ok(!text(initial).includes('读取中'));assert.equal(nodes(initial,'ScrollView').length,0);const empty=nodes(initial,'Text').find(n=>text(n)==='尚无可显示的日志');assert.equal(empty.props.frame.minHeight,32);assert.equal(empty.props.frame.alignment,'leading');await flush();let t=render(logs.NikkiLogPage,{c,kind:'app'});assert.ok(text(t).includes(body));assert.equal(nodes(t,'ScrollView').length,0);assert.equal(blocks(t).join(''),body);assert.ok(text(t).includes('更新时间：'));assert.ok(!text(t).includes('文件修改时间'));assert.ok(!text(t).includes('已读取日志快照'));assert.ok(!text(t).includes('/var/log/nikki'));assert.ok(nodes(t,'Section').every(x=>!x.props.footer))
   t.props.onDisappear();let n=calls.length;await button(t,'刷新').props.action();await flush();assert.equal(calls.length,n)
@@ -178,6 +193,35 @@ function respond(url,init){
    return respond(url,init)
   }
  }
+ await test('三种文件日志打开和恢复期间始终保持刷新按钮亮度，连点合并为同一次读取',async()=>{
+  for(const kind of ['app','core','debug']){
+   const draw=()=>render(logs.NikkiLogPage,{c,kind});let hold,release;calls.length=0
+   responder=(u,i)=>{const r=respond(u,i);return u.endsWith('/cgi-bin/cgi-download')?{...r,responseWait:hold}:r}
+   for(const resume of [false,true]){
+    const before=downloads;hold=new Promise(r=>release=r)
+    if(resume){emitScene('background');emitScene('active')}else draw()
+    await flush();const t=draw(),btn=button(t,'刷新');assert.equal(btn.props.disabled,false);assert.equal(downloads,before+1)
+    if(kind==='debug')assert.equal(button(t,'生成并读取').props.disabled,false)
+    if(resume)assert.equal(blocks(t).join(''),body)
+    const jobs=[btn.props.action(),btn.props.action()];await flush();assert.equal(downloads,before+1)
+    release();await Promise.all(jobs);await flush();assert.equal(downloads,before+1);assert.equal(blocks(draw()).join(''),body);assert.equal(writes().length,0)
+   }
+   unmount()
+  }
+  responder=respond
+ })
+ await test('慢读期间手动生成仍需独立确认，只生成一次，离页和后台不执行待发操作',async()=>{
+  for(const mode of ['cancel','background','leave','accept']){
+   let release;const hold=new Promise(r=>release=r),before=confirms.length;calls.length=0
+   const route=debugRouter({exists:true,running:true,enabled:'1',success:true})
+   responder=(u,i)=>{const r=route(u,i);return u.endsWith('/cgi-bin/cgi-download')?{...r,responseWait:hold}:r}
+   debugPage();await flush();const press=button(debugPage(),'生成并读取').props.action;context.confirmResult=mode!=='cancel'
+   const jobs=[press(),press()];await flush();assert.equal(confirms.length,before+1);assert.equal(writes().length,0)
+   if(mode==='background')emitScene('background');if(mode==='leave')debugPage().props.onDisappear()
+   release();await Promise.all(jobs);await flush();assert.equal(writes().length,Number(mode==='accept'));unmount()
+  }
+  responder=respond;context.confirmResult=true
+ })
  await test('调试报告缺失时刷新只读，确认后运行与启用双检查、去重、生成一次并回读',async()=>{
   const state={running:true,enabled:'1',success:true};calls.length=0;responder=debugRouter(state)
   try{
@@ -220,6 +264,7 @@ function respond(url,init){
   }
   responder=respond
  })
+ process.off('beforeExit',incomplete)
  console.log('All '+count+' Nikki log groups passed (mock IO only).')
 })().catch(e=>{console.error(e);process.exitCode=1})
 `,{require,__dirname,console,process},{filename:__filename})

@@ -20,6 +20,7 @@ function install(){
 const page=(c,kind)=>render(pages.ManagementPage,{c,kind})
 const reading=tree=>text(tree).includes('正在读取')
 ;(async()=>{
+ const incomplete=()=>{console.error('management cache tests incomplete: '+count);process.exitCode=1};process.once('beforeExit',incomplete)
  await test('first entry without cache shows 正在读取, then data',async()=>{
   const c=src();values=base('First');gate=deferred();install()
   let tree=render(pages.ManagementPage,{c,kind:'subscription'},true);assert.ok(reading(tree));await flush();assert.ok(reading(page(c,'subscription')))
@@ -50,14 +51,34 @@ const reading=tree=>text(tree).includes('正在读取')
   const d=src();failReads=true;install();tree=render(pages.ManagementPage,{c:d,kind:'subscription'},true);await flush();tree=page(d,'subscription')
   assert.ok(!reading(tree));assert.ok(nodes(tree,'Button').some(b=>b.props.title==='重试'));failReads=false;unmount()
  })
- await test('writes are blocked until fresh data lands, a write invalidates the cache, and late reads cannot overwrite it',async()=>{
+ await test('warm profile, subscription and extra rules keep normal controls across a slow refresh and re-entry',async()=>{
+  for(const kind of ['profile','subscription','rule']){
+   const c=src();values={...base('Warm'),r1:{'.type':'rule','.index':3,matcher:'test.invalid',node:'DIRECT',type:'DOMAIN',enabled:'1'},r2:{'.type':'rule','.index':4,matcher:'other.invalid',node:'REJECT',type:'DOMAIN',enabled:'1'}}
+   install();const normal=responder;responder=(u,i)=>{const [,o,m,a]=JSON.parse(i.body).params;return o==='file'&&m==='list'?{body:{result:[0,{entries:[{name:a.path.endsWith('/profiles')?'a.yaml':'s1.yaml',size:30,type:'file'}]}]}}:normal(u,i)}
+   pages.prefetchNikkiManagement(c);await flush();gate=deferred()
+   function check(t){
+    const buttons=nodes(t,'Button'),bar=trailing(t.props.toolbar)
+    assert.ok(buttons.length);assert.ok(buttons.every(b=>!b.props.disabled),kind);assert.doesNotMatch(text(t),/状态未确认|正在读取/)
+    if(kind==='profile')assert.match(text(t),/使用中/)
+    if(kind==='subscription'){assert.equal(bar.props.disabled,false);assert.equal(buttons.length,3)}
+    if(kind==='rule'){assert.equal(nodes(bar,'Button').length,3);assert.ok(nodes(bar,'Button').every(b=>!b.props.disabled))}
+   }
+   check(render(pages.ManagementPage,{c,kind},true));await flush();let t=page(c,kind);check(t)
+   t.props.onDisappear();page(c,kind);await flush();t.props.onAppear();page(c,kind);await flush();t=page(c,kind);check(t)
+   button(t,'编辑').props.action();const dest=page(c,kind).props.navigationDestination;assert.equal(dest.isPresented,true);const original=dest.content.props.base
+   gate.resolve();gate=null;await flush();assert.equal(page(c,kind).props.navigationDestination.content.props.base,original);unmount()
+  }
+ })
+ await test('a tap on cached data verifies the actual device before deleting; a successful write invalidates the cache',async()=>{
   const c=src();values=base('W1');gate=null;install();render(pages.ManagementPage,{c,kind:'subscription'},true);await flush();unmount()
-  // cached frame: stale data must not be used as a write base before the silent refresh finishes
   gate=deferred();let tree=render(pages.ManagementPage,{c,kind:'subscription'},true);await flush();tree=page(c,'subscription')
-  const del=()=>nodes(tree,'Button').find(b=>b.props.accessibilityLabel==='删除订阅')
-  const confirmsBefore=confirms.length;await del().props.action();assert.equal(confirms.length,confirmsBefore)
-  assert.equal(trailing(tree.props.toolbar).props.disabled,true)
-  gate.resolve();gate=null;await flush();tree=page(c,'subscription');assert.equal(trailing(tree.props.toolbar).props.disabled,false)
+  const del=nodes(tree,'Button').find(b=>b.props.accessibilityLabel==='删除订阅');assert.equal(del.props.disabled,false);assert.equal(trailing(tree.props.toolbar).props.disabled,false)
+  const before=calls.length,confirmsBefore=confirms.length;values=base('changed');const normal=responder
+  responder=(u,i)=>{const r=normal(u,i);return {...r,wait:undefined}}
+  context.confirmResult=true;await del.props.action();await flush();assert.equal(confirms.length,confirmsBefore+1);assert.match(text(page(c,'subscription')),/设备配置已改变/)
+  assert.deepEqual(calls.slice(before).map(r=>JSON.parse(r.init.body).params[2]),['changes','get'])
+  gate.resolve();gate=null;await flush();tree=page(c,'subscription');assert.equal(trailing(tree.props.toolbar).props.disabled,true)
+  values=base('W1');button(tree,'重试').props.action();page(c,'subscription');await flush();tree=page(c,'subscription');assert.equal(trailing(tree.props.toolbar).props.disabled,false)
   // a successful write drops the cached copy: leaving and re-entering during the re-read shows no stale data
   const w1=base('W1');values=base('W2');wrote++;const late=deferred();gate=late
   const upd=nodes(tree,'Button').find(b=>b.props.accessibilityLabel==='更新订阅')
@@ -74,6 +95,7 @@ const reading=tree=>text(tree).includes('正在读取')
   const tree=render(pages.ManagementPage,{c,kind:'subscription'},true);assert.ok(!reading(tree));assert.ok(text(tree).includes('Pre'));await flush();unmount()
   const other={id:'mgc-clash',name:'C',kind:'clash',url:'http://c.invalid'};uciReads=0;pages.prefetchMoreVersions(other);await flush();assert.equal(uciReads,0)
  })
+ process.off('beforeExit',incomplete)
  console.log('All '+count+' management cache groups passed (mock UI/network only).')
 })().catch(e=>{console.error(e);process.exitCode=1})
 `
