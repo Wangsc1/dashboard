@@ -1,5 +1,5 @@
 import { LuCIEntry, LuCIGroup, loadLuCIMenu } from "./luci-menu"
-import { detailReads, readDetail, useDetailPage, useRouterDetail, peekDetail, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
+import { detailReads, readDetail, useDetailPage, useRouterDetail, peekDetail, prefetchWrtPanels, prefetchRouterDetails, detailWrite, observeDetailsPhase, selectDetailsSource } from "./router-details"
 import { OVERVIEW_BG, pageBars, scrollSurface, HOME_BG, CARD_STROKE, HomeBadge, HomeCard, HomeDashboard, IconBadge, StatusPill, MiniPill, BentoStat, UsageBar, tintSurface } from "./home-ui"
 import { newHistory, appendHistory, OverviewHistory } from "./openwrt-metrics"
 import { rootToolbar } from "./root-toolbar"
@@ -1141,10 +1141,21 @@ const nativeMenu: LuCIGroup[] = [
   ] },
   { key: "network", title: "网络", items: [{ key: "network", title: "网络接口", readonly: false }] },
 ]
+function warmMenuPanels(c: Controller, groups: LuCIGroup[], current: () => boolean) {
+  const panels = new Set<WrtPanel>()
+  for (const group of groups) for (const item of group.items) {
+    const route = panelRoutes[`${group.key}/${item.key}`]
+    if (route) panels.add(route[0])
+  }
+  if (panels.size) prefetchWrtPanels(c, panels, () => current() && peekDetail(c, "luciMenu") === groups)
+}
 function prefetchLuCIMenu(c: Controller) {
-  if (peekDetail<LuCIGroup[]>(c, "luciMenu") !== undefined) return
   let alive = true
-  void readDetail(c, "luciMenu", current => loadLuCIMenu(c, current), () => alive).catch(() => {})
+  const cached = peekDetail<LuCIGroup[]>(c, "luciMenu")
+  if (cached) warmMenuPanels(c, cached, () => alive)
+  else void readDetail(c, "luciMenu", current => loadLuCIMenu(c, current), () => alive).then(groups => {
+    if (alive) warmMenuPanels(c, groups, () => alive)
+  }).catch(() => {})
   return () => { alive = false }
 }
 function useLuCIMenu(active: Controller | null) {
@@ -1159,8 +1170,11 @@ function useLuCIMenu(active: Controller | null) {
     const visit = ++owner.visit, valid = () => current() && owner.visit === visit
     owner.busy = true
     try {
-      await readDetail(active, "luciMenu", current => loadLuCIMenu(active, current), valid)
-      if (valid()) setView({ source, error: false })
+      const groups = await readDetail(active, "luciMenu", current => loadLuCIMenu(active, current), valid)
+      if (valid()) {
+        warmMenuPanels(active, groups, () => owner.mounted && owner.source === source)
+        setView({ source, error: false })
+      }
     } catch {
       if (valid()) setView({ source, error: true })
     } finally { if (owner.visit === visit) owner.busy = false }

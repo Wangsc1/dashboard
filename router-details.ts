@@ -96,6 +96,16 @@ export function observeDetailsPhase(){
 }
 function own(c:Controller){selectDetailsSource(c);return observeDetailsPhase()}
 
+export function prefetchWrtPanels(c:Controller,panels:Set<api.WrtPanel>,current:()=>boolean){
+  if(c.kind!=='openwrt'||!foreground||selectedSource!==api.overviewSource(c)||!current())return
+  for(const panel of panels){
+    const key:DetailKey=`panel:${panel}`,resource=entry(c,key)
+    const age=Date.now()-(resource.updated??-Infinity)
+    if(resource.value!==undefined&&age>=0&&age<30000)continue
+    void readDetail(c,key,()=>api.loadWrtPanel(c,panel),current,true).catch(()=>{})
+  }
+}
+
 export function prefetchRouterDetails(c:Controller){
   if(c.kind!=='openwrt')return ()=>{}
   const release=own(c),source=api.overviewSource(c);let alive=true

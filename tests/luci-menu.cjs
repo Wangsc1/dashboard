@@ -17,6 +17,7 @@ const gate=()=>{let release;const promise=new Promise(r=>release=r);return {prom
 const token='a'.repeat(32),requests=[],opened=[]
 let menus=tree(),deny=false,hold=null,invalid=false
 const fetchMock=async(url,init)=>{
+ if(url.endsWith('/ubus'))return originalFetch(url,init)
  requests.push({url,init});const isSSL=url.startsWith('https:'),sid=isSSL?'sysauth_https':'sysauth_http'
  const res=(value,status=200)=>({status,ok:status===200,headers:{get:()=>null},text:async()=>value})
  if(url.endsWith('/cgi-bin/luci/')){
@@ -27,6 +28,14 @@ const fetchMock=async(url,init)=>{
  if(url.endsWith('/admin/translations/zh-cn'))return res('window.TR={"d35f30e8":"自定义服务",};')
  throw Error('unexpected network URL')
 }
+  const fixture={
+   'session.login':{ubus_rpc_session:'fixture-session'},'system.board':{hostname:'test-router',release:{description:'Demo 1.0'},kernel:'6.12'},
+   'system.info':{uptime:12345,load:[65536,0,131072],memory:{total:1048576}},
+   'network.interface.dump':{interface:[{interface:'wan',route:[{target:'0.0.0.0',mask:0,nexthop:'192.0.2.1',metric:20}]}]},
+   'network.wireless.status':{radio0:{up:true,config:{channel:36,band:'5g'},interfaces:[{config:{ssid:'wifi-test',key:'PRIVATE'}}]}},
+   'rc.list':{example:{enabled:true,running:false}},'luci.getMountPoints':{result:[{mount:'/overlay',device:'/dev/test',size:32768,avail:16384}]},
+   'uci.get':{values:{cfg1:{'.type':'system',hostname:'unit-test',zonename:'Asia/Shanghai',secret:'PRIVATE'}}}
+  }
 const draw=(active=first)=>render(app.SettingsPage,{active,onChanged(){}})
 const section=(t,name)=>nodes(t,'Section').find(n=>text(n.props.header)===name)
 function menuSections(t){
@@ -38,6 +47,7 @@ function menuSections(t){
 const headers=t=>menuSections(t).map(n=>text(n.props.header))
 const settle=async()=>{for(let i=0;i<5;i++)await flush()}
 ;(async()=>{
+ const incomplete=()=>{console.error('incomplete after '+count);process.exitCode=1};process.once('beforeExit',incomplete)
  context.fetch=fetchMock;context.Safari.present=async url=>opened.push(url)
  details.prefetchRouterDetails=c=>{details.selectDetailsSource(c);return details.observeDetailsPhase()}
  await test('LuCI 同源登录和动态四组，按网页过滤权限、空目录和未安装程序，支持中文目录',async()=>{
@@ -112,14 +122,6 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   sect.status.children.routes=leaf('Routing');sect.system.children.mounts=leaf('Mount Points');sect.system.children.startup=leaf('Startup')
   const t=draw();await settle();t.props.onAppear();await settle();const links=nodes(draw(),'NavigationLink').map(n=>n.props.destination).filter(x=>x.props.panel)
   assert.equal(links.length,6);unmount();context.fetch=originalFetch;calls.length=0
-  const fixture={
-   'session.login':{ubus_rpc_session:'fixture-session'},'system.board':{hostname:'test-router',release:{description:'Demo 1.0'},kernel:'6.12'},
-   'system.info':{uptime:12345,load:[65536,0,131072],memory:{total:1048576}},
-   'network.interface.dump':{interface:[{interface:'wan',route:[{target:'0.0.0.0',mask:0,nexthop:'192.0.2.1',metric:20}]}]},
-   'network.wireless.status':{radio0:{up:true,config:{channel:36,band:'5g'},interfaces:[{config:{ssid:'wifi-test',key:'PRIVATE'}}]}},
-   'rc.list':{example:{enabled:true,running:false}},'luci.getMountPoints':{result:[{mount:'/overlay',device:'/dev/test',size:32768,avail:16384}]},
-   'uci.get':{values:{cfg1:{'.type':'system',hostname:'unit-test',zonename:'Asia/Shanghai',secret:'PRIVATE'}}}
-  }
   responder=(url,init)=>{const [,obj,method]=JSON.parse(init.body).params;assert.equal(url,first.url+'/ubus');assert.ok(fixture[obj+'.'+method]);return {body:{result:[0,fixture[obj+'.'+method]]}}}
   try{
    const expect={overview:'test-router',routes:'192.0.2.1',system:'Asia/Shanghai',mounts:'/dev/test',startup:'未运行',wireless:'wifi-test'}
@@ -129,6 +131,48 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
    assert.ok(!JSON.stringify([...store]).includes('PRIVATE'));await assert.rejects(api.loadWrtPanel(first,'reboot'))
    responder=()=>({body:{result:[0,{}]}});await assert.rejects(api.loadWrtPanel(first,'mounts'))
   }finally{context.fetch=fetchMock;unmount()}
+ })
+ await test('冷启动从可见菜单预取全部六页，别名去重、首帧无等待，挂载点慢请求可直接接管',async()=>{
+  const originalState=scripting.useState
+  scripting.useState=function(v){const slots=hooks,i=hookIndex++;if(!(i in slots))slots[i]=typeof v==='function'?v():v;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v}]}
+  function owner(fn,p){const slots=[],clean=new Map();return {draw(){
+   const saved={hooks,cleanups,effects,hookIndex};hooks=slots;cleanups=clean;effects=[];hookIndex=0
+   try{const t=fn(p);for(const f of effects)f();return t}finally{({hooks,cleanups,effects,hookIndex}=saved)}
+  },close(){for(const f of clean.values())f();clean.clear()}}}
+  const dev=save('panel-start'),previous=api.getActive().id,old=api.loadOverview,original=responder,read=api.loadWrtPanel
+  const root=owner(app.Root,{}),panel=owner(app.SettingsPage,{active:dev,onChanged(){}})
+  const saved={};for(const k of ['prefetchMoreVersions','prefetchProxies','prefetchConnections','prefetchRules']){saved[k]=pages[k];pages[k]=()=>{}}
+  api.setActive(dev.id);api.loadOverview=async()=>({traffic:{up:0,down:0},wrt:{uptime:10,cpus:[]}})
+  const pending=gate(),seen=[],methods=[];let running=0,peak=0
+  api.loadWrtPanel=async(c,panel)=>{seen.push(panel);running++;peak=Math.max(peak,running);try{if(panel==='mounts')await pending.promise;return await read(c,panel)}finally{running--}}
+  responder=(url,init)=>{const [,obj,m]=JSON.parse(init.body).params;methods.push(obj+'.'+m);return {body:{result:[0,fixture[obj+'.'+m]]}}}
+  menus=tree();const sect=menus.children.admin.children;sect.status.children.routes=leaf('Routing',2);sect.status.children.routesj=leaf('Routing',3);sect.system.children.mounts=leaf('Mount Points');sect.system.children.startup=leaf('Startup')
+  const expected={overview:'test-router',routes:'192.0.2.1',system:'Asia/Shanghai',mounts:'/dev/test',startup:'未运行',wireless:'wifi-test'}
+  try{
+   root.draw();await settle();assert.deepEqual(seen.slice().sort(),Object.keys(expected).sort());assert.equal(peak,2)
+   assert.equal(details.peekDetail(dev,'panel:mounts'),undefined)
+   const settings=panel.draw();await settle();settings.props.onAppear();await settle();const links=nodes(panel.draw(),'NavigationLink').map(n=>n.props.destination).filter(x=>x.props.panel)
+   assert.equal(links.length,6);assert.equal(seen.length,6)
+   const mount=links.find(d=>d.props.panel==='mounts');const show=()=>render(mount.type,mount.props)
+   show();await settle();assert.equal(seen.filter(x=>x==='mounts').length,1);pending.release();await settle();assert.match(text(show()),/\/dev\/test/);unmount()
+   assert.ok(methods.every(k=>Object.hasOwn(fixture,k)));assert.ok(!JSON.stringify([...store]).includes('wifi-test'))
+   assert.ok(!JSON.stringify(details.peekDetail(dev,'panel:wireless')).includes('PRIVATE'))
+   for(const dest of links){
+    const first=render(dest.type,dest.props,true);assert.doesNotMatch(text(first),/正在读取/);assert.ok(text(first).includes(expected[dest.props.panel]),dest.props.panel)
+    await settle();unmount()
+   }
+  }finally{pending.release();unmount();panel.close();root.close();scripting.useState=originalState;api.loadWrtPanel=read;api.loadOverview=old;api.setActive(previous);Object.assign(pages,saved);responder=original}
+ })
+ await test('只预取当前菜单列出的面板，快速重进不重复，失效后仅更新仍可见项目，后台不回填',async()=>{
+  const dev=save('panel-limits'),old=api.loadWrtPanel,seen=[],gate1=gate()
+  api.loadWrtPanel=async(_,panel)=>{seen.push(panel);if(panel==='startup')await gate1.promise;return [{title:panel,value:'test'}]}
+  try{
+   menus=menu({status:folder('Status',1,{routesj:leaf('Routing'),overview:leaf('Overview',2,{satisfied:false})})})
+   const t=draw(dev);await settle();t.props.onAppear();await settle();assert.deepEqual(seen,['routes']);await draw(dev).props.refreshable();await settle();assert.deepEqual(seen,['routes'])
+   menus=menu({system:folder('System',1,{system:leaf('System'),startup:leaf('Startup')})});now+=31000;await draw(dev).props.refreshable();await settle()
+   assert.deepEqual(seen.slice().sort(),['routes','startup','system']);emitScene('background');gate1.release();await settle();assert.equal(details.peekDetail(dev,'panel:startup'),undefined)
+   emitScene('active');await settle();assert.ok(details.peekDetail(dev,'panel:startup'));assert.equal(seen.filter(k=>k==='startup').length,2)
+  }finally{gate1.release();api.loadWrtPanel=old;unmount()}
  })
  await test('录屏回归：预取后连续两次重新进入，首帧与刷新完成的分组及入口位置一致',async()=>{
   const dev=save('reopen');menus=tree();menus.children.admin.children.status.children.routes=leaf('Routing',2)
@@ -157,6 +201,7 @@ const settle=async()=>{for(let i=0;i<5;i++)await flush()}
   for(const c of api.listControllers())api.removeController(c.id)
   const before=requests.length;const blank=draw(null);await settle();blank.props.onAppear();await settle();assert.equal(requests.length,before);assert.ok(!section(blank,'系统'));unmount()
  })
+ process.off('beforeExit',incomplete)
  console.log(count+' LuCI menu groups passed; mocked only')
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>unmount())
 `
