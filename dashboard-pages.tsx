@@ -132,7 +132,7 @@ export function ProviderCard({c,p,kind,onChanged,pin,available,showIcon=true}:{s
         {showIcon?<IconBadge icon="link" color="systemBlue" size={26}/>:null}
         <VStack alignment="leading" spacing={8}>
           <Text font={16} fontWeight="semibold">{p.name}</Text>
-          <HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack>
+          <HStack spacing={12}><Text font={12} foregroundStyle="secondaryLabel">{label}</Text><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack>
         </VStack>
       </HStack>
       <Spacer/>

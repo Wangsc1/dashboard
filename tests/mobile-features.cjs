@@ -67,6 +67,16 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
    assert.equal(nodes(tree,'Button').length,1);assert.equal(nodes(nodes(tree,'Button')[0],'Image')[0].props.systemName,'arrow.triangle.2.circlepath');unmount()
   }
  })
+ await test('远程和本地代理来源类型只显示文字，保留名称徽标、节点数量图标和刷新按钮',()=>{
+  for(const vehicleType of ['HTTP','File'])for(const showIcon of [true,false]){
+   const p={name:'Example',type:'Proxy',vehicleType,count:8,updatedAt:''}
+   const card=render(pages.ProviderCard,{c:device,p,kind:'proxies',showIcon,onChanged(){}},true)
+   const label=vehicleType==='HTTP'?'远程订阅':'File'
+   const row=nodes(card,'HStack').find(n=>n.props.children[0]?.type==='Text'&&text(n.props.children[0])===label)
+   assert.ok(row);assert.match(text(row),/8 节点/)
+   assert.deepEqual(nodes(card,'Image').map(n=>n.props.systemName),[...(showIcon?['link']:[]),'square.stack.3d.up','arrow.triangle.2.circlepath']);unmount()
+  }
+ })
  await test('节点与策略组搜索保持原测速目标和选中状态，隐藏超时不隐藏未知',async()=>{
   const groups=[{name:'Video',type:'Selector',now:'Osaka',all:['Tokyo','Osaka','Tokyo2','Tokyo3'],delays:{Tokyo:35,Osaka:99,Tokyo2:0}},{name:'Music',all:['Paris'],delays:{Paris:10},now:'Paris',type:'Selector'}]
   const original=api.loadGroups;api.loadGroups=async()=>groups;responder=url=>({body:url.endsWith('/configs')?{mode:'rule'}:{providers:{}}})
