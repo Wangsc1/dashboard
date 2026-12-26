@@ -50,13 +50,20 @@ const fixture=(id,ip,host,download,node='Tokyo')=>({id,metadata:{sourceIP:ip,hos
   assert.equal(p.quota.used,400);assert.equal(p.quota.remaining,600);assert.ok(p.quota.expire)
   const card=render(pages.ProviderCard,{c:device,p,kind:'proxies',onChanged(){}},true);assert.ok(text(card).includes('剩余 600 B'));assert.ok(text(card).includes('40.0%'));unmount()
  })
- await test('代理来源名称紧跟蓝色链接图标，右侧刷新按钮独立，关闭图标或规则提供者不显示',()=>{
+ await test('代理来源左侧使用测速链接同款方形图标，刷新独立，关闭图标或规则提供者不显示',()=>{
+  const ref=nodes(render(ui.TestURLField,{},true),'HStack').find(n=>n.props.children[0]?.props?.systemName==='network')
+  const badge=ref.props.children[0].props;unmount()
   const p={name:'Example / 长名称',type:'Proxy',vehicleType:'HTTP',count:8,updatedAt:''}
   for(const kind of ['proxies','rules'])for(const showIcon of [true,false]){
    const tree=render(pages.ProviderCard,{c:device,p,kind,showIcon,onChanged(){}},true)
    const icons=nodes(tree,'Image').filter(n=>n.props.systemName==='link')
    assert.equal(icons.length,Number(kind==='proxies'&&showIcon))
-   if(icons.length){const row=nodes(tree,'HStack').find(n=>n.props.children[1]?.props?.systemName==='link');assert.ok(row);assert.equal(text(row.props.children[0]),p.name);assert.equal(icons[0].props.foregroundStyle,'systemBlue')}
+   if(icons.length){
+    const row=nodes(tree,'HStack').find(n=>n.props.children[0]?.props?.systemName==='link');assert.ok(row)
+    assert.equal(text(nodes(row.props.children[1],'Text')[0]),p.name);assert.equal(row.props.spacing,ref.props.spacing)
+    const icon=icons[0].props;assert.equal(icon.foregroundStyle,badge.foregroundStyle)
+    assert.deepEqual(clone(icon.frame),{width:26,height:26});assert.deepEqual(clone(icon.background),clone(badge.background))
+   }
    assert.equal(nodes(tree,'Button').length,1);assert.equal(nodes(nodes(tree,'Button')[0],'Image')[0].props.systemName,'arrow.triangle.2.circlepath');unmount()
   }
  })

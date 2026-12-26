@@ -126,10 +126,20 @@ export function ProviderCard({c,p,kind,onChanged,pin,available,showIcon=true}:{s
     <Hint>{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Hint>
     {!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
   </Card>
-  return <Card><HStack alignment="top"><VStack alignment="leading" spacing={8}><HStack spacing={5}>
-    <Text font={16} fontWeight="semibold">{p.name}</Text>
-    {showIcon?<Image systemName="link" foregroundStyle="systemBlue" font={13} fontWeight="semibold" fixedSize={{horizontal:true,vertical:true}}/>:null}
-  </HStack><HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack></VStack><Spacer/><VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack></HStack>{quotaPanel(p.quota)}{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}</Card>
+  return <Card>
+    <HStack alignment="top">
+      <HStack spacing={8}>
+        {showIcon?<IconBadge icon="link" color="systemBlue" size={26}/>:null}
+        <VStack alignment="leading" spacing={8}>
+          <Text font={16} fontWeight="semibold">{p.name}</Text>
+          <HStack spacing={12}><HStack spacing={4}><Image systemName="cloud.fill" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{label}</Text></HStack><HStack spacing={4}><Image systemName="square.stack.3d.up" font={12} foregroundStyle="secondaryLabel"/><Text font={12} foregroundStyle="secondaryLabel">{p.count===null?"数量未提供":`${p.count} 节点`}</Text></HStack></HStack>
+        </VStack>
+      </HStack>
+      <Spacer/>
+      <VStack alignment="trailing" spacing={8}><Button disabled={busy || !refreshable} buttonStyle="plain" action={refresh}>{providerRefreshLabel(busy)}</Button><Text font={11} foregroundStyle="secondaryLabel">{p.updatedAt?`更新于 ${formatAgo(Date.parse(p.updatedAt))}`:"更新时间未提供"}</Text></VStack>
+    </HStack>
+    {quotaPanel(p.quota)}{!refreshable?<Hint>内联/兼容提供者不提供可下载订阅，更新不可用。</Hint>:null}
+  </Card>
 }
 function setBounded<K,V>(map:Map<K,V>,key:K,value:V,max:number){if(!map.has(key)&&map.size>=max)map.delete(map.keys().next().value!);map.set(key,value)}
 // A source can itself extend another source with a |user: or |#auth- suffix.
